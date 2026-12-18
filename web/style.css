@@ -1,0 +1,93 @@
+:root {
+  color-scheme: light dark;
+  --page: light-dark(#fbfbfa, #16181a);
+  --surface: light-dark(#ffffff, #202326);
+  --ink: light-dark(#1d2023, #e8e9ea);
+  --muted: light-dark(#555b61, #a9afb5);
+  --line: light-dark(#7b8188, #7b8188);
+  --accent: light-dark(#0b5cad, #8cc4ff);
+  --error: light-dark(#a3261b, #ffa198);
+  font: 100%/1.5 system-ui, sans-serif;
+  background: var(--page);
+  color: var(--ink);
+}
+
+body { margin: 0; }
+
+main {
+  max-inline-size: 44rem;
+  margin-inline: auto;
+  padding: 2rem 1rem 4rem;
+}
+
+h1 { font-size: 1.75rem; line-height: 1.2; text-wrap: balance; }
+h2 { font-size: 1.1rem; margin-block: 2rem 0.5rem; }
+
+.engine { color: var(--muted); margin-block-end: 0.25rem; }
+progress { inline-size: 100%; accent-color: var(--accent); }
+
+.drop {
+  display: grid;
+  justify-items: center;
+  gap: 0.75rem;
+  margin-block: 1rem;
+  padding: 2rem 1rem;
+  border: 2px dashed var(--line);
+  border-radius: 0.75rem;
+  background: var(--surface);
+  text-align: center;
+
+  &.over { border-color: var(--accent); border-style: solid; }
+  & label { font-weight: 600; }
+  & input { max-inline-size: 100%; }
+  & p { margin: 0; color: var(--muted); }
+}
+
+button, .button, input::file-selector-button {
+  font: inherit;
+  min-block-size: 2.25rem;
+  padding: 0.25rem 0.9rem;
+  border: 1px solid var(--line);
+  border-radius: 0.4rem;
+  background: var(--surface);
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.button { display: inline-flex; align-items: center; text-decoration: none; }
+
+.results { list-style: none; padding: 0; }
+
+.result {
+  margin-block: 1rem;
+  padding: 1rem;
+  border: 1px solid var(--line);
+  border-radius: 0.75rem;
+  background: var(--surface);
+  overflow-wrap: anywhere;
+
+  & h2 { margin: 0; }
+  & .state { margin-block: 0.25rem 0.75rem; }
+  &.failed .state { color: var(--error); }
+}
+
+.actions { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-block-end: 0.75rem; }
+.actions[hidden] { display: none; }
+
+summary { cursor: pointer; min-block-size: 1.75rem; }
+
+pre {
+  max-block-size: 24rem;
+  overflow: auto;
+  white-space: pre-wrap;
+  font-size: 0.875rem;
+}
+
+.visually-hidden {
+  position: absolute;
+  clip-path: inset(50%);
+  overflow: hidden;
+  inline-size: 1px;
+  block-size: 1px;
+  white-space: nowrap;
+}

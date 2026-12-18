@@ -1,0 +1,15 @@
+python/
+packages/
+models/
+tmp/
+__pycache__/
+build/
+dist/
+*.egg-info/
+.venv/
+*.pdf
+*.png
+*.bak
+*.before-*
+* - PDF check*/
+shortcut-test/

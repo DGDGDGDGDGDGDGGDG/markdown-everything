@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "local-markdown-converter"
+version = "0.1.0"
+description = "Local document conversion with completeness flags and page review output"
+readme = "README.md"
+requires-python = ">=3.11,<3.15"
+dependencies = [
+  "markitdown[all]==0.1.10",
+  "pymupdf==2.2",
+  "pymupdf4llm==2.2",
+  "rapidocr-onnxruntime==1.2.3",
+  "Pillow",
+  "beautifulsoup4",
+]
+
+[project.optional-dependencies]
+# Only the tests use these, to build sample files; the converter reads Office files itself.
+test = ["openpyxl", "python-pptx"]
+
+[project.scripts]
+markdown-converter = "markdown_converter.cli:main"
+
+[tool.setuptools]
+packages = ["markdown_converter"]
+py-modules = ["convert", "pdf_pipeline", "pages", "office", "docx_reader", "pptx_reader", "inbox", "sheets", "xlsx_reader", "structure", "decorations", "vlm", "ollama_signin", "merge", "conversion_metadata", "cross_check"]

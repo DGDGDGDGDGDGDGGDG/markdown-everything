@@ -1,0 +1,8 @@
+markitdown[all]==0.1.10
+pymupdf==2.2
+pymupdf4llm==2.2
+rapidocr-onnxruntime==1.2.3
+openpyxl  # tests only: builds sample workbooks
+python-pptx  # tests only: builds sample decks
+Pillow
+beautifulsoup4

@@ -1,0 +1,82 @@
+name: Tests
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '**/*.py'
+      - 'pyproject.toml'
+      - 'requirements*.txt'
+      - '.github/workflows/tests.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - '**/*.py'
+      - 'pyproject.toml'
+      - 'requirements*.txt'
+      - '.github/workflows/tests.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    # Keep hosted execution off until the owner verifies the paid-spending block.
+    if: ${{ vars.AUTOMATED_TESTS_ENABLED == 'true' }}
+    runs-on: windows-2022
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      PYTHONUTF8: '1'
+      PIP_DISABLE_PIP_VERSION_CHECK: '1'
+      PIP_NO_INPUT: '1'
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+          architecture: x64
+
+      - name: Install LibreOffice
+        run: |
+          $soffice = 'C:\Program Files\LibreOffice\program\soffice.exe'
+          if (-not (Test-Path -LiteralPath $soffice)) {
+            choco install libreoffice-fresh --yes --no-progress --limit-output
+            if ($LASTEXITCODE -notin @(0, 3010)) { throw 'LibreOffice installation failed' }
+          }
+          if (-not (Test-Path -LiteralPath $soffice)) { throw 'LibreOffice executable was not found' }
+          exit 0
+
+      - name: Build and install wheel
+        run: |
+          python -m pip wheel --no-deps --wheel-dir dist .
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $wheels = @(Get-ChildItem -LiteralPath dist -Filter '*.whl')
+          if ($wheels.Count -ne 1) { throw 'Expected exactly one built wheel' }
+          python -m pip install $wheels[0].FullName
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m pip check
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Check native conversion dependencies
+        run: |
+          python -I -c "import office; from rapidocr_onnxruntime import RapidOCR; assert office.find_libreoffice(), 'LibreOffice unavailable'; RapidOCR(); print('LibreOffice and local OCR initialized')"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Run regression and installed-package checks
+        run: |
+          $wheel = (Get-ChildItem -LiteralPath dist -Filter '*.whl').FullName
+          python tests/run_checks.py --wheel $wheel --installed
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

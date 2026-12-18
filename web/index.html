@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src data:; worker-src 'self'; base-uri 'none'; form-action 'none'">
+  <title>Office to Markdown, in your browser</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <main>
+    <h1>Office to Markdown</h1>
+    <p>Word, PowerPoint and Excel files are converted by code running in this tab. Your files are not uploaded.</p>
+
+    <p id="engine" class="engine">Loading the converter. The first visit downloads about 8 MB.</p>
+    <progress id="loading" aria-label="Loading the converter"></progress>
+
+    <div id="drop" class="drop">
+      <label for="files">Choose files, or drop them here</label>
+      <input id="files" type="file" multiple accept=".docx,.pptx,.xlsx,.xlsm,.csv,.tsv" aria-describedby="kinds">
+      <p id="kinds">.docx, .pptx, .xlsx, .xlsm, .csv or .tsv</p>
+    </div>
+
+    <noscript><p>This page needs JavaScript.</p></noscript>
+
+    <p id="announcer" class="visually-hidden" role="status"></p>
+    <ol id="results" class="results" aria-label="Converted files"></ol>
+
+    <h2>What this test page leaves out</h2>
+    <ul>
+      <li>PDF files, and old .doc, .xls, .odt and .rtf files.</li>
+      <li>Words inside pictures are not read.</li>
+      <li>No review copy of the document is made, and pictures are not saved.</li>
+    </ul>
+  </main>
+
+  <template id="result">
+    <li class="result">
+      <h2 class="name"></h2>
+      <p class="state">Waiting…</p>
+      <div class="actions" hidden>
+        <a class="button download">Download .md</a>
+        <button type="button" class="copy">Copy</button>
+      </div>
+      <details class="flagged" hidden><summary></summary><ul></ul></details>
+      <details class="preview" hidden><summary>Show the Markdown</summary><pre tabindex="0"></pre></details>
+    </li>
+  </template>
+</body>
+</html>

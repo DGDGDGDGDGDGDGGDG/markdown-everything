@@ -1,0 +1,113 @@
+"""Score the converter on a held-out set of real pages.
+
+usage: python tests/heldout_score.py <set folder> [label] [--reuse]
+(--reuse scores the output of the last run instead of converting again)
+
+The set folder holds (all kept local, never committed):
+  truth.json     [{name, source, page, category, expected: [facts]}]
+  manifest.json  {source: {file: 'sel/s00.pdf', pages: [page, ...]}}
+  sel/*.pdf      the chosen pages of each source, in page order
+
+The facts in truth.json must be written from the page pictures BEFORE the
+converter output is looked at, and the set must not be used to tune rules;
+score it only at milestones. A fact is a string (spaces and markup ignored) or,
+in a 'table' case, 'cell|cell|cell' that must sit in order on one row.
+
+Reports recall per category and, separately, the facts that were missed on
+pages the converter did NOT flag for review: those are silent losses.
+"""
+import json
+import re
+import shutil
+import sys
+import unicodedata
+from collections import defaultdict
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from pdf_pipeline import extract_pdf  # noqa: E402
+
+LATEX = {
+    'cap': '∩', 'cup': '∪', 'emptyset': '∅', 'varnothing': '∅', 'infty': '∞', 'le': '≤', 'leq': '≤',
+    'ge': '≥', 'geq': '≥', 'neq': '≠', 'ne': '≠', 'approx': '≈', 'sim': '~', 'in': '∈', 'sum': '∑',
+    'mu': 'μ', 'sigma': 'σ', 'theta': 'θ', 'lambda': 'λ', 'alpha': 'α', 'Phi': 'Φ', 'phi': 'ϕ',
+    'pi': 'π', 'cdot': '·', 'pm': '±', 'sqrt': '√', 'Leftrightarrow': '⇔', 'perp': '⊥', 'ldots': '…',
+    'cdots': '⋯', 'times': '×', 'to': '→', 'prime': "'", 'bar': '', 'overline': '', 'left': '',
+    'right': '', 'big': '', 'Big': '', 'mathrm': '', 'text': '', 'mathbf': '', 'mathit': '',
+    'operatorname': '', 'displaystyle': '', 'quad': '', 'qquad': '',
+}
+
+
+def normalise(s):
+    s = unicodedata.normalize('NFKC', s)
+    s = re.sub(r'<br\s*/?>', ' ', s)
+    s = re.sub(r'</?(?:u|b|i|em|strong)>', '', s)
+    s = re.sub(r'<sup>(.*?)</sup>', r'^\1', s)
+    s = re.sub(r'<sub>(.*?)</sub>', r'_\1', s)
+    for _ in range(3):
+        s = re.sub(r'\\[dt]?frac\s*\{([^{}]*)\}\s*\{([^{}]*)\}', r'(\1)/(\2)', s)
+    s = re.sub(r'\\([A-Za-z]+)', lambda m: LATEX.get(m.group(1), m.group(0)), s)
+    s = re.sub(r'\^\(([^()]*)\)', r'^\1', s)
+    s = re.sub(r'_\(([^()]*)\)', r'_\1', s)
+    s = re.sub(r'[−–—‐‑]', '-', s)
+    s = re.sub(r'[′’‘`]', "'", s).replace('∼', '~')
+    s = re.sub(r'[“”]', '"', s)
+    s = re.sub(r'[\ue000-\uf8ff]', '', s)  # private-use bullet glyphs
+    return re.sub(r'[{}$\\\s*]', '', s).replace('()', '')
+
+
+def found(expected, text, table):
+    if table and '|' in expected:
+        pattern = '.*?'.join(re.escape(normalise(c)) for c in expected.split('|'))
+        return any(re.search(pattern, normalise(line)) for line in text.splitlines())
+    return normalise(expected) in normalise(text)
+
+
+def main():
+    root = Path(sys.argv[1])
+    reuse = '--reuse' in sys.argv
+    args = [a for a in sys.argv[2:] if a != '--reuse']
+    label = args[0] if args else ''
+    truth = json.loads((root / 'truth.json').read_text(encoding='utf-8'))
+    manifest = json.loads((root / 'manifest.json').read_text(encoding='utf-8'))
+    out = root / 'out'
+    if not reuse:
+        shutil.rmtree(out, ignore_errors=True)
+    pages = {}
+    for source, entry in manifest.items():
+        folder = out / Path(entry['file']).stem
+        if reuse:
+            records = json.loads((folder / 'pages.json').read_text(encoding='utf-8'))
+        else:
+            folder.mkdir(parents=True)
+            records = extract_pdf(root / entry['file'], folder)
+        for page, record in zip(entry['pages'], records):
+            pages[(source, page)] = record
+    tally = defaultdict(lambda: [0, 0])
+    missed, silent = [], []
+    for case in truth:
+        record = pages[(case['source'], case['page'])]
+        text = record['markdown']
+        flagged = bool(record['reasons'])
+        for fact in case['expected']:
+            ok = found(fact, text, case['category'] == 'table')
+            tally[case['category']][0] += ok
+            tally[case['category']][1] += 1
+            if not ok:
+                missed.append((case['name'], flagged, fact))
+                if not flagged:
+                    silent.append((case['name'], fact))
+    for category, (ok, n) in sorted(tally.items()):
+        print(f'{label} {category}: {ok}/{n}')
+    ok, n = map(sum, zip(*tally.values()))
+    print(f'{label} TOTAL: {ok}/{n} = {100 * ok / n:.0f}%   '
+          f'missed {len(missed)}, of which on unflagged pages {len(silent)}')
+    (out / 'missed.json').write_text(json.dumps(
+        [{'case': c, 'page_flagged': f, 'fact': x} for c, f, x in missed], ensure_ascii=False, indent=1),
+        encoding='utf-8')
+    for name, fact in silent:
+        print(f'  SILENT {name}: {fact}')
+
+
+if __name__ == '__main__':
+    main()

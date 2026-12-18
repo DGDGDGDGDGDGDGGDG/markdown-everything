@@ -1,0 +1,357 @@
+{
+  "summary": {
+    "scope": "Completed PDF reports only; partial scale and failed input native attempts unknown; decision variants count separately",
+    "pages": 43,
+    "markitdown_failed": 0,
+    "layout_alternative_condition_met": 16,
+    "layout_alternative_written": 15,
+    "layout_alternative_error": 0,
+    "basis": "Exact branch predicates in saved reason records plus saved alternative references; not heuristic flag counts."
+  },
+  "pages": [
+    {
+      "case": "census",
+      "page": 1,
+      "markitdown_failed": false,
+      "alternative_condition_met": true,
+      "alternative_written": true,
+      "alternative_error": false
+    },
+    {
+      "case": "census",
+      "page": 2,
+      "markitdown_failed": false,
+      "alternative_condition_met": true,
+      "alternative_written": true,
+      "alternative_error": false
+    },
+    {
+      "case": "census",
+      "page": 3,
+      "markitdown_failed": false,
+      "alternative_condition_met": true,
+      "alternative_written": true,
+      "alternative_error": false
+    },
+    {
+      "case": "display_math",
+      "page": 1,
+      "markitdown_failed": false,
+      "alternative_condition_met": true,
+      "alternative_written": true,
+      "alternative_error": false
+    },
+    {
+      "case": "display_math",
+      "page": 2,
+      "markitdown_failed": false,
+      "alternative_condition_met": true,
+      "alternative_written": true,
+      "alternative_error": false
+    },
+    {
+      "case": "handwriting",
+      "page": 1,
+      "markitdown_failed": false,
+      "alternative_condition_met": false,
+      "alternative_written": false,
+      "alternative_error": false
+    },
+    {
+      "case": "handwriting",
+      "page": 2,
+      "markitdown_failed": false,
+      "alternative_condition_met": false,
+      "alternative_written": false,
+      "alternative_error": false
+    },
+    {
+      "case": "irs_ar",
+      "page": 1,
+      "markitdown_failed": false,
+      "alternative_condition_met": true,
+      "alternative_written": true,
+      "alternative_error": false
+    },
+    {
+      "case": "irs_ko",
+      "page": 1,
+      "markitdown_failed": false,
+      "alternative_condition_met": true,
+      "alternative_written": true,
+      "alternative_error": false
+    },
+    {
+      "case": "irs_zh",
+      "page": 1,
+      "markitdown_failed": false,
+      "alternative_condition_met": true,
+      "alternative_written": true,
+      "alternative_error": false
+    },
+    {
+      "case": "two_column",
+      "page": 1,
+      "markitdown_failed": false,
+      "alternative_condition_met": true,
+      "alternative_written": true,
+      "alternative_error": false
+    },
+    {
+      "case": "two_column",
+      "page": 2,
+      "markitdown_failed": false,
+      "alternative_condition_met": true,
+      "alternative_written": true,
+      "alternative_error": false
+    },
+    {
+      "case": "udhr",
+      "page": 1,
+      "markitdown_failed": false,
+      "alternative_condition_met": false,
+      "alternative_written": false,
+      "alternative_error": false
+    },
+    {
+      "case": "udhr",
+      "page": 2,
+      "markitdown_failed": false,
+      "alternative_condition_met": false,
+      "alternative_written": false,
+      "alternative_error": false
+    },
+    {
+      "case": "vertical",
+      "page": 1,
+      "markitdown_failed": false,
+      "alternative_condition_met": false,
+      "alternative_written": false,
+      "alternative_error": false
+    },
+    {
+      "case": "w9_blank",
+      "page": 1,
+      "markitdown_failed": false,
+      "alternative_condition_met": true,
+      "alternative_written": true,
+      "alternative_error": false
+    },
+    {
+      "case": "attachment",
+      "page": 1,
+      "markitdown_failed": false,
+      "alternative_condition_met": false,
+      "alternative_written": false,
+      "alternative_error": false
+    },
+    {
+      "case": "enc_owner",
+      "page": 1,
+      "markitdown_failed": false,
+      "alternative_condition_met": false,
+      "alternative_written": false,
+      "alternative_error": false
+    },
+    {
+      "case": "hidden_layer",
+      "page": 1,
+      "markitdown_failed": false,
+      "alternative_condition_met": true,
+      "alternative_written": true,
+      "alternative_error": false
+    },
+    {
+      "case": "rotated",
+      "page": 1,
+      "markitdown_failed": false,
+      "alternative_condition_met": true,
+      "alternative_written": false,
+      "alternative_error": false
+    },
+    {
+      "case": "rotated",
+      "page": 2,
+      "markitdown_failed": false,
+      "alternative_condition_met": false,
+      "alternative_written": false,
+      "alternative_error": false
+    },
+    {
+      "case": "skewed_scan",
+      "page": 1,
+      "markitdown_failed": false,
+      "alternative_condition_met": false,
+      "alternative_written": false,
+      "alternative_error": false
+    },
+    {
+      "case": "truncated",
+      "page": 1,
+      "markitdown_failed": false,
+      "alternative_condition_met": true,
+      "alternative_written": true,
+      "alternative_error": false
+    },
+    {
+      "case": "truncated",
+      "page": 2,
+      "markitdown_failed": false,
+      "alternative_condition_met": false,
+      "alternative_written": false,
+      "alternative_error": false
+    },
+    {
+      "case": "truncated",
+      "page": 3,
+      "markitdown_failed": false,
+      "alternative_condition_met": false,
+      "alternative_written": false,
+      "alternative_error": false
+    },
+    {
+      "case": "unseen_text",
+      "page": 1,
+      "markitdown_failed": false,
+      "alternative_condition_met": true,
+      "alternative_written": true,
+      "alternative_error": false
+    },
+    {
+      "case": "w9_filled",
+      "page": 1,
+      "markitdown_failed": false,
+      "alternative_condition_met": true,
+      "alternative_written": true,
+      "alternative_error": false
+    },
+    {
+      "case": "watermark",
+      "page": 1,
+      "markitdown_failed": false,
+      "alternative_condition_met": false,
+      "alternative_written": false,
+      "alternative_error": false
+    },
+    {
+      "case": "watermark",
+      "page": 2,
+      "markitdown_failed": false,
+      "alternative_condition_met": false,
+      "alternative_written": false,
+      "alternative_error": false
+    },
+    {
+      "case": "watermark",
+      "page": 3,
+      "markitdown_failed": false,
+      "alternative_condition_met": false,
+      "alternative_written": false,
+      "alternative_error": false
+    },
+    {
+      "case": "upright-rotation",
+      "page": 1,
+      "markitdown_failed": false,
+      "alternative_condition_met": false,
+      "alternative_written": false,
+      "alternative_error": false
+    },
+    {
+      "case": "plain",
+      "page": 1,
+      "markitdown_failed": false,
+      "alternative_condition_met": false,
+      "alternative_written": false,
+      "alternative_error": false
+    },
+    {
+      "case": "flow",
+      "page": 1,
+      "markitdown_failed": false,
+      "alternative_condition_met": false,
+      "alternative_written": false,
+      "alternative_error": false
+    },
+    {
+      "case": "bars",
+      "page": 1,
+      "markitdown_failed": false,
+      "alternative_condition_met": false,
+      "alternative_written": false,
+      "alternative_error": false
+    },
+    {
+      "case": "scan",
+      "page": 1,
+      "markitdown_failed": false,
+      "alternative_condition_met": false,
+      "alternative_written": false,
+      "alternative_error": false
+    },
+    {
+      "case": "code",
+      "page": 1,
+      "markitdown_failed": false,
+      "alternative_condition_met": false,
+      "alternative_written": false,
+      "alternative_error": false
+    },
+    {
+      "case": "fraction",
+      "page": 1,
+      "markitdown_failed": false,
+      "alternative_condition_met": false,
+      "alternative_written": false,
+      "alternative_error": false
+    },
+    {
+      "case": "default",
+      "page": 1,
+      "markitdown_failed": false,
+      "alternative_condition_met": false,
+      "alternative_written": false,
+      "alternative_error": false
+    },
+    {
+      "case": "default",
+      "page": 2,
+      "markitdown_failed": false,
+      "alternative_condition_met": false,
+      "alternative_written": false,
+      "alternative_error": false
+    },
+    {
+      "case": "default",
+      "page": 3,
+      "markitdown_failed": false,
+      "alternative_condition_met": false,
+      "alternative_written": false,
+      "alternative_error": false
+    },
+    {
+      "case": "approved",
+      "page": 1,
+      "markitdown_failed": false,
+      "alternative_condition_met": false,
+      "alternative_written": false,
+      "alternative_error": false
+    },
+    {
+      "case": "approved",
+      "page": 2,
+      "markitdown_failed": false,
+      "alternative_condition_met": false,
+      "alternative_written": false,
+      "alternative_error": false
+    },
+    {
+      "case": "approved",
+      "page": 3,
+      "markitdown_failed": false,
+      "alternative_condition_met": false,
+      "alternative_written": false,
+      "alternative_error": false
+    }
+  ]
+}

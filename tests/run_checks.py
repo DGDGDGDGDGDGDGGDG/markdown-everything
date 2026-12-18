@@ -1,0 +1,105 @@
+"""Run standalone checks with isolated scratch folders and reliable exit status."""
+import argparse
+import json
+import os
+from pathlib import Path
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+
+ROOT = Path(__file__).resolve().parents[1]
+CHECKS = (
+    'inbox_checks.py', 'saved_content_checks.py',
+    'bug_checks.py', 'flag_checks.py', 'structure_checks.py',
+    'false_table_checks.py', 'word_table_checks.py', 'script_checks.py', 'superscript_checks.py', 'pdf_layout_checks.py', 'fraction_checks.py', 'formula_checks.py', 'layout_table_checks.py', 'inline_fraction_checks.py', 'orientation_checks.py', 'rotated_scan_checks.py', 'kept_table_checks.py', 'scan_layer_checks.py', 'refilled_table_checks.py', 'ligature_checks.py', 'empty_set_checks.py', 'cmex_checks.py', 'indentation_checks.py', 'chart_label_checks.py', 'review_fix_checks.py', 'cross_check_checks.py',
+    'logo_checks.py', 'package_checks.py', 'vlm_checks.py', 'merge_checks.py', 'refactor_checks.py',
+    'word_reader_checks.py', 'xlsx_reader_checks.py', 'pptx_reader_checks.py',
+    'web_checks.py',
+    'pdf_adversarial_checks.py', 'sheet_adversarial_checks.py',
+    'surface_adversarial_checks.py', 'fallback_adversarial_checks.py',
+)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--wheel', type=Path, help='built wheel for the package-content check')
+    parser.add_argument('--installed', action='store_true', help='also test the installed CLI outside the checkout')
+    parser.add_argument('--cli', type=Path, help='installed console executable, if it is not on PATH')
+    parser.add_argument('--timeout', type=int, default=600, help='maximum seconds per check script (default: 600)')
+    args = parser.parse_args(argv)
+    if args.timeout <= 0:
+        parser.error('--timeout must be positive')
+    if args.wheel and not args.wheel.is_file():
+        parser.error('--wheel must name an existing wheel')
+    if args.cli and not args.installed:
+        parser.error('--cli requires --installed')
+    scratch = ROOT / 'tmp'
+    scratch.mkdir(exist_ok=True)
+    output = Path(tempfile.mkdtemp(prefix='checks-', dir=scratch))
+    checks = list(CHECKS) + (['installed_checks.py'] if args.installed else [])
+    results = []
+    print(f'Check logs: {output}', flush=True)
+    for name in checks:
+        work = output / Path(name).stem
+        work.mkdir()
+        env = dict(os.environ, TEMP=str(work), TMP=str(work), PYTHONUTF8='1', PYTHONIOENCODING='utf-8')
+        command = [sys.executable, str(ROOT / 'tests' / name)]
+        if name == 'package_checks.py' and args.wheel:
+            command.append(str(args.wheel.resolve()))
+        if name == 'installed_checks.py' and args.cli:
+            command += ['--cli', str(args.cli.resolve())]
+        grouped = os.environ.get('GITHUB_ACTIONS') == 'true'
+        print(f'::group::{name}' if grouped else f'\nRunning {name}', flush=True)
+        start = time.monotonic()
+        abort = False
+        # A file avoids waiting forever on pipe handles inherited by descendants.
+        log_path = work / 'output.log'
+        with log_path.open('w', encoding='utf-8') as stream:
+            try:
+                process = subprocess.Popen(command, cwd=ROOT, env=env, stdout=stream,
+                                           stderr=subprocess.STDOUT, start_new_session=os.name != 'nt')
+                try:
+                    code = process.wait(timeout=args.timeout)
+                except subprocess.TimeoutExpired:
+                    code = 124
+                    stream.write(f'\nTimed out after {args.timeout} seconds; stopping the owned process tree.\n')
+                    stream.flush()
+                    try:
+                        if os.name == 'nt':
+                            taskkill = Path(os.environ.get('SystemRoot', r'C:\Windows')) / 'System32/taskkill.exe'
+                            stopped = subprocess.run([str(taskkill), '/PID', str(process.pid), '/T', '/F'],
+                                                     stdout=stream, stderr=subprocess.STDOUT, timeout=15)
+                            if stopped.returncode:
+                                raise RuntimeError('Could not confirm process-tree termination')
+                        else:
+                            os.killpg(process.pid, signal.SIGKILL)
+                        process.wait(timeout=15)
+                    except (OSError, RuntimeError, subprocess.TimeoutExpired) as exc:
+                        if process.poll() is None:
+                            process.kill()
+                        stream.write(f'Cleanup failed: {exc}. Remaining checks will not run.\n')
+                        abort = True
+            except OSError as exc:
+                code = 1
+                stream.write(f'Could not start check: {exc}\n')
+        elapsed = round(time.monotonic() - start, 2)
+        log = log_path.read_text(encoding='utf-8', errors='replace')
+        results.append({'script': name, 'exit_code': code, 'seconds': elapsed})
+        (output / 'summary.json').write_text(json.dumps(results, indent=2), encoding='utf-8')
+        print(log, end='' if log.endswith('\n') else '\n', flush=True)
+        print(f'{"PASS" if code == 0 else "FAIL"} {name} ({elapsed}s)', flush=True)
+        if grouped:
+            print('::endgroup::', flush=True)
+        if abort:
+            break
+    failed = [item['script'] for item in results if item['exit_code']]
+    print(f'\n{len(results) - len(failed)}/{len(results)} check scripts passed. Logs: {output}', flush=True)
+    if failed:
+        print('Failed: ' + ', '.join(failed), file=sys.stderr)
+    return 1 if failed else 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

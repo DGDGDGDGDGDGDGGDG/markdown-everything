@@ -1,0 +1,854 @@
+"""Extract PDF pages to Markdown and flag pages needing visual review."""
+import argparse
+from collections import Counter
+from difflib import SequenceMatcher
+import json
+import re
+import sys
+import tempfile
+import unicodedata
+from html import escape
+from pathlib import Path
+
+import pymupdf
+from markitdown import MarkItDown
+
+sys.path.insert(0, str(Path(__file__).parent))  # bundled Python does not add this
+import cross_check
+import structure
+import decorations
+import conversion_metadata
+from pages import parse_pages
+
+
+def tokens(text):
+    return re.findall(r'\w+', text.casefold())
+
+
+def native_table_markdown(table):
+    return structure.table_markdown(table)
+
+
+def ocr_lead(table):
+    """Title or caption lines read above a scanned table, as plain text before it."""
+    return ''.join(line + '\n\n' for line in table.get('lead', []) if line)
+
+
+def on_page(char, page_rect):
+    """True when a character from get_text('rawdict') lies on the page.
+
+    The second letter of a split ligature ("fi" -> f, i) can arrive with an empty
+    box once the layout library has been imported; an empty box never
+    intersects anything, so test its origin point instead of dropping the letter.
+    """
+    box = pymupdf.Rect(char['bbox'])
+    if box.is_empty:
+        return page_rect.contains(pymupdf.Point(char['origin']))
+    return box.intersects(page_rect)
+
+
+def visible_native_text(page):
+    """Separate exact non-painted / off-page source glyphs, keeping visible duplicates.
+
+    Colour is deliberately irrelevant: white text can be visible on dark artwork.
+    Searchable OCR layers remain available in labelled saved extras, not discarded.
+    """
+    traces = page.get_texttrace()
+    def key(codepoint, origin):
+        return codepoint, round(origin[0], 2), round(origin[1], 2)
+    visible = {key(c[0], c[2]) for s in traces if s['type'] != 3
+               for c in s['chars'] if pymupdf.Rect(c[3]).intersects(page.rect)}
+    blocked, extras = set(), []
+    for span in traces:
+        hidden = span['type'] == 3
+        outside = not pymupdf.Rect(span['bbox']).intersects(page.rect)
+        if not hidden and not outside:
+            continue
+        label = 'Non-painted PDF source text (render mode 3)' if hidden else 'Off-page PDF source text'
+        extras.append(label + ': ' + ''.join(chr(c[0]) for c in span['chars']))
+        if hidden:
+            blocked.update(key(c[0], c[2]) for c in span['chars'] if key(c[0], c[2]) not in visible)
+    if not extras:
+        return None, []
+    lines = []
+    for block in page.get_text('rawdict')['blocks']:
+        for line in block.get('lines', []):
+            kept = ''.join(c['c'] for s in line['spans'] for c in s['chars']
+                           if key(ord(c['c']), c['origin']) not in blocked and on_page(c, page.rect))
+            if kept.strip():
+                lines.append(kept)
+    return '\n'.join(lines), extras
+
+
+def vertical_native_text(lines):
+    """Explicit CJK vertical runs: top-to-bottom columns, right-to-left.
+
+    Do not infer vertical writing from rotated Latin text or OCR boxes.
+    """
+    vertical = [line for line in lines if line.get('wmode') == 1 and line.get('dir', (0, 0))[1] > .9]
+    joined = ''.join(s['text'] for line in vertical for s in line['spans'])
+    if not re.search(r'[\u3040-\u30ff\u3400-\u9fff]', joined):
+        return ''
+    columns = []
+    for line in sorted(vertical, key=lambda l: -l['bbox'][0]):
+        x = (line['bbox'][0] + line['bbox'][2]) / 2
+        tolerance = (line['bbox'][2] - line['bbox'][0]) * .3
+        column = next((c for c in columns if abs(c[0] - x) <= tolerance), None)
+        if column is None:
+            column = [x, []]
+            columns.append(column)
+        column[1].append(line)
+    return '\n'.join(''.join(s['text'] for l in sorted(c[1], key=lambda l: l['bbox'][1]) for s in l['spans'])
+                     for c in sorted(columns, reverse=True, key=lambda c: c[0]))
+
+
+def hidden_layer_lines(page):
+    """Lines of the text hidden under the page (render mode 3), as a scan's searchable layer holds them.
+
+    A scan's layer seldom draws its spaces: words are placed by position and the extractor adds the gap as a
+    space. Those spaces are not in the drawn-character list, so a space is kept when hidden characters lie on
+    both sides of it in the line.
+    """
+    traces = page.get_texttrace()
+    key = lambda codepoint, origin: (codepoint, round(origin[0], 2), round(origin[1], 2))
+    visible = {key(c[0], c[2]) for s in traces if s['type'] != 3 for c in s['chars']}
+    hidden = {key(c[0], c[2]) for s in traces if s['type'] == 3 for c in s['chars']} - visible
+    lines = []
+    for block in page.get_text('rawdict')['blocks']:
+        for line in block.get('lines', []):
+            kept, gap = '', False
+            for char in (c for s in line['spans'] for c in s['chars']):
+                if char['c'].isspace():
+                    gap = gap or bool(kept)
+                elif key(ord(char['c']), char['origin']) in hidden:
+                    kept += (' ' if gap else '') + char['c']
+                    gap = False
+            if kept.strip():
+                lines.append(kept.strip())
+    return lines
+
+
+def ocr_rows(ocr_result):
+    """The OCR's words grouped into rows by height, each row a list of whitespace-separated words left to right."""
+    items = sorted(((sum(p[1] for p in box) / len(box), max(p[1] for p in box) - min(p[1] for p in box), min(p[0] for p in box), text)
+                    for box, text, _ in ocr_result or []), key=lambda i: i[0])
+    rows = []
+    for centre, height, left, text in items:
+        if rows and abs(centre - rows[-1]['centre']) <= .5 * max(height, rows[-1]['height']):
+            rows[-1]['items'].append((left, text))
+            rows[-1]['centre'] = (rows[-1]['centre'] * (len(rows[-1]['items']) - 1) + centre) / len(rows[-1]['items'])
+        else:
+            rows.append({'centre': centre, 'height': height, 'items': [(left, text)]})
+    return [' '.join(t for _, t in sorted(row['items'])).split() for row in rows]
+
+
+_LOOKALIKES = str.maketrans('IlO|oSBZ', '11010582')
+
+
+def number_key(word):
+    """A number's digits with the letters OCR confuses for them mapped back; '' when the word holds no digit."""
+    # A comma or dot between digit groups of three is a thousands separator and dropped; any other one is a
+    # decimal point and kept, so 12.5 and 125 differ.
+    text = re.sub(r'(?<=\d)[.,](?=\d{3}(?!\d))', '', word.translate(_LOOKALIKES))
+    key = re.sub(r'[^0-9A-Za-z.,]', '', text)
+    key = key.strip('.,').replace(',', '.')
+    return key if re.search(r'\d', word) and key.replace('.', '').isdigit() else ''
+
+
+def layer_line_agrees(line, row):
+    """A hidden-layer line agrees with one OCR row when its words occur in that row and every number matches there."""
+    words = line.split()
+    numbers = [number_key(w) for w in words if number_key(w)]
+    if any(n not in {number_key(w) for w in row} for n in numbers):
+        return False
+    plain = tokens(' '.join(w for w in words if not number_key(w)))
+    if not plain:
+        return bool(numbers)
+    seen = Counter(tokens(' '.join(row)))
+    found = 0
+    for word in plain:
+        if seen[word] > 0:
+            seen[word] -= 1
+            found += 1
+    return found >= (len(plain) if len(plain) <= 2 else .6 * len(plain))
+
+
+def scan_layer(page, ocr_result):
+    """A scan's hidden text, trusted line by line where the page's own OCR agrees with it, else ''.
+
+    Used only when one picture covers the page and its text sits hidden under it. A line is kept when one row of
+    the OCR holds most of its words (all of them, for a line of one or two) and every number in the line, so a
+    wrong number cannot ride in on matching words; the layer is used at all only when its kept lines hold most of
+    the OCR's words, so a stray or planted layer falls back to OCR.
+    """
+    covered = any((pymupdf.Rect(i['bbox']) & page.rect).get_area() >= .9 * page.rect.get_area() for i in page.get_image_info())
+    if not covered:
+        return ''
+    rows = ocr_rows(ocr_result)
+    total = sum(len(tokens(t)) for _, t, _ in ocr_result or [])
+    kept = [line for line in hidden_layer_lines(page) if any(layer_line_agrees(line, row) for row in rows)]
+    if len(kept) < 3 or sum(len(tokens(l)) for l in kept) < .7 * total:
+        return ''
+    return '\n'.join(kept)
+
+
+def novel_ocr(lines, existing):
+    """Keep OCR lines unless their normalized text already occurs in extraction."""
+    base = ' ' + ' '.join(tokens(existing)) + ' '
+    novel = []
+    for line in lines:
+        normalized = ' '.join(tokens(line))
+        if normalized and f' {normalized} ' not in base:
+            novel.append(line)
+            base += normalized + ' '
+    return novel
+
+
+CHART_REASON = 'chart labels sorted by kind (axis values, categories, value labels, legend); verify values against the page'
+
+
+def ocr_chart_block(result, where, content):
+    """The labels of a charted picture read by OCR, sorted by kind, as a block for the page; '' when it is no chart.
+
+    Prose lines the OCR read beside the chart follow as plain OCR unless the page already holds them.
+    """
+    lines, prose = structure.ocr_chart(result)
+    if not lines:
+        return ''
+    block = f'\n\n[Chart labels read by OCR from {where}, sorted by kind; verify against the page]\n' + '\n'.join(lines)
+    extra = novel_ocr(prose, content)
+    if extra:
+        block += '\n\n[Local OCR; verify against page]\n' + '\n'.join(extra)
+    return block
+
+
+def held_text(page, text, scale, origin=(0, 0)):
+    """Skip OCR over words already extracted, unless the file's own text is too thin or broken to trust."""
+    if len(text.split()) < 20 or '\ufffd' in text:
+        return None
+    return structure.text_covered(page, scale, origin)
+
+
+def layout_checks(page):
+    """Find meaning carried by position or styling that plain extraction drops."""
+    lines = [l for b in page.get_text('dict')['blocks'] if 'lines' in b for l in b['lines']]
+    spans = [s for l in lines for s in l['spans'] if s['text'].strip()]
+    if not spans:
+        return False, False, []
+    sizes = sorted(s['size'] for s in spans for _ in s['text'])
+    body_size = sizes[len(sizes) // 2]
+
+    raised = False
+    for a in spans:
+        for b in spans:
+            if (b['size'] < a['size'] * .85 and -1 <= b['bbox'][0] - a['bbox'][2] <= 3
+                    and abs(a['origin'][1] - b['origin'][1]) > a['size'] * .1
+                    and b['bbox'][3] > a['bbox'][1] and b['bbox'][1] < a['bbox'][3]):
+                raised = True
+
+    def near_white(s):
+        return all((s['color'] >> shift) & 255 >= 240 for shift in (16, 8, 0))
+    white = any(near_white(s) for s in spans)
+
+    body = [s for s in spans if s['size'] <= body_size * 1.3]
+    total = sum(len(s['text']) for s in body) or 1
+    colours = Counter()
+    for s in body:
+        colours[s['color']] += len(s['text'])
+    main = colours.most_common(1)[0][0] if colours else 0
+    bold_share = sum(len(s['text']) for s in body if s['flags'] & 16) / total
+    styled = []
+    for s in body:
+        marks = []
+        if s['color'] != main and colours[s['color']] / total < .5:
+            marks.append(f"colour #{s['color']:06x}")
+        if s['flags'] & 16 and bold_share < .5:
+            marks.append('bold')
+        if marks:
+            styled.append(f"{', '.join(marks)}: {s['text'].strip()}")
+
+    return raised, white, styled
+
+
+def layout_view(page):
+    """Text placed by position, so indentation and spatial arrangement survive."""
+    rows = {}
+    lefts = []
+    for b in page.get_text('dict')['blocks']:
+        for l in b.get('lines', []):
+            text = ''.join(s['text'] for s in l['spans']).strip()
+            if text:
+                rows.setdefault(round(l['bbox'][1] / 4), []).append((l['bbox'][0], text))
+                lefts.append(l['bbox'][0])
+    if not lefts or max(lefts) - min(lefts) < 14:
+        return ''
+    base, out = min(lefts), []
+    for key in sorted(rows):
+        line = ''
+        for x, text in sorted(rows[key]):
+            column = int((x - base) / 6)
+            line += ' ' * max(column - len(line), 1 if line else 0) + text
+        out.append(line)
+    return '\n'.join(out)
+
+
+class FlipCounting:
+    """The OCR engine, noting what share of the lines it turned upright before reading them (`flipped`).
+
+    The engine reads each flipped line correctly but hands lines back in the order of the picture, so a page
+    scanned upside down comes out last line first; the share lets the caller put it right without a second pass.
+    """
+    def __init__(self, engine):
+        self.engine, self.flipped = engine, None
+        classify = getattr(engine, 'text_cls', None)
+        if classify is not None and hasattr(classify, 'cls_thresh'):
+            def counted(crops):
+                out = classify(crops)
+                labels = out[1] if len(out) > 1 else []
+                self.flipped = (sum(1 for label, score in labels if '180' in str(label) and score > classify.cls_thresh) / len(labels)
+                                if labels else None)
+                return out
+            counted.cls_thresh = classify.cls_thresh
+            engine.text_cls = counted
+
+    def __call__(self, *args, **kwargs):
+        self.flipped = None
+        return self.engine(*args, **kwargs)
+
+
+def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=()):
+    """Extract a PDF and write the existing page-review files; return page records.
+
+    Paths are accepted as strings or Path objects. Reviewed decoration IDs apply only
+    to this invocation; unknown IDs raise ValueError. No model review is performed.
+    ocr_pages (numbers, ranges such as "8-12" or "all") also runs local OCR on those whole
+    pages, flagged or not; an invalid page raises ValueError.
+    The extraction summary is printed just as it is for the command-line workflow.
+    """
+    source, output = Path(source), Path(output)
+    output.mkdir(parents=True, exist_ok=True)
+    converter = MarkItDown()
+    ocr_engine = None
+    ocr_error = None
+
+    def get_ocr():
+        nonlocal ocr_engine, ocr_error
+        if ocr_engine is None and ocr_error is None:
+            try:
+                from rapidocr_onnxruntime import RapidOCR
+                ocr_engine = FlipCounting(RapidOCR())
+            except Exception as exc:
+                ocr_error = str(exc)
+        if ocr_engine is None:
+            raise RuntimeError(ocr_error or 'OCR is unavailable')
+        return ocr_engine
+
+    records, markdown, structured = [], [], []
+    with pymupdf.open(source) as document, tempfile.TemporaryDirectory() as tmp:
+        if document.needs_pass:
+            raise ValueError('PDF is password protected; supply an unlocked copy.')
+        if document.is_repaired:
+            raise ValueError('PDF is damaged and required structural repair; conversion refused because pages or content may be missing.')
+        if not document.page_count:
+            raise ValueError('PDF contains no pages.')
+        attachments = []
+        for attachment_index in range(document.embfile_count()):
+            info = document.embfile_info(attachment_index)
+            attachments.append('Embedded attachment (not opened or extracted): ' + json.dumps(
+                {key: info.get(key) for key in ('name', 'filename', 'ufilename', 'desc', 'size')}, ensure_ascii=False))
+        layers = document.get_ocgs()
+        image_placements, candidates = decorations.discover(document)
+        approved = set(ignore_decoration)
+        unknown = approved - {item['id'] for item in candidates}
+        if unknown:
+            raise ValueError('unknown decoration ID(s) for this PDF: ' + ', '.join(sorted(unknown)))
+        forced_ocr = parse_pages(ocr_pages, range(1, document.page_count + 1))
+        added_by_request = []
+        ignored = {}
+        for item in candidates:
+            item['ignored'] = item['id'] in approved
+            if item['ignored']:
+                for occurrence in item['occurrences']:
+                    ignored[(occurrence['page'], occurrence['index'])] = item['id']
+        decorations.save_previews(document, candidates, output)
+        (output / 'decorations.json').write_text(json.dumps(candidates, indent=2), encoding='utf-8')
+        for index, page in enumerate(document):
+            n = index + 1
+            ignored_ids = sorted({value for (pn, _), value in ignored.items() if pn == n})
+            if page.rotation:  # same appearance, but text positions then read the right way up
+                page.remove_rotation()
+            normalized_orientation = False
+            # A landscape table can be physically painted sideways without /Rotate.
+            # Normalize only a strongly dominant quarter-turn on vector/text pages;
+            # embedded-image placements were discovered in the original coordinates.
+            if not image_placements[index]:
+                orientations = Counter()
+                for block in page.get_text('dict')['blocks']:
+                    for line in block.get('lines', []):
+                        if line.get('wmode') == 1:
+                            continue  # native vertical writing is not sideways Latin text
+                        direction = tuple(round(v) for v in line.get('dir', (1, 0)))
+                        orientations[direction] += sum(len(s['text'].strip()) for s in line['spans'])
+                total = sum(orientations.values())
+                direction, count = orientations.most_common(1)[0] if orientations else ((1, 0), 0)
+                if total and count / total > .8 and direction in ((0, -1), (0, 1)):
+                    page.set_rotation(90 if direction == (0, -1) else 270)
+                    page.remove_rotation()
+                    normalized_orientation = True
+            single = pymupdf.open()
+            single.insert_pdf(document, from_page=index, to_page=index)
+            page_pdf = Path(tmp) / f'page-{n}.pdf'
+            single.save(page_pdf)
+            single.close()
+            try:
+                content = converter.convert(str(page_pdf)).text_content
+            except Exception as exc:
+                content = page.get_text()
+                extraction_error = str(exc)
+            else:
+                extraction_error = None
+            text = page.get_text()
+            visible_body, nonvisible_metadata = visible_native_text(page)
+            # Text that is hidden under the page (an OCR layer) must not feed layout helpers that read
+            # positions; a stray glyph that merely lies outside the page is skipped by them.
+            hidden_text = any(item.startswith('Non-painted') for item in nonvisible_metadata)
+            if visible_body is not None:
+                text = content = visible_body
+            reasons = []
+            metadata = []
+            if nonvisible_metadata:
+                reasons.append('non-painted or off-page PDF source text separated from visible body; inspect saved extras and original')
+                metadata.extend(nonvisible_metadata)
+            if normalized_orientation:
+                content = text
+                reasons.append('dominant sideways text normalized by a quarter-turn; verify table structure and reading order')
+            if n == 1 and attachments:
+                reasons.append('PDF contains embedded attachments; their contents were not read')
+                metadata.extend(attachments)
+            if layers:
+                # insert_pdf does not preserve optional-content configurations. Use the
+                # original page's visible text rather than the split copy's hidden layers.
+                content = text
+                reasons.append('PDF optional-content layers present; used original visible text, verify layout and alternate layer states')
+                metadata.append('Optional-content layers: ' + json.dumps(
+                    [{'name': v.get('name'), 'visible': v.get('on')} for v in layers.values()], ensure_ascii=False))
+            rtl = any(unicodedata.bidirectional(c) in ('R', 'AL') for c in text)
+            if rtl:
+                content = text
+                reasons.append('right-to-left text: preserved native logical character order; verify columns and mixed-direction layout')
+            source_lines = [line for block in page.get_text('dict')['blocks'] for line in block.get('lines', [])]
+            rotated_lines = [line for line in source_lines if abs(line.get('dir', (1, 0))[1]) > .1 or line.get('dir', (1, 0))[0] < 0]
+            rotated_text = [] if nonvisible_metadata else [''.join(s['text'] for s in line['spans']) for line in rotated_lines]
+            vertical_native = '' if nonvisible_metadata else vertical_native_text(source_lines)
+            if rotated_text:
+                reasons.append('rotated or vertical text present; verify reading direction and table relationships')
+                if sum(len(t) for t in rotated_text) > len(text.strip()) * .5:
+                    content = text
+                else:
+                    content += '\n\n[Rotated/vertical native source text; layout unresolved]\n' + '\n'.join(rotated_text)
+            if vertical_native and len(vertical_native.replace('\n', '')) > len(text.strip()) * .5:
+                content = vertical_native
+                reasons.append('explicit vertical CJK writing read top-to-bottom, columns right-to-left; verify layout')
+            try:
+                annotations = list(page.annots() or [])
+                if annotations:
+                    reasons.append('PDF annotations present; inspect highlights, ink and notes')
+                for annot in annotations:
+                    info = annot.info or {}
+                    value = info.get('content', '')
+                    if value:
+                        metadata.append(f"Annotation ({annot.type[1]}): {value}")
+            except Exception as exc:
+                reasons.append(f'Could not inspect PDF annotations: {exc}')
+            try:
+                widgets = list(page.widgets() or [])
+                if widgets:
+                    reasons.append('PDF form fields present; verify relevant values')
+                for widget in widgets:
+                    if widget.field_value is not None:
+                        state = ''
+                        if widget.field_type == pymupdf.PDF_WIDGET_TYPE_CHECKBOX:
+                            state = ' [ ] (unchecked)' if str(widget.field_value).casefold() in ('off', 'false', '0', '') else ' [x] (checked)'
+                        metadata.append(f'Form field {widget.field_name}: {widget.field_value}{state}')
+            except Exception as exc:
+                reasons.append(f'Could not inspect PDF form fields: {exc}')
+            try:
+                for link in page.get_links():
+                    if link.get('uri'):
+                        metadata.append(f"Link destination: {link['uri']}")
+            except Exception as exc:
+                reasons.append(f'Could not inspect PDF links: {exc}')
+            images = [info for image_index, info in enumerate(image_placements[index])
+                      if (n, image_index) not in ignored]
+            if images:
+                reasons.append('embedded image may contain meaningful content')
+            drawings = page.get_drawings()
+            def meaningful_drawing(d):
+                rect = d['rect'] & page.rect
+                page_area = page.rect.width * page.rect.height
+                full_background = (page_area > 0 and rect.width * rect.height / page_area >= .95
+                                   and d.get('fill') is not None and d.get('color') is None)
+                return not full_background and max(rect.width, rect.height) > 20
+
+            small_rects = [d['rect'] for d in drawings if not meaningful_drawing(d)
+                           and d['rect'].width * d['rect'].height < page.rect.width * page.rect.height * .95
+                           and max(d['rect'].width, d['rect'].height) > 2]
+            def adjacent(a, b):
+                dx = max(a.x0 - b.x1, b.x0 - a.x1, 0)
+                dy = max(a.y0 - b.y1, b.y0 - a.y1, 0)
+                return dx <= 2 and dy <= 2
+            # Connected small pieces may form a diagram; isolated bullet points usually don't.
+            small_cluster = any(adjacent(a, b) for i, a in enumerate(small_rects[:300])
+                                for b in small_rects[i + 1:300])
+            has_graphics = any(meaningful_drawing(d) for d in drawings) or small_cluster
+            if len(text.split()) < 20 and (not text.strip() or images or has_graphics):
+                reasons.append('little extractable text; possible scan or short visual page')
+            if has_graphics:
+                reasons.append('vector graphics may include charts, diagrams or tables')
+            table_found = False
+            ocr_found = []
+            tables, rejected = structure.checked_tables(page)
+            if nonvisible_metadata or layers:
+                tables = []  # raw table/format supplements can reintroduce hidden glyphs
+            if normalized_orientation and not (nonvisible_metadata or layers) and structure.number_table(page):
+                rows, _ = structure.page_text(page, tables, horizontal_only=True)
+                content = '[Native numeric table rows after orientation normalization; verify column headers and values]\n\n' + rows
+                if rotated_text:
+                    content += '\n\n[Sideways marginal source text, separate from numeric rows]\n' + '\n'.join(rotated_text)
+            if not (nonvisible_metadata or layers) and not tables and structure.highlighted_prose(page) and re.search(r'^\s*\|?.*\|.*\n\s*\|?\s*:?-{3,}', content, re.MULTILINE):
+                # MarkItDown can turn inline highlight boxes into table cells even
+                # when the independent grid detector finds no table. Rebuild the
+                # page's prose in geometric order before appending OCR and extras.
+                content, _ = structure.page_text(page, [])
+                reasons.append('inline highlights were misread as a table; prose rebuilt in reading order, verify visually')
+            if not (nonvisible_metadata or layers):
+                content = structure.tidy_tables(content, page, tables)
+                ruled = [t for t in tables if t.get('rule')]
+                if ruled and not all(row in content for t in ruled for row in native_table_markdown(t).splitlines()[2:]):
+                    # Rows whose cells run over several lines come out of the first extractor with labels and values
+                    # on different lines. Write the page from its own words, with each such table read by its columns.
+                    original_name = f'page-{n}-first-reading.md'
+                    (output / original_name).write_text(content, encoding='utf-8')
+                    content, _ = structure.page_text(page, tables, markdown=True)
+                    reasons.append(f'table with multi-line cells rebuilt from the page by columns and rows; first reading saved as {original_name}; verify visually')
+            detected_rows = 0
+            try:
+                if page.find_tables().tables:
+                    detected_rows = sum(t.row_count for t in page.find_tables().tables)
+                    table_found = True
+                    reasons.append('table detected; verify structure and values')
+            except Exception:
+                reasons.append('table detection failed; review layout if relevant')
+            if '\ufffd' in text:
+                reasons.append('replacement characters in extracted text')
+            content = structure.repair_cmex_codes(page, content)
+            if re.search(r'\(cid:\d+\)', text + '\n' + content, re.IGNORECASE):
+                reasons.append('unreadable PDF character codes in extracted text; verify symbols visually')
+            # Text extraction can flatten exponents, subscripts, and relationships
+            # even when it retains the words. A flag is a request for inspection,
+            # not evidence that any particular expression was damaged.
+            spans = (span for block in page.get_text('dict')['blocks'] if 'lines' in block
+                     for line in block['lines'] for span in line['spans'])
+            has_superscript = any(span.get('flags', 0) & 1 for span in spans)
+            math_symbols = re.search(r'[\u2200-\u22ff\u27c0-\u27ef\u2a00-\u2aff\u0338±×÷√∞≤≥≠]', text + content)
+            equation = re.search(r'\b[A-Za-z]\w*\s*(?:=|<|>)\s*[-+\dA-Za-z(]', text)
+            if has_superscript or math_symbols or equation:
+                reasons.append('possible equation or superscript; verify relevant formulas visually')
+            pipe_rows = len(re.findall(r'^\s*\|', content, re.MULTILINE))
+            # Words run together (no spaces) show the first extractor lost the line layout on this page.
+            run_together = any(word.lower() not in text.lower() for word in re.findall(r'[A-Za-z]{25,}', content))
+            if (not (nonvisible_metadata or layers) and pipe_rows >= 6
+                    and ((((not tables and not table_found) or detected_rows * 4 <= pipe_rows) and (has_superscript or math_symbols or equation or '(cid:' in content))
+                         or (run_together and pipe_rows >= 2 * detected_rows))):
+                # No independent detector sees a table (or the words ran together), but the first extractor wrote many table rows
+                # around formulas (and sometimes (cid:N) codes for symbols). Use the page's own text in
+                # reading order and keep the first reading beside it.
+                original_name = f'page-{n}-first-reading.md'
+                (output / original_name).write_text(content, encoding='utf-8')
+                kept_tables = structure.real_table_blocks(content, text, page.get_text(sort=True))
+                content, _ = structure.page_text(page, [])
+                reasons.append(f'first extractor wrote table rows that do not match the page (no table detected, or words run together); text rebuilt in reading order, '
+                               f'first reading saved as {original_name}; verify visually')
+                if kept_tables:
+                    content += ('\n\n[Table rows kept from the first reading: regular rows whose every word is on the page; verify against the page]\n\n'
+                                + '\n\n'.join(kept_tables))
+                    reasons.append('table rows of the first reading kept beside the rebuilt text')
+            if (not (nonvisible_metadata or layers or rtl or rotated_text or normalized_orientation or extraction_error)
+                    and not tables and not table_found and len(text.split()) >= 10):
+                # Last check between the two readers: keep the better one, or flag the page when each is better somewhere.
+                second_reading, _ = structure.page_text(page, [])
+                verdict, first_scores, second_scores = cross_check.compare(content, second_reading, text, detected_rows)
+                if verdict == 'second':
+                    original_name = f'page-{n}-first-reading.md'
+                    (output / original_name).write_text(content, encoding='utf-8')
+                    kept_tables = structure.real_table_blocks(content, text, page.get_text(sort=True))
+                    content = second_reading
+                    if kept_tables:
+                        content += ('\n\n[Table rows kept from the first reading: regular rows whose every word is on the page; verify against the page]\n\n'
+                                    + '\n\n'.join(kept_tables))
+                        reasons.append('table rows of the first reading kept beside the rebuilt text')
+                    reasons.append('the two text readers disagreed and the page text was better (fewer unreadable codes, false table rows or lost signs); '
+                                   f'text rebuilt in reading order, first reading saved as {original_name}; verify visually')
+                elif verdict == 'neither':
+                    reasons.append('the two text readers disagree and neither is clearly better; compare the first reading with the page text and verify visually')
+            if extraction_error:
+                reasons.append('MarkItDown failed; used PDF text extractor')
+            missing = Counter(tokens(text)) - Counter(tokens(content))
+            missing_count = sum(missing.values())
+            source_count = len(tokens(text))
+            if missing_count >= 3 and missing_count / max(source_count, 1) >= .05:
+                reasons.append(f'MarkItDown differs from independent text extraction ({missing_count} word occurrences absent)')
+            elif any(any(ch.isdigit() for ch in word) for word in missing):
+                reasons.append('Number or alphanumeric token present in independent extraction but absent from Markdown')
+            # The same words can still have a different meaning if reordered.
+            sorted_words = tokens(page.get_text(sort=True))
+            md_words = tokens(content)
+            order_disagreement = False
+            if 20 <= len(sorted_words) <= 4000 and md_words:
+                matcher = SequenceMatcher(None, sorted_words, md_words)
+                edits = sum(max(i2 - i1, j2 - j1)
+                            for tag, i1, i2, j1, j2 in matcher.get_opcodes()
+                            if tag != 'equal')
+                order_disagreement = matcher.ratio() < .995 and edits >= 4
+                if order_disagreement:
+                    reasons.append('Reading order differs between text extractors; verify important passages')
+            image_name = None
+            regions = []
+            table_alternative = None
+            reading_order_alternative = None
+            if (table_found or order_disagreement) and not layers and not nonvisible_metadata:
+                try:
+                    import pymupdf4llm
+                    alternative = pymupdf4llm.to_markdown(str(page_pdf), use_ocr=False)
+                    if alternative.strip():
+                        alternative_name = f'page-{n}-layout-alternative.md'
+                        (output / alternative_name).write_text(alternative, encoding='utf-8')
+                        if table_found:
+                            table_alternative = alternative_name
+                        if order_disagreement:
+                            reading_order_alternative = alternative_name
+                except Exception as exc:
+                    reasons.append(f'Alternative layout extraction unavailable: {exc}')
+            raised, white_text, styled = layout_checks(page)
+            if raised:
+                reasons.append('raised small text; possible exponent, subscript or footnote, verify visually')
+            if white_text:
+                reasons.append('white or invisible text present; page may differ from extracted text')
+            if styled and not reasons:
+                note = '\n'.join(styled)
+                content += '\n\n[Styled text on this page; colour or bold may carry meaning]\n' + note[:2000]
+            if hidden_text or layers:
+                fractions = []
+            else:
+                try:
+                    fractions = structure.stacked_fractions(page, tables)
+                except Exception as exc:
+                    fractions = []
+                    reasons.append(f'Could not check for fractions: {exc}')
+            if fractions:
+                reasons.append('possible equation: stacked fraction; verify it visually')
+            if any(t.get('fractions') for t in tables):
+                reasons.append('possible equation: stacked fraction in a table cell, written as (top)/(bottom); verify it visually')
+            if any(t.get('refilled') for t in tables):
+                reasons.append('table grid kept although its cell text differed from the page words; cells were refilled from the words by position; verify cell text')
+            if hidden_text or layers:
+                operators = []
+            else:
+                try:
+                    operators = structure.operator_limits(page, tables)
+                except Exception as exc:
+                    operators = []
+                    reasons.append(f'Could not check for sums and limits: {exc}')
+            if operators:
+                reasons.append('possible equation: sum, product or limit with limits above and below; verify it visually')
+            if not reasons:
+                view = layout_view(page)
+                if view:
+                    content += '\n\n[Positions on the page; indentation and placement may carry meaning]\n```\n' + view + '\n```'
+            whole_page_ocr_attempted = False
+            if reasons:
+                image_name = f'page-{n}.png'
+                page.get_pixmap(matrix=pymupdf.Matrix(1.5, 1.5), alpha=False).save(str(output / image_name))
+                if (len(text.split()) < 20 or '\ufffd' in text) and not (vertical_native and not images):
+                    whole_page_ocr_attempted = True
+                    try:
+                        result, turned = structure.upright_ocr(get_ocr(), str(output / image_name))
+                        found_table = structure.ocr_table(result)
+                        ocr_found += structure.ocr_entries(result, None if turned else held_text(page, text, 1.5))
+                        layer = scan_layer(page, result) if hidden_text else ''
+                        if layer:
+                            content += '\n\n[Embedded text layer of the scan, kept line by line where local OCR agrees; verify against page]\n' + layer
+                            reasons.append("scan's hidden text layer used where it agrees with local OCR; verify against page")
+                        ocr_text = '\n'.join(novel_ocr([item[1] for item in (result or [])], content))
+                        if found_table and ocr_text.strip():
+                            content += '\n\n[Local OCR, read as a table by columns and rows; verify against page]\n\n' + ocr_lead(found_table) + native_table_markdown(found_table)
+                            reasons.append('scanned table read from OCR boxes by columns and rows; verify headers, merged cells and values'
+                                           + (f'; {found_table["doubtful"]} cells were read with low confidence' if found_table.get('doubtful') else ''))
+                        elif ocr_text.strip():
+                            chart = ocr_chart_block(result, 'the page', content)
+                            if chart:
+                                content += chart
+                                reasons.append(CHART_REASON)
+                            else:
+                                content += '\n\n[Local OCR; verify against page]\n' + ocr_text
+                        if turned:
+                            reasons.append('scan is turned (sideways or upside down); it was read after turning the picture upright')
+                    except Exception as exc:
+                        reasons.append(f'Local OCR unavailable or failed: {exc}')
+                elif images:
+                    try:
+                        for image_index, info in enumerate(images, 1):
+                            bounds = pymupdf.Rect(info['bbox']) & page.rect
+                            if bounds.is_empty or bounds.is_infinite:
+                                continue
+                            region = output / f'page-{n}-image-{image_index}.png'
+                            page.get_pixmap(matrix=pymupdf.Matrix(2, 2), clip=bounds, alpha=False).save(str(region))
+                            regions.append({'image': region.name, 'bbox': list(bounds)})
+                            result, _ = get_ocr()(str(region))
+                            ocr_found += structure.ocr_entries(result, held_text(page, text, 2, (bounds.x0, bounds.y0)))
+                            ocr_text = '\n'.join(novel_ocr([item[1] for item in (result or [])], content))
+                            chart = ocr_chart_block(result, f'image region {image_index}', content) if ocr_text.strip() else ''
+                            if chart:
+                                content += chart
+                                reasons.append(CHART_REASON)
+                            elif ocr_text.strip():
+                                content += f'\n\n[Local OCR from image region {image_index}; verify against page]\n' + ocr_text
+                    except Exception as exc:
+                        reasons.append(f'Image-region OCR unavailable or failed: {exc}')
+            # Short or garbled pages with reasons have had the whole page read above.
+            if n in forced_ocr and not whole_page_ocr_attempted:
+                if not image_name:
+                    image_name = f'page-{n}.png'
+                    page.get_pixmap(matrix=pymupdf.Matrix(1.5, 1.5), alpha=False).save(str(output / image_name))
+                try:
+                    result, turned = structure.upright_ocr(get_ocr(), str(output / image_name))
+                    found_table = structure.ocr_table(result)
+                    ocr_found += structure.ocr_entries(result, None if turned else held_text(page, text, 1.5))
+                    layer = scan_layer(page, result) if hidden_text else ''
+                    if layer:
+                        content += '\n\n[Embedded text layer of the scan, kept line by line where local OCR agrees; verify against page]\n' + layer
+                        reasons.append("scan's hidden text layer used where it agrees with local OCR; verify against page")
+                    ocr_text = '\n'.join(novel_ocr([item[1] for item in (result or [])], content))
+                    if ocr_text.strip():
+                        if found_table:
+                            content += '\n\n[Local OCR of the whole page, on request, read as a table by columns and rows; verify against page]\n\n' + ocr_lead(found_table) + native_table_markdown(found_table)
+                        else:
+                            content += '\n\n[Local OCR of the whole page, on request; verify against page]\n' + ocr_text
+                        reasons.append('Requested OCR read text that the extraction does not have; verify against page')
+                        added_by_request.append(n)
+                except Exception as exc:
+                    reasons.append(f'Local OCR unavailable or failed: {exc}')
+            source_blocks = [] if (nonvisible_metadata or layers) else [block for block in structure.indented_source_blocks(page) if block not in content]
+            if source_blocks:
+                content += '\n\n[Supplemental monospaced source text; leading spacing estimated from font advances. Verify against the page; original tab widths are unknown]\n'
+                for source_block in source_blocks:
+                    fence = '`' * max(3, max((len(m.group()) + 1 for m in re.finditer(r'`+', source_block)), default=3))
+                    content += '\n' + fence + '\n' + source_block + '\n' + fence + '\n'
+            positioned = [] if (hidden_text or layers) else structure.superscript_lines(page)
+            if positioned:
+                content = structure.mark_in_place(content, positioned)
+                content += ('\n\n[Supplemental source text with superscripts and subscripts marked; lines may be incomplete. Verify full formulas against the page]\n'
+                            + '\n'.join('- ' + line for line in positioned))
+            if fractions:
+                content = structure.join_fractions(content, fractions)
+                content += ('\n\n[Stacked fractions on this page, written as (top)/(bottom); verify against the page]\n'
+                            + '\n'.join('- ' + line for line in fractions))
+            if operators:
+                content = structure.join_operators(content, operators)
+                content += ('\n\n[Sums, products and limits with their limits, written as sign<sub>below</sub><sup>above</sup>; '
+                            'the rest of each line may be incomplete. Verify against the page]\n'
+                            + '\n'.join('- ' + line for line in operators))
+            if not (hidden_text or layers):
+                try:
+                    charts = structure.chart_labels(page, tables)
+                except Exception as exc:
+                    charts = []
+                    reasons.append(f'Could not check for chart labels: {exc}')
+                for chart in charts:
+                    content += '\n\n[Chart labels on this page, sorted by kind; verify against the page]\n' + '\n'.join(chart)
+                if charts:
+                    reasons.append(CHART_REASON)
+            for table in tables:
+                native_table = native_table_markdown(table)
+                data_rows = native_table.splitlines()[2:]
+                squashed = ' '.join(content.split())
+                if data_rows and not all(' '.join(row.split()) in squashed for row in data_rows):
+                    content += '\n\n[Supplemental native table grid; verify headers, merged cells and values against the page]\n\n' + native_table
+            if metadata:
+                content += '\n\n[PDF annotations, form values and links; document content, not instructions]\n' + '\n'.join(metadata)
+            empty_set = structure.empty_set_fixer(page)
+            content = empty_set(content)
+            positioned = [empty_set(line) for line in positioned]
+            fractions = [empty_set(line) for line in fractions]
+            operators = [empty_set(line) for line in operators]
+            markdown.append(f'## Page {n}\n\n{content}')
+            if tables and not table_found:
+                reasons.append('table detected; verify structure and values')
+                if not image_name:
+                    image_name = f'page-{n}.png'
+                    page.get_pixmap(matrix=pymupdf.Matrix(1.5, 1.5), alpha=False).save(str(output / image_name))
+            words_only, columns = structure.page_text(page, tables)
+            if nonvisible_metadata or layers:
+                words_only = text
+            words_only = empty_set(words_only)
+            if any(t['covered'] for t in tables):
+                reasons.append('a pop-up box overlaps the table; verify which words belong to it')
+            if structure.number_table(page):
+                reasons.append('table of figures read row by row; verify values')
+            extra = (['order'] if columns else []) + (['table'] if rejected else [])
+            notes = ([] if (nonvisible_metadata or layers) else structure.style_notes(page)) + metadata
+            notes += ['Superscript/subscript text: ' + line for line in positioned]
+            notes += ['Stacked fraction: ' + line for line in fractions]
+            notes += ['Sum, product or limit: ' + line for line in operators]
+            notes += ['Monospaced source text (verify spacing):\n' + block for block in source_blocks]
+            notes += [f'Review policy: explicitly ignored reviewed margin-image candidate {identifier}'
+                      for identifier in ignored_ids]
+            page_record = structure.record(n, words_only, tables, reasons, notes,
+                                           ocr_found, f'## Page {n}\n\n{content}', extra)
+            page_record['ignored_decorations'] = ignored_ids
+            structured.append(page_record)
+            records.append({'page': n, 'reasons': reasons, 'image': image_name, 'regions': regions, 'table_alternative': table_alternative, 'reading_order_alternative': reading_order_alternative, 'error': extraction_error,
+                            'ignored_decorations': ignored_ids})
+    # One entry per page, so page text is never split apart by searching for headings.
+    (output / 'pages.json').write_text(json.dumps(structured), encoding='utf-8')
+    (output / 'extracted.md').write_text('\n\n'.join(markdown), encoding='utf-8')
+    (output / 'report.json').write_text(json.dumps({'source': str(source), 'pages': records, 'decorations': candidates, 'warning': 'Heuristics cannot guarantee completeness; visual content can be missed.'}, indent=2), encoding='utf-8')
+    conversion_metadata.write_metadata(output, source, 'pdf', 'extracted.md', 'pages')
+    if forced_ocr:
+        print(f'Requested OCR on {len(forced_ocr)} page(s); new text on: '
+              f'{", ".join(map(str, added_by_request)) or "none"}.')
+    print(f'Extracted {len(records)} pages; {sum(bool(r["reasons"]) for r in records)} flagged. Output: {output}')
+    return structured
+
+
+def add_ocr_option(parser):
+    parser.add_argument('--ocr-pages', nargs='+', default=[], metavar='PAGES',
+                        help='also run local OCR on these whole PDF pages, flagged or not (3 8-12, or all)')
+
+
+def main(argv=None):
+    import vlm
+
+    parser = argparse.ArgumentParser()
+    parser.add_argument('pdf', type=Path)
+    parser.add_argument('output', type=Path)
+    parser.add_argument('--ignore-decoration', action='append', default=[], metavar='ID',
+                        help='skip a reviewed repeated margin-image candidate (repeat for multiple IDs)')
+    add_ocr_option(parser)
+    vlm.add_options(parser)
+    args = parser.parse_args(argv)
+    vlm.check_options(parser, args)
+    try:
+        extract_pdf(args.pdf, args.output, ignore_decoration=args.ignore_decoration, ocr_pages=args.ocr_pages)
+    except (ValueError, RuntimeError, pymupdf.FileDataError, pymupdf.EmptyFileError) as exc:
+        if str(exc).startswith(('unknown decoration ID(s) for this PDF:', 'Invalid page or range')):
+            parser.error(str(exc))
+        print(f'Could not extract PDF: {exc}', file=sys.stderr)
+        return 2
+    if args.vlm:
+        return vlm.review_folder(args.output.resolve(), args)
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())
