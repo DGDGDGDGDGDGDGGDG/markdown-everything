@@ -1,14 +1,6 @@
-# markdown-converter
+# Markdown Everything
 
-Converts documents locally to Markdown and structured page records, with review flags for content extraction may lose. The aim is to reduce repeated visual reading while keeping uncertain content visible for review.
-
-- **PDF:** page-by-page extraction, local OCR and review flags.
-- **Word and PowerPoint:** structural extraction, extra content checks and a LibreOffice PDF copy for review. Word and PowerPoint files are read by the project's own readers (docx_reader.py, pptx_reader.py). Old .doc, OpenDocument .odt and .rtf files are read through a .docx copy made by LibreOffice. The office command also writes structured pages.
-- **Spreadsheets:** values, formulas, comments, hidden content and review flags, read from the workbook XML by the project's own reader (xlsx_reader.py).
-- **Pictures:** local OCR for PNG, JPEG, GIF, TIFF, BMP and WebP, with a saved image reference and a review warning for each frame. Words alone do not establish visual meaning.
-- **Other formats:** basic MarkItDown conversion, flagged because completeness checks are unavailable.
-
-Before making changes, read this README and [status.md](status.md). Update status for each change and review README for affected setup, usage, behavior, limits and maintenance guidance.
+Convert documents to Markdown locally, with review flags for anything that may have been lost.
 
 ## Processing order
 
