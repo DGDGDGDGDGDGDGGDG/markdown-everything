@@ -1,6 +1,6 @@
 # Next work
 
-Last reviewed: 18 December 2026 (after the README intro change), against `status.md`.
+Last reviewed: 19 December 2026 (after the README rewrite), against `status.md`.
 
 This file lists open work and its state. `status.md` is the record of what was done and verified; this file is the forward-looking list. Whenever a change finishes, adds, narrows or blocks an item here, update the item in the same change and record "ROADMAP reviewed" in `status.md`. Delete an item once it is done and verified, and say where in `status.md`. Do not leave finished work listed as open, and do not list ideas as planned unless someone intends to do them.
 
