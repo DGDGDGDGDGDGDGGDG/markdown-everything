@@ -1,5 +1,7 @@
 """A scan's hidden text layer is used only line by line where the page's own OCR agrees, and never when it does not.
 Pages are constructed here, with a stand-in OCR engine; no real scan or held-out page is used."""
+import os
+os.environ['MARKDOWN_OCR_MEDIUM'] = '0'  # these tests use fake engines
 from pathlib import Path
 import contextlib
 import io

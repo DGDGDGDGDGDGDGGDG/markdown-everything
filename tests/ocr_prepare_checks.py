@@ -1,4 +1,6 @@
 """Scanned pages are cleaned before OCR: edges, uneven light, noise; weak readings are retried."""
+import os
+os.environ['MARKDOWN_OCR_MEDIUM'] = '0'  # these tests use fake engines
 from pathlib import Path
 import sys
 import types

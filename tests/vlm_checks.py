@@ -2,6 +2,8 @@
 
 Run: python tests/vlm_checks.py
 """
+import os
+os.environ['MARKDOWN_OCR_MEDIUM'] = '0'  # these tests use fake engines
 import base64
 import contextlib
 import http.server
