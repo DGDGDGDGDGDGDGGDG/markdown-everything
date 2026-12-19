@@ -20,7 +20,7 @@ python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 ~~~
 
-`[ocr]` adds the OCR engine that reads scans and words in pictures. A plain `pip install .` leaves it out: everything else still works, and each scan or picture that was not read is marked and flagged.
+`[ocr]` adds the OCR engine that reads scans and words in pictures (RapidOCR 3.10 with the PP-OCRv6 small models, about 31 MB, bundled in the package; Apache 2.0). A plain `pip install .` leaves it out: everything else still works, and each scan or picture that was not read is marked and flagged.
 
 To build a one-file Windows program that needs no Python, see [the guide](docs/guide.md#standalone-windows-program).
 

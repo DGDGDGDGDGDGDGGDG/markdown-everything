@@ -138,7 +138,7 @@ class VLMChecks(unittest.TestCase):
         cls.fake = FakeOllama()
         # A clean conversion made once without --vlm, copied for each test.
         cls.clean = cls.base / 'clean'
-        with patch.dict(sys.modules, {'rapidocr_onnxruntime': types.SimpleNamespace(RapidOCR=NoOCR)}):
+        with patch.dict(sys.modules, {'rapidocr': types.SimpleNamespace(RapidOCR=NoOCR)}):
             code, cls.clean_output = quiet(pdf_pipeline.main, [str(cls.pdf), str(cls.clean)])
         assert code == 0, cls.clean_output
 
@@ -229,7 +229,7 @@ class VLMChecks(unittest.TestCase):
                 return [[[[0, 0], [9, 0], [9, 9], [0, 9]], 'words only in a picture', 0.99]], None
 
         out = Path(tempfile.mkdtemp(dir=self.base))
-        with patch.dict(sys.modules, {'rapidocr_onnxruntime': types.SimpleNamespace(RapidOCR=Reads)}):
+        with patch.dict(sys.modules, {'rapidocr': types.SimpleNamespace(RapidOCR=Reads)}):
             code, printed = quiet(pdf_pipeline.main, [str(self.pdf), str(out), '--ocr-pages', '1'])
         self.assertEqual(code, 0, printed)
         page = json.loads((out / 'report.json').read_text(encoding='utf-8'))['pages'][0]
@@ -469,7 +469,7 @@ class VLMChecks(unittest.TestCase):
 
     def test_conversion_command_runs_review_when_asked(self):
         out = self.base / 'with-vlm'
-        with patch.dict(sys.modules, {'rapidocr_onnxruntime': types.SimpleNamespace(RapidOCR=NoOCR)}):
+        with patch.dict(sys.modules, {'rapidocr': types.SimpleNamespace(RapidOCR=NoOCR)}):
             code, output = quiet(pdf_pipeline.main, [str(self.pdf), str(out), '--vlm', '--ollama-url', self.fake.url])
         self.assertEqual(code, 0, output)
         self.assertEqual(len(self.fake.chats()), 2)

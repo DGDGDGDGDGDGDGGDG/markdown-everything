@@ -2,6 +2,10 @@
 
 Updated: 18 December 2026 (Asia/Singapore), fractions in exponents and multi-line-cell tables.
 
+## OCR engine: RapidOCR 3.10, PP-OCRv6 small (19 December 2026)
+
+The `ocr` extra is now `rapidocr==3.10.0` plus `onnxruntime` (was `rapidocr-onnxruntime==1.2.3`). `ocr_guard.Engine` wraps the new engine and keeps the old call and result format (`(lines, None)`, lines as `[box, text, score]`), so the readers did not change. Memory: `bounded_picture` pads a picture with white (right or bottom, positions unchanged) so its longer side is at most 8 times the shorter and each side is at least 32 px; the new engine took over 6 GB on a 2 x 634 picture without it (stopped at an 8 GB limit), and the old guard did not attach to the new library. Upside-down pages: the engine counts the lines its angle classifier turned (`flipped`), and `FlipCounting` reads that. The standalone build spec, requirements.txt, the Tests workflow and README follow the new package names. `tests/thin_image_ocr_checks.py` was rewritten for the new guard.
+
 ## Optional OCR (19 December 2026)
 
 `rapidocr-onnxruntime` moved from a required dependency to the `ocr` extra (`pip install ".[ocr]"`). Without it, scanned pages, pictures inside pages, picture files and requested `--ocr-pages` are marked in the Markdown and flagged as unread. requirements.txt, the standalone build and the Tests workflow still install OCR; the build now stops if it is missing. New `tests/optional_ocr_checks.py` covers both modes; "without OCR" was simulated by blocking the import, and a real install without the package was not tried. The standalone program was not rebuilt, and the installed converter is unchanged.
