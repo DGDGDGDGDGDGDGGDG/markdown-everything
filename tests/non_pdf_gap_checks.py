@@ -19,11 +19,13 @@ class FindLibreOffice(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             exe = Path(tmp) / 'soffice'
             exe.write_text('')
-            with patch('shutil.which', lambda name: str(exe) if name == 'soffice' else None):
+            with patch('shutil.which', lambda name: str(exe) if name == 'soffice' else None), \
+                    patch.object(Path, 'exists', lambda self: self == exe):
                 self.assertEqual(office.find_libreoffice(), exe)
 
     def test_libreoffice_name_is_tried_too(self):
-        with patch('shutil.which', lambda name: '/opt/x/libreoffice' if name == 'libreoffice' else None):
+        with patch('shutil.which', lambda name: '/opt/x/libreoffice' if name == 'libreoffice' else None), \
+                patch.object(Path, 'exists', lambda self: False):
             self.assertEqual(office.find_libreoffice(), Path('/opt/x/libreoffice'))
 
     def test_none_when_absent(self):
