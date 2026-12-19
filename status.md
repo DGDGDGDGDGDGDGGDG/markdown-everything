@@ -2,6 +2,10 @@
 
 Updated: 19 December 2026, whole-line equation fixes (PR 30 figures corrected, caption and Adam leftovers).
 
+## Formula and fraction test set (19 December 2026)
+
+A quick set of only formula and fraction facts, runnable in under a minute with OCR off. Part A (dev, may be tuned): every formula and fraction fact of sets 3, 4 and 5 on only their pages, 17 pages, 102 facts. Part B (fresh, frozen, never tune): 7 new born-digital arXiv pages from different fields (machine learning, quantum computing, astronomy, category theory, string theory), 102 facts written from page pictures before the converter ran, scored once. Scores on main (dc7ae9b, OCR off): dev 74/102 (formula 68/94, fraction 6/8); fresh 52/102 (formula 45/85, fraction 7/17). Dev is tuned, so only fresh says how formulas do on new pages; it is small and has one author. Gaps: arXiv only, no slides or textbooks. Files are kept outside the repository like the other sets. Run: `python tests/heldout_score.py tmp/heldout-eq/dev "eq-dev"` and `... tmp/heldout-eq/fresh "eq-fresh"`. README and ROADMAP updated.
+
 ## Whole-line equations: PR 30 figures, labelled, and the follow-up (19 December 2026)
 
 PR 30 (equation reader writes the right equation or nothing) scored, on the tuned sets 3, 4 and 5 (set 6 never run), with the OCR extra not installed: set 3 82 to 84 of 140, set 4 468 to 472 of 560, set 5 210 to 209 of 414. With the OCR extra installed: 114 to 116, 486 to 490, 349 to 348. The two columns are different measurements and must not be mixed. The survey over every page of sets 3 to 5 counted lines in the "Displayed equations read as whole lines" section that had prose words, control codes, word fragments or unbalanced brackets: 71 lines before, 68 after (the earlier "6 of 45 to 1 of 42" was wrong).
