@@ -26,6 +26,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from pdf_pipeline import extract_pdf  # noqa: E402
+from structure import KEEP_HYPHEN  # noqa: E402
 
 LATEX = {
     'cap': '∩', 'cup': '∪', 'emptyset': '∅', 'varnothing': '∅', 'infty': '∞', 'le': '≤', 'leq': '≤',
@@ -65,8 +66,14 @@ def found(expected, text, table):
         return True
     # A fact copied from a page that ends in a line-end hyphen ('combi-') is
     # satisfied when the converter joined the word ('combination').
+    # The next letter must be lower case, and a stem that ends in a compound prefix ('self-')
+    # is not accepted, since 'selfattention' is a wrong join, not a joined word.
     if re.search(r'[A-Za-z]-\s*$', expected):
-        return normalise(re.sub(r'-\s*$', '', expected)) in norm_text
+        stem = re.sub(r'-\s*$', '', expected)
+        last = re.search(r'[A-Za-z]+$', stem).group().casefold()
+        if last in KEEP_HYPHEN:
+            return False
+        return re.search(re.escape(normalise(stem)) + r'[a-z]', norm_text) is not None
     return False
 
 

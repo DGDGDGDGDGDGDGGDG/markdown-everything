@@ -1847,7 +1847,9 @@ def join_hyphenated(text):
     out = []
     for line in text.split('\n'):
         at = len(out) - 2 if len(out) > 1 and not out[-1].strip() else len(out) - 1  # a blank line may separate them
-        if at >= 0 and line[:1].islower() and out[at][-1:] == '-' and not out[at].lstrip().startswith(('|', '#', '-', '*', '>', '<')):
+        gap = at != len(out) - 1
+        same_column = not gap or len(out[at]) - len(out[at].lstrip()) == len(line) - len(line.lstrip())
+        if at >= 0 and same_column and line[:1].islower() and out[at][-1:] == '-' and not out[at].lstrip().startswith(('|', '#', '-', '*', '>', '<')):
             tail = re.search(r'([A-Za-z]{2,})-$', out[at])
             word = line.split(' ', 1)[0]
             core = re.match(r'[a-z]+', word).group()
