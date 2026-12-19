@@ -933,7 +933,7 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=()):
             content = structure.join_underscores(content, structure.drawn_underscores(page))
             cases = [empty_set(line) for line in cases]
             equations = [empty_set(line) for line in equations]
-            content = structure.join_hyphenated(content)
+            content = structure.join_hyphenated(textlayer.fix_text(content))
             markdown.append(f'## Page {n}\n\n{content}')
             if tables and not table_found:
                 reasons.append('table detected; verify structure and values')
