@@ -1346,7 +1346,7 @@ def flag_codes(reasons):
     codes = []
     for reason in reasons:
         low = reason.lower()
-        code = ('table' if 'table' in low and 'vector' not in low else
+        code = ('table' if re.search(r'\btable', low) and 'vector' not in low else
                 'diagram' if 'vector graphics' in low or 'drawn shapes' in low or 'smartart' in low else
                 'image' if 'image' in low or 'picture' in low or 'chart' in low else
                 'formula' if 'equation' in low or 'fraction' in low or 'superscript' in low or 'raised small' in low else
@@ -1408,6 +1408,8 @@ def reading_order(boxes):
 KEEP_HYPHEN = {'self', 'non', 'semi', 'anti', 'multi', 'co', 'ex', 'pre', 'post', 'well', 'half', 'cross', 'all', 'high', 'low',
                'long', 'short', 'large', 'small', 'real', 'time', 'data', 'single', 'double', 'open', 'closed', 'first', 'second',
                'third', 'least', 'two', 'three', 'four', 'five', 'one'}
+# Second halves that nearly always close a compound ("decision-" / "making"), so its hyphen is kept too.
+KEEP_AFTER_HYPHEN = {'based', 'making', 'driven', 'specific', 'dependent', 'independent', 'oriented', 'aware', 'free', 'related'}
 
 
 def join_hyphenated(text):
@@ -1421,7 +1423,8 @@ def join_hyphenated(text):
         if out and line[:1].islower() and out[-1][-1:] == '-' and not out[-1].lstrip().startswith(('|', '#', '-', '*', '>', '<')):
             tail = re.search(r'([A-Za-z]{2,})-$', out[-1])
             word = line.split(' ', 1)[0]
-            if tail and tail.group(1).casefold() not in KEEP_HYPHEN and '-' not in word and re.fullmatch(r'[a-z]+[.,;:)!?]*', word):
+            if tail and tail.group(1).casefold() not in KEEP_HYPHEN and '-' not in word \
+                    and word.rstrip('.,;:)!?') not in KEEP_AFTER_HYPHEN and re.fullmatch(r'[a-z]+[.,;:)!?]*', word):
                 out[-1] = out[-1][:-1] + line
                 continue
         out.append(line)
@@ -1704,6 +1707,113 @@ def rule_tables(page, placed=None):
         used = {w[5:8] for w in inside}
         result.append({'header': first, 'rows': rows, 'bbox': list(region), 'words': used, 'covered': False,
                        'fractions': 0, 'rule': True})
+    # Where no table with cells over lines was found, look for one with a printed line to a row.
+    chars = None
+    for run in runs:
+        left, right = min(r[0] for r in run), max(r[1] for r in run)
+        region = pdfengine.Rect(left - 3, run[0][2], right + 3, run[-1][2])
+        inside = [w for w in found if region.contains(centre(w)) and w[3] - w[1] > 2]
+        if len(run) < 3 or len(inside) < 8 or any(region.intersects(pdfengine.Rect(t['bbox'])) for t in result):
+            continue
+        chars = math_chars(page) if chars is None else chars
+        result += plain_rule_tables(run, found, median(w[3] - w[1] for w in inside), chars)
+    return result
+
+
+def has_power(chars, region):
+    """True when a smaller character stands raised just after a figure, as in a power of ten."""
+    inside = [c for c in chars if region.contains(centre(c[0])) and c[1].strip()]
+    figures = [c for c in inside if c[1].isdigit()]
+    return any(c[2] < f[2] * .8 and abs(c[0].x0 - f[0].x1) < f[2] * .2 and f[2] * .15 < f[3][1] - c[3][1] < f[2]
+               for c in inside if c[1].isdigit() or c[1] in '-+\u2212' for f in figures)
+
+
+def plain_rule_tables(rules, found, height, chars):
+    """Tables of figures set between horizontal rules, one printed line to a row.
+
+    Rules of one width are taken in turn: a stretch between two of them belongs to a table when nearly
+    every line in it has words standing well apart, so prose under a page rule is left out. Stretches that
+    follow each other make one table, with the first as its header. It is kept only with three columns or
+    more and two body rows or more that are mostly figures, so prose, lists and word tables are left to
+    the other readers.
+    """
+    left, right = min(b[0] for b in rules), max(b[1] for b in rules)
+    bands = []
+    for upper, lower in zip(rules, rules[1:]):
+        inside = [w for w in found if left - 3 <= centre(w).x <= right + 3 and upper[2] < centre(w).y < lower[2]
+                  and w[3] - w[1] > 2]
+        if not inside:
+            continue
+        runs = runs_of(inside, height)
+        lines = line_groups(runs, height * .45)
+        apart = sum(len(line['items']) > 1 for line in lines)
+        bands.append((upper[2], lower[2], inside, apart * 5 >= len(lines) * 4, len(lines)))
+    groups, current, before = [], [], None
+    for band in bands + [(0, 0, [], False, 0)]:
+        if band[3]:
+            # A heading of a few lines may have its words close together; it still heads the table below it.
+            if not current and before and before[4] <= 3:
+                current.append(before)
+            current.append(band)
+        else:
+            if len(current) >= 2:
+                groups.append(current)
+            current, before = [], band
+    result = []
+    for group in groups:
+        inside = [w for band in group for w in band[2]]
+        head = group[0][2]
+        body = [w for band in group[1:] for w in band[2]]
+        # A raised figure after a figure (a power) would be flattened into its cell.
+        if len({w[5:8] for w in inside}) != len(inside) \
+                or has_power(chars, pdfengine.Rect(left - 3, group[0][0], right + 3, group[-1][1])):
+            continue
+        lines = line_groups(body, height * .45)
+        steps = range(int(left), int(right) + 2)
+        crossing = len(lines) // 10
+        spans = []
+        for x in steps:
+            if sum(any(w[0] <= x <= w[2] for w in line['items']) for line in lines) > crossing:
+                if spans and x - spans[-1][1] <= max(1, height * .4):  # a word space does not part columns
+                    spans[-1][1] = x
+                else:
+                    spans.append([x, x])
+        if not 3 <= len(spans) <= 14:
+            continue
+        def which(w):
+            middle = (w[0] + w[2]) / 2
+            return min(range(len(spans)), key=lambda i: max(spans[i][0] - middle, middle - spans[i][1], 0))
+
+        def joined(cell):  # pieces that touch, such as a raised figure and its letter, are one word
+            text, end = '', None
+            for w in cell:
+                text += ('' if end is None or w[0] - end < height * .1 else ' ') + w[4]
+                end = w[2]
+            return text
+
+        def cells(line):
+            row = [[] for _ in spans]
+            for w in sorted(line['items'], key=lambda w: w[0]):
+                row[which(w)].append(w)
+            return [clean(joined(cell)) for cell in row]
+
+        rows = [cells(line) for line in lines]
+        heads = [cells(line) for line in line_groups(head, height * .45)]
+        # A column of nothing but bracketed figures, such as an error, belongs to the column before it.
+        for i in range(len(spans) - 1, 1, -1):
+            own = [row[i] for row in rows if row[i]]
+            if own and all(cell.startswith('(') for cell in own):
+                for row in rows + heads:
+                    row[i - 1:i + 1] = [clean(' '.join(c for c in row[i - 1:i + 1] if c))]
+        columns = len(rows[0]) if rows else 0
+        figures = [cell for row in rows for cell in row[1:] if cell]
+        if columns < 3 or len(rows) < 2 or len(figures) < .7 * len(rows) * (columns - 1) \
+                or sum(any(c.isdigit() for c in cell) for cell in figures) < .7 * len(figures):
+            continue
+        header = [clean(' '.join(row[i] for row in heads if row[i])) for i in range(columns)]
+        result.append({'header': header, 'rows': rows,
+                       'bbox': [left - 3, group[0][0], right + 3, group[-1][1]],
+                       'words': {w[5:8] for w in inside}, 'covered': False, 'fractions': 0, 'rule': True, 'plain': True})
     return result
 
 
@@ -1850,6 +1960,8 @@ def checked_tables(page):
     for table in rule_tables(page, placed):
         rect = pdfengine.Rect(table['bbox'])
         overlapping = [t for t in good if rect.intersects(pdfengine.Rect(t['bbox']))]
+        if table.get('plain') and overlapping:
+            continue
         # It replaces tables it contains, never a larger table that already passed the checks and holds it.
         if all((rect + (-3, -3, 3, 3)).contains(pdfengine.Rect(t['bbox'])) for t in overlapping):
             good = [t for t in good if t not in overlapping]
@@ -2370,10 +2482,12 @@ def reverse_reading(result, path):
     turned = [(([[width - x, height - y] for x, y in box][2:] + [[width - x, height - y] for x, y in box][:2]), text, score)
               for box, text, score in result]
     turned.sort(key=lambda item: (min(y for _, y in item[0]), min(x for x, _ in item[0])))
+    # Half a usual line height, so the reach holds at any picture resolution.
+    reach = median(max(y for _, y in box) - min(y for _, y in box) for box, _, _ in turned) / 2 if turned else 0
     for i in range(1, len(turned)):
         j = i
         # Boxes of one level line can differ by a few pixels in height; order those left to right.
-        while j > 0 and abs(min(y for _, y in turned[j][0]) - min(y for _, y in turned[j - 1][0])) < 10 \
+        while j > 0 and abs(min(y for _, y in turned[j][0]) - min(y for _, y in turned[j - 1][0])) < reach \
                 and min(x for x, _ in turned[j][0]) < min(x for x, _ in turned[j - 1][0]):
             turned[j], turned[j - 1] = turned[j - 1], turned[j]
             j -= 1

@@ -19,6 +19,8 @@ join = structure.join_hyphenated
 assert join('The consoli-\ndation of the compa-\nnies was complete.') == 'The consolidation of the companies was complete.'
 assert join('a self-\ncontained unit') == 'a self-\ncontained unit'  # compound kept
 assert join('the state-\nof-the-art kit') == 'the state-\nof-the-art kit'
+assert join('their decision-\nmaking, and') == 'their decision-\nmaking, and'  # compound kept
+assert join('a model-\nbased plan') == 'a model-\nbased plan'
 assert join('| a- |\nb') == '| a- |\nb'
 assert join('range 5-\n7 units') == 'range 5-\n7 units'
 assert join('Heading-\nNext') == 'Heading-\nNext'  # capital continuation is a new sentence or name

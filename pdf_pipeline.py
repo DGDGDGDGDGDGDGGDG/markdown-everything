@@ -323,6 +323,24 @@ class FlipCounting:
         return self.engine(*args, **kwargs)
 
 
+# A scan with a hidden text layer is not cleaned (see ocr_prepare), but the review picture (108 dots per inch) is
+# too coarse for small or faded print, so it is read from a sharper one. A very large page is held to 3000 px on
+# its longer side so memory stays bounded.
+OCR_SCALE, OCR_SIDE = 200 / 72, 3000
+
+
+def sharper_reading(engine, page, path):
+    """(result, turned) of a whole page read at 200 dpi, in the coordinates of the review picture at `path` (1.5)."""
+    scale = max(1.5, min(OCR_SCALE, OCR_SIDE / max(page.rect.width, page.rect.height)))
+    big = f'{path}.ocr.png'
+    try:
+        page.get_pixmap(matrix=pdfengine.Matrix(scale, scale), alpha=False).save(big)
+        result, turned = structure.upright_ocr(engine, big)
+    finally:
+        Path(big).unlink(missing_ok=True)
+    return ocr_prepare.scaled(result, 1.5 / scale), turned
+
+
 def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=()):
     """Extract a PDF and write the existing page-review files; return page records.
 
@@ -537,7 +555,7 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=()):
                 reasons.append('inline highlights were misread as a table; prose rebuilt in reading order, verify visually')
             if not (nonvisible_metadata or layers):
                 content = structure.tidy_tables(content, page, tables)
-                ruled = [t for t in tables if t.get('rule')]
+                ruled = [t for t in tables if t.get('rule') and not t.get('plain')]  # a plain one is added below the text
                 if ruled and not all(row in content for t in ruled for row in native_table_markdown(t).splitlines()[2:]):
                     # Rows whose cells run over several lines come out of the first extractor with labels and values
                     # on different lines. Write the page from its own words, with each such table read by its columns.
@@ -686,7 +704,7 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=()):
                 if (len(text.split()) < 20 or '\ufffd' in text) and not (vertical_native and not images):
                     whole_page_ocr_attempted = True
                     try:
-                        result, turned = (structure.upright_ocr(get_ocr(), str(output / image_name)) if hidden_text else
+                        result, turned = (sharper_reading(get_ocr(), page, str(output / image_name)) if hidden_text else
                                           ocr_prepare.read_page(get_ocr(), page, str(output / image_name), structure.upright_ocr, pdfengine))
                         found_table = structure.ocr_table(result)
                         ocr_found += structure.ocr_entries(result, None if turned else held_text(page, text, 1.5))
@@ -744,8 +762,8 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=()):
                     image_name = f'page-{n}.png'
                     page.get_pixmap(matrix=pdfengine.Matrix(1.5, 1.5), alpha=False).save(str(output / image_name))
                 try:
-                    result, turned = (structure.upright_ocr(get_ocr(), str(output / image_name)) if hidden_text else
-                                          ocr_prepare.read_page(get_ocr(), page, str(output / image_name), structure.upright_ocr, pdfengine))
+                    result, turned = (sharper_reading(get_ocr(), page, str(output / image_name)) if hidden_text else
+                                      ocr_prepare.read_page(get_ocr(), page, str(output / image_name), structure.upright_ocr, pdfengine))
                     found_table = structure.ocr_table(result)
                     ocr_found += structure.ocr_entries(result, None if turned else held_text(page, text, 1.5))
                     layer = scan_layer(page, result) if hidden_text else ''
