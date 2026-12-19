@@ -53,6 +53,26 @@ def joined(chars):
     return [c for c in out if id(c) not in gone]
 
 
+def stacked_pieces(chars, big):
+    """A tall single or double bar of TeX's large-symbol font arrives as two glyphs of the same code, one above the
+    other: keep one sign spanning both, so a norm reads as one bar on each side."""
+    out, placed = [], set()
+    for item in chars:
+        r, v, s, o = item
+        twin = next((k for k in out if id(k) in big and id(item) in big and k[1] == v and v in '|‖'
+                     and abs(k[0].x0 - r.x0) < 1 and k[0].y0 - 1 <= r.y1 and r.y0 <= k[0].y1 + 1), None)
+        if twin is None:
+            out.append(item)
+            continue
+        box = structure.pdfengine.Rect(twin[0].x0, min(twin[0].y0, r.y0), twin[0].x1, max(twin[0].y1, r.y1))
+        # a tall bar's lower end sits about a quarter em under the line's baseline, so it needs no settling
+        merged = (box, v, s, (0, max(twin[3][1], o[1]) - .5))
+        out[out.index(twin)] = merged
+        big.discard(id(twin))
+        placed.add(id(merged))
+    return out, placed
+
+
 def page_chars(page):
     chars, big = [], set()
     for block in page.get_text('rawdict')['blocks']:
@@ -62,8 +82,8 @@ def page_chars(page):
             for span in line['spans']:
                 radical = span['font'].upper().startswith(('CMSY', 'CMEX'))
                 for c in span.get('chars', []):
-                    if not c['c'].strip():
-                        continue
+                    if not c['c'].strip() and not (c['c'] in '\t\n\x0b\x0c\r' and structure.large_symbol_font(span['font'])):
+                        continue  # a space; code 0x0d of TeX's large-symbol font is a double bar, but arrives as a carriage return
                     value = '√' if radical and c['c'] == 'p' else structure.large_symbol(span['font'], c['c'])
                     value = FIXES.get((structure.large_symbol_font(span['font']), value), value)
                     if structure.large_symbol_font(span['font']) and value == c['c'] and (value < ' ' or '\ue000' <= value <= '\uf8ff'):
@@ -73,13 +93,16 @@ def page_chars(page):
                     chars.append(item)
                     if structure.large_symbol_font(span['font']) and value != '√':
                         big.add(id(item))
+    chars, placed = stacked_pieces(chars, big)
     out = []
     for item in joined(structure.joined_accents(chars)):
         r, v, s, o = item
         ch = Ch(r.x0, r.x1, r.y0, r.y1, o[1], s, v)
-        ch.floating = id(item) in big
+        ch.floating = id(item) in big and id(item) not in placed
         if ch.text in OPERATORS and ch.text not in '∫∮' and ch.x1 - ch.x0 < .9 * s and ch.floating:
             ch.x1 = ch.x0 + 1.05 * s  # a sign whose font lacks widths: the printed sign is about an em wide
+        if ch.text == '√' and ch.x1 - ch.x0 < .7 * s:
+            ch.x1 = ch.x0 + .83 * s  # a radical sign whose font lacks widths: it is about 0.83 em wide, and the rule starts at its edge
         out.append(ch)
     return out
 
@@ -257,11 +280,14 @@ def read(chars, bars, size, depth=0):
         if not sign:
             continue
         sign = sign[0]
-        inner = [c for c in stack(pool, bar, False, size, bars) if c is not sign]
+        inner = [c for c in stack(pool, bar, False, size, bars) if c is not sign and c.x0 < bar[1] - .15 * size]  # not the comma after the radicand
         if not inner:
             continue
         index = [c for c in pool if c.size < .85 * size and sign.x0 - 6 <= c.mid <= sign.x0 + 2 and sign.base - 1.3 * size < c.base < sign.base - .3 * size
                  and c is not sign]
+        if not index:  # a root sign tall enough to hold its index in the crook of the sign (a fourth root)
+            index = [c for c in pool if c.size < .85 * size and sign.x0 <= c.mid <= sign.x1 - .15 * size and sign.top - 1 <= c.top and c.bottom <= sign.bottom + 1
+                     and c is not sign and c.text.isalnum()]
         for c in inner + index + [sign]:
             if c in pool:
                 pool.remove(c)
@@ -440,6 +466,44 @@ def prose(line):
     return any(len(r) >= 9 for r in runs) or len(runs) >= 3 or spaces >= 3
 
 
+KNOWN_WORDS = FUNCTIONS | {'Var', 'Cov', 'Attention', 'clip', 'Uniform', 'data', 'old', 'CLIP', 'CPI', 'ReLU', 'Concat', 'head', 'MultiHead',
+                         'tanh', 'sinh', 'cosh', 'diag', 'tr', 'Tr', 'dx', 'dt', 'prox', 'sign', 'Norm', 'LayerNorm', 'BN'}
+PROSE_WORDS = re.compile(r'(?<![A-Za-z])(?:and|or|where|for|do|then|with|is|are|of|the|to|in|on|at|as|by|we|so|be|it|an|that|this|from|'
+                         r'end|return|repeat|until|while|let|such|when|have|has|using|taking|note|since|thus|hence)(?![a-z])')
+
+
+def unsure(text, line, pool, size, base, x0, x1):
+    """True when a line should not be written: it holds control codes or words, or characters of the same band were left out.
+
+    A wrong equation is worse than a missing one, so every doubt drops the line.
+    """
+    if re.search(r'[\x00-\x1f\ue000-\uf8ff]', text):
+        return True  # a piece of a tall bracket or a glyph without a code
+    bare = re.sub(r'[_^]\{[^{}]*\}', '', text)
+    if PROSE_WORDS.search(bare):
+        return True  # running text or pseudo-code joined to the formula
+    if re.search(r'_[^{\s^_}]_|\^[^{\s^_}]\^|_[∑∏]|\^[∑∏]', bare):
+        return True  # two scripts of one base written one after the other: letters of another row were taken in
+    for limit in re.finditer(r'[∑∏]_(\{[^{}]*\}|.)', text):
+        low = limit.group(1).strip('{}')
+        if re.search(r'[=∈<≤→]', low) and not re.match(r'[A-Za-z](?:_\{?\w+\}?)?[=∈<≤→]', low):
+            return True  # the lower limit of a sum holds more than "i=1": a letter of the row above came with it
+    if any(len(w) >= 4 and not (w.startswith('if') and len(w) <= 4) and w not in KNOWN_WORDS and not any(k in w for k in KNOWN_WORDS if len(k) >= 3)
+           for w in re.findall(r'[A-Za-z]+', bare)):
+        return True  # a fragment of a word, or a word the formula does not use
+    if sum(text.count(c) for c in ')]') > sum(text.count(c) for c in '(['):
+        return True  # more closing brackets than opening ones: a tall opening bracket was lost
+    mine = set(map(id, line))
+    # words right beside the line (a caption, a legend, a sentence the sign belongs to) mean it is not a display
+    beside = [c for c in pool if id(c) not in mine and not c.piece and c.size >= .85 * size and abs(c.base - base) < .2 * size
+              and len(c.text) == 1 and c.text.isascii() and c.text.isalpha() and (0 <= c.x0 - x1 <= 3 * size or 0 <= x0 - c.x1 <= 3 * size)]
+    if len(beside) >= 2:
+        return True
+    # a stack (c over G) that did not become a fraction, a sign beside the line: something of full size in the band is missing
+    return any(id(c) not in mine and (c.piece or c.size >= .85 * size) and x0 <= c.mid <= x1 and .35 * size < abs(c.base - base) <= .9 * size
+               and not c.text.isspace() for c in pool)
+
+
 def equation_text(page):
     """Whole lines of the page's displayed equations: [(top of the line, text)], in reading order of the page."""
     chars = page_chars(page)
@@ -469,22 +533,29 @@ def equation_text(page):
         members.sort(key=lambda c: c.x0)
         # split a line where there is a wide gap (a second column or a number at the margin)
         segments = [[members[0]]]
-        for c in members[1:]:
+        for k, c in enumerate(members[1:], 1):
+            numbered = c.text.isdigit() and k + 1 < len(members) and members[k + 1].text == ':' and c.x0 - segments[-1][-1].x1 > size
             covered = any(not (s.piece or s.size >= .85 * size) and abs(s.base - base) <= 1.15 * size
                           and s.x0 < c.x0 and s.x1 > segments[-1][-1].x1 - .3 * size for s in small)
-            if c.x0 - segments[-1][-1].x1 > 2.2 * size and not (covered and c.x0 - segments[-1][-1].x1 < 4 * size):
+            if numbered or c.x0 - segments[-1][-1].x1 > 2.2 * size and not (covered and c.x0 - segments[-1][-1].x1 < 4 * size):
                 segments.append([])
             segments[-1].append(c)
         for segment in segments:
-            if not any(c.piece for c in segment) and not (
-                    any(c.text in RELATIONS for c in segment) and any(c.size < .85 * size for c in small
-                                                                      if segment[0].x0 <= c.x0 <= segment[-1].x1 and abs(c.base - base) < size)):
+            relation = any(c.text in RELATIONS for c in segment)
+            # a short statement such as "ϵ ∼ N(0, I)": a relation sign with a math symbol beside it, which the page's
+            # own text reader often garbles (a bold italic letter comes out as a backslash)
+            statement = relation and len(segment) <= 14 and any(ord(c.text[0]) > 0x370 and c.text not in RELATIONS for c in segment) \
+                and any(ord(c.text[0]) > 0x370 and c.text in RELATIONS and c.text != '=' for c in segment)
+            if not any(c.piece for c in segment) and not statement and not (
+                    relation and any(c.size < .85 * size for c in small
+                                     if segment[0].x0 <= c.x0 <= segment[-1].x1 and abs(c.base - base) < size)):
                 continue
             x0, x1 = segment[0].x0, segment[-1].x1
+            integral = any(c.text in '∫∮' for c in segment)  # its limits sit farther from the line than ordinary scripts
             attached = []
             while True:
                 more = [c for c in small if c not in attached and x0 - .3 * size <= c.x0 <= x1 + .6 * size + sum(a.x1 - a.x0 for a in attached)
-                        and abs(c.base - base) <= 1.15 * size
+                        and -(1.5 if integral else .85) * size <= c.base - base <= (1.15 if integral else .55) * size
                         and any(-(.15 if m in attached else .4) * size <= c.x0 - m.x1 <= .5 * size and (m.size >= .85 * size and abs(m.base - base) <= .35 * size or m in attached)
                                 for m in segment + attached)]
                 if not more:
@@ -494,9 +565,15 @@ def equation_text(page):
             if prose(line):
                 continue
             text = group(line, size)[1]
-            if len(plain(text)) < 4 or re.match(r'\d+:', text):
+            numbered = re.match(r'\d+:', text)
+            text = re.sub(r'^\d+:\s*', '', text)  # the number of a line of an algorithm
+            if (statement or numbered) and not any(c.piece for c in segment) and re.search(r'[A-Za-z]{2}', re.sub('|'.join(sorted(FUNCTIONS, key=len, reverse=True)), '', text)):
+                continue  # a statement, or a numbered line of an algorithm, with words in it is pseudo-code
+            if len(plain(text)) < 4:
                 continue
             if not any(c.piece for c in segment) and re.search(r'[A-Za-z]{4,}', re.sub('|'.join(sorted(FUNCTIONS, key=len, reverse=True)), ' ', text)):
                 continue  # no fraction, root or big sign in it, and words: running text, not a formula
+            if unsure(text, line, pool, size, base, x0, x1):
+                continue
             result.append((base, text))
     return [t for _, t in result]
