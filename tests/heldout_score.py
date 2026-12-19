@@ -60,7 +60,14 @@ def found(expected, text, table):
     if table and '|' in expected:
         pattern = '.*?'.join(re.escape(normalise(c)) for c in expected.split('|'))
         return any(re.search(pattern, normalise(line)) for line in text.splitlines())
-    return normalise(expected) in normalise(text)
+    norm_text = normalise(text)
+    if normalise(expected) in norm_text:
+        return True
+    # A fact copied from a page that ends in a line-end hyphen ('combi-') is
+    # satisfied when the converter joined the word ('combination').
+    if re.search(r'[A-Za-z]-\s*$', expected):
+        return normalise(re.sub(r'-\s*$', '', expected)) in norm_text
+    return False
 
 
 def main():
