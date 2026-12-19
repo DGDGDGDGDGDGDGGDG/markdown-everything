@@ -12,7 +12,7 @@ from PIL import Image
 from pptx import Presentation
 
 # A None entry makes any later import of the name fail, as it would in the browser.
-for name in ('markitdown', 'pymupdf', 'fitz', 'rapidocr_onnxruntime'):
+for name in ('markitdown', 'pymupdf', 'fitz', 'rapidocr_onnxruntime', 'ocr_guard'):
     sys.modules[name] = None
 
 import serve

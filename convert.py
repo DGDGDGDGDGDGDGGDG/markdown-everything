@@ -235,15 +235,15 @@ def prepared_html(text):
 def image_ocr(image):
     global _image_engine
     if _image_engine is None:
-        from rapidocr_onnxruntime import RapidOCR
-        from ocr_guard import bounded_ocr
-        _image_engine = bounded_ocr(RapidOCR())
+        from ocr_guard import load_engine
+        _image_engine = load_engine()
     result, _ = _image_engine(image)
     return '\n'.join(item[1] for item in (result or []))
 
 
 def convert_image(source):
     from PIL import Image, ImageOps
+    from ocr_guard import MISSING, OcrNotInstalled
     folder = new_folder(source)
     flags, parts = [], []
     with Image.open(source) as original:
@@ -262,14 +262,20 @@ def convert_image(source):
             target = folder / f'image-{index + 1}.png'
             frame.save(target)
             reason = 'image content requires visual review; OCR cannot establish diagrams, layout or completeness'
+            body = None
             try:
                 words = image_ocr(str(target))
                 if not words.strip():
                     reason += '; local OCR returned no text'
+            except OcrNotInstalled:
+                body = f'[Words in this image were not read: {MISSING}. Check {target.name}]'
+                reason += f'; unread, {MISSING}'
             except Exception as exc:
                 words = ''
                 reason += f'; local OCR unavailable or failed: {exc}'
-            parts.append(f'## Image {index + 1}\n\n[Local OCR; verify against image]\n' + literal_block(words))
+            if body is None:
+                body = '[Local OCR; verify against image]\n' + literal_block(words)
+            parts.append(f'## Image {index + 1}\n\n{body}')
             flags.append({'where': f'Image {index + 1}', 'reason': reason, 'view': target.name})
         if count > 100:
             flags.append({'where': 'File', 'reason': f'only the first 100 of {count} image frames were processed', 'view': None})

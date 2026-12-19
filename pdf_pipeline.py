@@ -20,6 +20,7 @@ import structure
 import decorations
 import conversion_metadata
 from pages import parse_pages
+from ocr_guard import MISSING, OcrNotInstalled, load_engine
 
 
 def tokens(text):
@@ -337,16 +338,22 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=()):
     ocr_engine = None
     ocr_error = None
 
+    unread_pages = set()
+
+    def unread(number, message):
+        unread_pages.add(number)
+        return f'\n\n[{message}; {MISSING}]'
+
     def get_ocr():
         nonlocal ocr_engine, ocr_error
         if ocr_engine is None and ocr_error is None:
             try:
-                from rapidocr_onnxruntime import RapidOCR
-                from ocr_guard import bounded_ocr
-                ocr_engine = FlipCounting(bounded_ocr(RapidOCR()))
+                ocr_engine = FlipCounting(load_engine())
             except Exception as exc:
                 ocr_error = str(exc)
         if ocr_engine is None:
+            if ocr_error == MISSING:
+                raise OcrNotInstalled()
             raise RuntimeError(ocr_error or 'OCR is unavailable')
         return ocr_engine
 
@@ -703,6 +710,9 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=()):
                                 content += '\n\n[Local OCR; verify against page]\n' + ocr_text
                         if turned:
                             reasons.append('scan is turned (sideways or upside down); it was read after turning the picture upright')
+                    except OcrNotInstalled:
+                        content += unread(n, f'Page not read by OCR: it may be a scan. Check {image_name}')
+                        reasons.append(f'Local OCR not run: unread scan or short visual page, {MISSING}')
                     except Exception as exc:
                         reasons.append(f'Local OCR unavailable or failed: {exc}')
                 elif images:
@@ -723,6 +733,9 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=()):
                                 reasons.append(CHART_REASON)
                             elif ocr_text.strip():
                                 content += f'\n\n[Local OCR from image region {image_index}; verify against page]\n' + ocr_text
+                    except OcrNotInstalled:
+                        content += unread(n, f'Words inside the pictures on this page were not read. Check {image_name}')
+                        reasons.append(f'Image-region OCR not run: words inside pictures are unread, {MISSING}')
                     except Exception as exc:
                         reasons.append(f'Image-region OCR unavailable or failed: {exc}')
             # Short or garbled pages with reasons have had the whole page read above.
@@ -747,6 +760,9 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=()):
                             content += '\n\n[Local OCR of the whole page, on request; verify against page]\n' + ocr_text
                         reasons.append('Requested OCR read text that the extraction does not have; verify against page')
                         added_by_request.append(n)
+                except OcrNotInstalled:
+                    content += unread(n, f'Requested OCR did not run. Check {image_name}')
+                    reasons.append(f'Local OCR not run: requested page is unread, {MISSING}')
                 except Exception as exc:
                     reasons.append(f'Local OCR unavailable or failed: {exc}')
             source_blocks = [] if (nonvisible_metadata or layers) else [block for block in structure.indented_source_blocks(page) if block not in content]
@@ -826,6 +842,8 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=()):
     (output / 'extracted.md').write_text('\n\n'.join(markdown), encoding='utf-8')
     (output / 'report.json').write_text(json.dumps({'source': str(source), 'pages': records, 'decorations': candidates, 'warning': 'Heuristics cannot guarantee completeness; visual content can be missed.'}, indent=2), encoding='utf-8')
     conversion_metadata.write_metadata(output, source, 'pdf', 'extracted.md', 'pages')
+    if unread_pages:
+        print(f'{len(unread_pages)} page(s) have scans or pictures that were not read: {MISSING}.')
     if forced_ocr:
         print(f'Requested OCR on {len(forced_ocr)} page(s); new text on: '
               f'{", ".join(map(str, added_by_request)) or "none"}.')

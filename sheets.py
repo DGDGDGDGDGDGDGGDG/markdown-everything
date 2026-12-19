@@ -186,7 +186,7 @@ def drawing_content(path, folder, flags):
             words = office.ocr_words(target.read_bytes(), name)
             if words:
                 parts.append(f'Words read from picture {number} (OCR, may be wrong): {words}')
-            flags.append(flag(f'Picture {number}', 'picture: code cannot tell what it shows', target.name))
+            flags.append(flag(f'Picture {number}', 'picture: code cannot tell what it shows' + office.unread_note(name), target.name))
         for prefix, reason in (('xl/embeddings/', 'embedded file inside the workbook was not opened'),
                                ('xl/diagrams/', 'SmartArt diagram; only its text is certain'),
                                ('xl/externalLinks/', 'links to another workbook; saved values may be out of date'),

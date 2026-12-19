@@ -9,6 +9,7 @@ import pymupdf
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+import ocr_guard
 import pdf_pipeline  # noqa: E402
 import structure  # noqa: E402
 
@@ -57,6 +58,10 @@ def check_table(found, name):
     for row in TABLE[1:]:
         assert row in found['rows'], (name, row, found['rows'])
 
+
+if not ocr_guard.installed():
+    print('skipped: the optional OCR package is not installed')
+    raise SystemExit(0)
 
 with tempfile.TemporaryDirectory() as folder:
     folder = Path(folder)

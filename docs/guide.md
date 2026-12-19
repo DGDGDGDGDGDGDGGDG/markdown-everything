@@ -43,9 +43,11 @@ Package metadata accepts Python 3.11–3.14; this build was tested on Python 3.1
 
 ~~~powershell
 python -m venv .venv
-.\.venv\Scripts\python -m pip install .
+.\.venv\Scripts\python -m pip install ".[ocr]"
 .\.venv\Scripts\markdown-converter --help
 ~~~
+
+OCR is an optional extra. `pip install ".[ocr]"` includes it; `pip install .` leaves it out. Without it, conversion still runs: a scanned page gets a "Page not read by OCR" line in its Markdown and a flag, pictures are flagged as unread, and `--ocr-pages` says it did not run. requirements.txt and the standalone program include OCR.
 
 Activate that environment, or use its full executable path for later commands. The distribution is named local-markdown-converter; the command is markdown-converter and the import package is markdown_converter. It is installable locally and has not been published to a package index.
 

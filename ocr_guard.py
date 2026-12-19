@@ -1,4 +1,30 @@
-"""Keeps the local OCR model's memory use bounded."""
+"""Loads the optional local OCR engine and keeps its memory use bounded."""
+import importlib.util
+
+MISSING = 'local OCR is not installed (pip install ".[ocr]")'
+
+
+class OcrNotInstalled(RuntimeError):
+    def __init__(self):
+        super().__init__(MISSING)
+
+
+def installed():
+    try:
+        return importlib.util.find_spec('rapidocr_onnxruntime') is not None
+    except ValueError:  # a stand-in module already loaded, without a spec
+        return True
+
+
+def load_engine():
+    """A new OCR engine; OcrNotInstalled when the optional package is absent."""
+    try:
+        from rapidocr_onnxruntime import RapidOCR
+    except ImportError:
+        if installed():
+            raise  # installed but broken: keep the real error
+        raise OcrNotInstalled() from None
+    return bounded_ocr(RapidOCR())
 
 
 class BoundedDetector:

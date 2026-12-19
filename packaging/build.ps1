@@ -16,7 +16,7 @@ Push-Location $root
 try {
     if (Test-Path -LiteralPath $venv) { Remove-Item -LiteralPath $venv -Recurse -Force }
     Invoke-Checked $Python -m venv $venv
-    Invoke-Checked $venvPython -m pip install --disable-pip-version-check . 'pyinstaller==6.22.3'
+    Invoke-Checked $venvPython -m pip install --disable-pip-version-check '.[ocr]' 'pyinstaller==6.22.3'
     Invoke-Checked $venvPython -m PyInstaller --noconfirm --clean --log-level WARN --distpath dist --workpath build\standalone packaging\markdown-everything.spec
     # The check builds its sample PDFs with PyMuPDF. It is installed only now, so it is not in the program.
     Invoke-Checked $venvPython -m pip install --disable-pip-version-check 'pymupdf==2.2'

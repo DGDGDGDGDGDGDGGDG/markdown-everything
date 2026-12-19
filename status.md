@@ -2,6 +2,16 @@
 
 Updated: 18 December 2026 (Asia/Singapore), fractions in exponents and multi-line-cell tables.
 
+## Optional OCR (19 December 2026)
+
+`rapidocr-onnxruntime` moved from a required dependency to the `ocr` extra (`pip install ".[ocr]"`). Without it, scanned pages, pictures inside pages, picture files and requested `--ocr-pages` are marked in the Markdown and flagged as unread. requirements.txt, the standalone build and the Tests workflow still install OCR; the build now stops if it is missing. New `tests/optional_ocr_checks.py` covers both modes; "without OCR" was simulated by blocking the import, and a real install without the package was not tried. The standalone program was not rebuilt, and the installed converter is unchanged.
+
+Tests with OCR installed: 45 of 46 check scripts passed in one run; the other, the browser check, needed to block the new loader as the browser page does, and passed when rerun. The new checks cover both modes (9 tests).
+
+Found, not fixed: `structure.flag_codes` reads "table" inside "extractable", so the flag meant to be `scan` is coded `table`.
+
+README reviewed: says OCR is an optional extra. ROADMAP reviewed: no item changes.
+
 ## Standalone Windows program (19 December 2026)
 
 Added `packaging/` (entry point, PyInstaller recipe, `build.ps1`, `smoke_test.py`) and `.github/workflows/release.yml`. The result is one file, `MarkdownEverything.exe`, 186 MB (the unpacked one-folder form is 384 MB). Dropping files on it converts them, a double click opens a file chooser, and the existing commands work. No converter module changed.

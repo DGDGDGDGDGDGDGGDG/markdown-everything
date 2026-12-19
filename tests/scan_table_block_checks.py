@@ -10,6 +10,7 @@ import pymupdf
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+import ocr_guard
 import pdf_pipeline  # noqa: E402
 import structure  # noqa: E402
 
@@ -54,6 +55,10 @@ def degrade(source, target, angle):
     array = np.clip(array, 0, 255).astype(np.uint8)
     Image.fromarray(array).resize((array.shape[1] // 2, array.shape[0] // 2)).save(target)
 
+
+if not ocr_guard.installed():
+    print('skipped: the optional OCR package is not installed')
+    raise SystemExit(0)
 
 with tempfile.TemporaryDirectory() as folder:
     folder = Path(folder)
