@@ -57,12 +57,45 @@ def figure_areas(page, avoid=()):
         groups.setdefault(find(i), []).append(b)
     areas = []
     for group in groups.values():
-        x0, y0 = min(b[0] for b in group), min(b[1] for b in group)
-        x1, y1 = max(b[2] for b in group), max(b[3] for b in group)
-        if sum(b[4] for b in group) < MINIMUM_ITEMS or x1 - x0 < MINIMUM_SIDE or y1 - y0 < MINIMUM_SIDE:
-            continue
-        areas.append((x0, y0, x1, y1))
+        found = _panels(group) or [_hull(group)]
+        areas += [a for a in found if _is_figure(*a, sum(b[4] for b in group) if len(found) == 1 else None)]
     return [a for a in areas if not any(_inside(a, t) > .5 for t in avoid)]
+
+
+def _hull(group):
+    return (min(b[0] for b in group), min(b[1] for b in group), max(b[2] for b in group), max(b[3] for b in group))
+
+
+def _clusters(boxes):
+    """Boxes joined into groups where they lie within SPREAD of each other."""
+    groups = []
+    for b in boxes:
+        touching = [g for g in groups if any(b[0] <= o[2] + SPREAD and o[0] <= b[2] + SPREAD
+                                             and b[1] <= o[3] + SPREAD and o[1] <= b[3] + SPREAD for o in g)]
+        merged = [b]
+        for g in touching:
+            merged += g
+            groups.remove(g)
+        groups.append(merged)
+    return groups
+
+
+def _is_figure(x0, y0, x1, y1, items=None):
+    return (items is None or items >= MINIMUM_ITEMS) and x1 - x0 >= MINIMUM_SIDE and y1 - y0 >= MINIMUM_SIDE
+
+
+def _panels(group):
+    """Panels of a figure area drawn side by side or stacked: once the frame or backdrop that spans them is set aside,
+    the drawn objects fall into separate clusters. Returns None when there is one panel only."""
+    hull = _hull(group)
+    width, height = hull[2] - hull[0], hull[3] - hull[1]
+    inner = [b for b in group if not (b[2] - b[0] >= .85 * width and b[3] - b[1] >= .85 * height)]
+    if len(inner) == len(group) and len(group) > 1 or not inner:
+        inner = inner or group
+    clusters = _clusters(inner)
+    real = [_hull(c) for c in clusters if sum(b[4] for b in c) >= MINIMUM_ITEMS]
+    real = [r for r in real if _is_figure(*r)]
+    return real if len(real) >= 2 else None
 
 
 def _inside(a, b):
@@ -70,8 +103,14 @@ def _inside(a, b):
     return max(w, 0) * max(h, 0) / max((a[2] - a[0]) * (a[3] - a[1]), 1e-9)
 
 
-def _fragments(page, area, margin):
-    """Text lines (x0, y0, x1, y1, text, rotated) whose centre lies in the area grown by the margin."""
+def _gap(area, cx, cy):
+    """Distance of a point from an area (zero inside it)."""
+    return max(area[0] - cx, 0, cx - area[2]) + max(area[1] - cy, 0, cy - area[3])
+
+
+def _fragments(page, area, margin, others=()):
+    """Text lines (x0, y0, x1, y1, text, rotated) whose centre lies in the area grown by the margin; a line nearer to
+    one of the other areas belongs to that one."""
     found = []
     for block in page.get_text('dict')['blocks']:
         for line in block.get('lines', []):
@@ -81,6 +120,8 @@ def _fragments(page, area, margin):
             x0, y0, x1, y1 = line['bbox']
             cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
             if area[0] - margin <= cx <= area[2] + margin and area[1] - margin <= cy <= area[3] + margin:
+                if any(_gap(o, cx, cy) < _gap(area, cx, cy) for o in others if o != area):
+                    continue
                 found.append((x0, y0, x1, y1, text, abs(line['dir'][0]) < .5 and abs(line['dir'][1]) > .5, line['dir']))
     return found
 
@@ -104,7 +145,11 @@ def _join(frags, rotated):
                 gap = (last[1] - f[3]) if f[6][1] < 0 else (f[1] - last[3])
             else:
                 gap = f[0] - last[2]
-            if same and -.6 * size <= gap <= .7 * size:
+            alike = abs(across(f)[2] - across(last)[2]) <= .15 * size  # no sub- or superscript is the size of its letter
+            spaced = last[4][-1:].isspace() or f[4][:1].isspace()
+            offset = abs(across(f)[0] - across(last)[0]) > .3 * size
+            apart = alike and not spaced and (offset or abs(gap) > .15 * size)  # same-size neighbours are two labels
+            if same and not apart and -.6 * size <= gap <= .7 * size:
                 label.append(f)
                 placed = True
                 break
@@ -129,9 +174,9 @@ def _join(frags, rotated):
     return result
 
 
-def figure_labels(page, area):
+def figure_labels(page, area, others=()):
     """The labels of one figure area as strings, horizontal ones top to bottom then rotated ones."""
-    frags = [f for f in _fragments(page, area, LABEL_REACH) if len(f[4].split()) <= 6]  # longer lines are prose
+    frags = [f for f in _fragments(page, area, LABEL_REACH, others) if len(f[4].split()) <= 6]  # longer lines are prose
     horizontal = [f for f in frags if not f[5]]
     rotated = [f for f in frags if f[5]]
     lines = [t for _, _, t in sorted(_join(horizontal, False), key=lambda l: (round(l[1] / 4), l[0]))]
@@ -139,9 +184,9 @@ def figure_labels(page, area):
     return lines
 
 
-def word_count(page, area):
+def word_count(page, area, others=()):
     """Words in short lines (labels, not prose) in or just around the area."""
-    return sum(len(f[4].split()) for f in _fragments(page, area, LABEL_REACH) if len(f[4].split()) <= 4)
+    return sum(len(f[4].split()) for f in _fragments(page, area, LABEL_REACH, others) if len(f[4].split()) <= 4)
 
 
 def ocr_labels(result, minimum=.5):
@@ -159,6 +204,17 @@ def ocr_labels(result, minimum=.5):
     upright.sort(key=lambda f: (round(f[1] / 12), f[0]))
     sideways.sort(key=lambda f: (f[0], f[1]))
     return [f[4] for f in upright + sideways]
+
+
+def wants_turned_reads(result, minimum=.75):
+    """Whether the upright reading of a figure picture hints at text that stands sideways: a tall narrow box, or a
+    box read with low confidence. Only then are the turned readings worth their time and memory."""
+    for points, text, score in result or []:
+        xs, ys = [p[0] for p in points], [p[1] for p in points]
+        tall = (max(ys) - min(ys)) > 1.5 * (max(xs) - min(xs)) and len(text.strip()) >= 3
+        if tall or float(score) < minimum:
+            return True
+    return False
 
 
 def sideways_labels(read, picture, known):
