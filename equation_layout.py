@@ -92,7 +92,8 @@ def vincula(pool, bars):
 def stack(pool, bar, above, size, bars=()):
     """The characters stacked above or below a bar: successive lines, none more than ~1.5 sizes from the last."""
     near = [c for c in pool if bar[0] - 2 <= c.mid <= bar[1] + 2
-            and (c.base < bar[2] + .2 * c.size and c.bottom <= bar[2] + .3 * c.size if above else c.top >= bar[2] - .3 * c.size)]
+            and ((c.base <= bar[2] - .1 * c.size or c.base < bar[2] + .2 * c.size and c.bottom <= bar[2] + .3 * c.size) if above
+                 else (c.base >= bar[2] + .5 * c.size or c.top >= bar[2] - .3 * c.size))]
     if above:
         near = [c for c in near if c.base <= bar[2] + .2 * size]
     else:
@@ -152,17 +153,45 @@ def plain(text):
     return re.sub(r'\s', '', text)
 
 
-def wrapped(text):
-    """A fraction side or radicand, in brackets when it has an operator at its top level."""
-    depth, loose = 0, False
-    for ch in text:
-        if ch in '([{':
+def strip_scripts(text):
+    """text without its _{...}, ^{...}, _x and ^x scripts and with each bracketed group shown as ()."""
+    out, depth, index = '', 0, 0
+    while index < len(text):
+        ch = text[index]
+        if ch in '_^':
+            index += 1
+            if index < len(text) and text[index] == '{':
+                level = 0
+                while index < len(text):
+                    level += (text[index] == '{') - (text[index] == '}')
+                    index += 1
+                    if level == 0:
+                        break
+            else:
+                index += 1
+            continue
+        if ch in '([':
+            if depth == 0:
+                out += '('
             depth += 1
-        elif ch in ')]}':
+        elif ch in ')]':
             depth -= 1
-        elif depth == 0 and ch in '+-−±∓=<>≤≥≈←→⇒·×,;|∧∨ ':
-            loose = True
-    return f'({text})' if loose else text
+            if depth == 0:
+                out += ')'
+        elif depth == 0:
+            out += ch
+        index += 1
+    return out
+
+
+def wrapped(text):
+    """A fraction side or radicand, in brackets when it has an operator at its top level or several factors."""
+    top = strip_scripts(text)
+    if re.search(r'[+\-−±∓=<>≤≥≈←→⇒·×,;|∧∨\s]', top):
+        return f'({text})'
+    top = re.sub(r'(?:' + '|'.join(sorted(FUNCTIONS, key=len, reverse=True)) + r')', 'f', top)
+    factors = len(re.findall(r'\d+|[^\W\d_]|\(\)', top))
+    return f'({text})' if factors >= 4 else text
 
 
 def group(items, size):
@@ -289,7 +318,7 @@ def limited(pool, size):
     for op in [c for c in pool if c.text in OPERATORS and c in pool]:
         if op.text in '∫∮':
             continue
-        span = (op.x0 - .15 * size, op.x1 + .15 * size)
+        span = (op.x0 - 1.6 * size, op.x1 + 1.6 * size)
         small = [c for c in pool if c is not op and c.size < op.size * .85 and span[0] <= c.mid <= span[1]]
         # TeX's large signs hang below their baseline, so limits are placed by their distance from it
         near = sorted((c for c in small if -1.8 * size < c.base - op.base < 1.8 * size), key=lambda c: c.base)
@@ -299,8 +328,19 @@ def limited(pool, size):
                 rows[-1][1].append(c)
             else:
                 rows.append([c.base, [c]])
+        split = []
+        for base, members in rows:
+            members.sort(key=lambda c: c.x0)
+            part = [members[0]]
+            for c in members[1:]:
+                if c.x0 - part[-1].x1 > .5 * size:
+                    split.append([base, part])
+                    part = []
+                part.append(c)
+            split.append([base, part])
+        rows = split
         # limits set over and under the sign are centred on it; beside it they are ordinary scripts
-        rows = [r for r in rows if abs((min(c.x0 for c in r[1]) + max(c.x1 for c in r[1])) / 2 - (op.x0 + op.x1) / 2) <= .5 * size + .3 * (op.x1 - op.x0)]
+        rows = [r for r in rows if abs((min(c.x0 for c in r[1]) + max(c.x1 for c in r[1])) / 2 - (op.x0 + op.x1) / 2) <= .35 * size + .25 * (op.x1 - op.x0)]
         if len(rows) >= 2 and rows[-1][0] - rows[0][0] >= .6 * size:
             above, below = rows[0][1], rows[-1][1]
         elif rows:
