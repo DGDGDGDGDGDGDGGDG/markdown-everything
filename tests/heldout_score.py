@@ -39,10 +39,13 @@ LATEX = {
 }
 
 
-def normalise(s):
+def normalise(s, keep_sub=True):
     # typesetting variants of one sign: the superscript digits, the Greek capitals for sum and product, the transpose sign
-    s = s.replace('²', '^2').replace('³', '^3').replace('¹', '^1').replace('Σ', '∑').replace('Π', '∏').replace('⊤', 'T')
+    s = s.replace('²', '^2').replace('³', '^3').replace('¹', '^1').replace('⊤', 'T')
     s = unicodedata.normalize('NFKC', s)
+    # the Greek capitals are the sum and product signs only when a lower limit with '=' follows (Σ_{i=1}); a bare Σ is a covariance
+    s = re.sub(r'Σ(?=_?\{?[\w,]+\s*=)', '∑', s)
+    s = re.sub(r'Π(?=_?\{?[\w,]+\s*=)', '∏', s)
     s = re.sub(r'<br\s*/?>', ' ', s)
     s = re.sub(r'</?(?:u|b|i|em|strong)>', '', s)
     s = re.sub(r'<sup>(.*?)</sup>', r'^\1', s)
@@ -61,23 +64,29 @@ def normalise(s):
     # a prime written after the scripts (θ_0^′) is the prime before them (θ′_0)
     s = re.sub(r"(_(?:\{[^{}]*\}|[^{}\s^_]))\^\{?([′'])\}?", r"\2\1", s)
     s = re.sub(r"\^\{?([′'])\}?", r"\1", s)  # a prime is raised anyway
-    # (1)/(√d_k) and 1/√d_k are one fraction: brackets round a side that is a single term carry no meaning
-    s = re.sub(r'\(([\w√_^\']+)\)(?=/)', r'\1', s)
-    s = re.sub(r'\(([\w√_^\']+/[\w√_^\']+)\)', r'\1', s)  # (J/2) and J/2: a bracketed fraction of single terms
-    s = re.sub(r'(?<=/)\(([\w√_^\']+)\)', r'\1', s)
+    # (1)/(√d_k) and 1/√d_k are one fraction: brackets round a side that is a single term carry no meaning, unless they
+    # belong to a call (f(x)/y), are raised ((a/b)^2) or multiplied ((1/2)x), which would change the formula
+    term = r"[\w√_^']+"
+    s = re.sub(r'(?<![\w)\]])\((' + term + r')\)(?=/)', r'\1', s)
+    s = re.sub(r'(?<![\w)\]])\((' + term + '/' + term + r')\)(?![\w^_(\[√])', r'\1', s)  # (J/2) and J/2: a bracketed fraction of single terms
+    s = re.sub(r'(?<=/)\((' + term + r')\)(?![\w^_(\[√])', r'\1', s)
     s = re.sub(r'[−–—‐‑]', '-', s)
     s = re.sub(r'[′’‘`]', "'", s).replace('∼', '~')
     s = re.sub(r'[“”]', '"', s)
     s = re.sub(r'[\ue000-\uf8ff]', '', s)  # private-use bullet glyphs
-    return re.sub(r'[{}$\\\s*_]', '', s).replace('()', '')
+    s = re.sub(r'[{}$\\\s*]', '', s).replace('()', '')
+    return s if keep_sub else s.replace('_', '')
 
 
 def found(expected, text, table):
     if table and '|' in expected:
         pattern = '.*?'.join(re.escape(normalise(c)) for c in expected.split('|'))
         return any(re.search(pattern, normalise(line)) for line in text.splitlines())
-    norm_text = normalise(text)
-    if normalise(expected) in norm_text:
+    # a fact written with a subscript mark (x_i) needs the mark in the output; a fact written flat (xi, as read off the
+    # page) is also met by output that marks the subscript
+    keep = '_' in normalise(expected)
+    norm_text = normalise(text, keep)
+    if normalise(expected, keep) in norm_text:
         return True
     # A fact copied from a page that ends in a line-end hyphen ('combi-') is
     # satisfied when the converter joined the word ('combination').

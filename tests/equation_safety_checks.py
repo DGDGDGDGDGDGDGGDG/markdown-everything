@@ -132,6 +132,30 @@ class EquationSafetyChecks(unittest.TestCase):
         found = lines(FakePage(chars, rules=[(158, 168, 97.5)]))
         self.assertFalse(any(t.startswith('M=') for t in found), found)
 
+    def test_chart_axis_numbers_over_a_rule_are_not_a_fraction(self):
+        # a row of tick values under the top edge of a chart frame, with values above it: no fraction
+        chars = row('y=', 80, 100) + row('-201-264-101', 100, 94, advance=7) + row('01234', 100, 108, advance=7)
+        found = lines(FakePage(chars, rules=[(98, 190, 99)]))
+        self.assertFalse(any('/' in t for t in found), found)
+        # a real fraction of two numbers is still written
+        chars = row('y=', 80, 100) + row('1', 100, 94) + row('2', 100, 108)
+        found = lines(FakePage(chars + anchor()[0], rules=[(98, 106, 99)] + anchor()[1]))
+        self.assertTrue(any('y=1/2' in t for t in found), found)
+
+    def test_fraction_sides_that_are_pieces_of_other_lines_are_refused(self):
+        bad = equation_layout.bad_side
+        for text in ('0 1 2 3 4 5 6 7 8', '-201-264-101', '10 20', 'N,_γ', '^{B}√(x+1)', 'a+b,'):
+            self.assertTrue(bad(text), text)
+        for text in ('1', '12', '-1', 'x+1', 'N', '√(Var[x]+ϵ)', 'a_i', '∂ℓ'):
+            self.assertFalse(bad(text), text)
+
+    def test_one_letter_scripts_do_not_hide_a_real_word(self):
+        doubt = lambda text: equation_layout.unsure(text, [], [], SIZE, 0, 0, 100)
+        self.assertFalse(doubt('e=v_aW_as_c+U_dh_j'))
+        self.assertTrue(doubt('y=words_i+1'))
+        self.assertTrue(doubt('y=ab+normalise_i'))
+        self.assertTrue(doubt('x=1/2 and_i y=3'))
+
     def test_text_level_doubts(self):
         doubt = lambda text: equation_layout.unsure(text, [], [], SIZE, 0, 0, 100)
         self.assertTrue(doubt('x=1/2 and y=3'))
