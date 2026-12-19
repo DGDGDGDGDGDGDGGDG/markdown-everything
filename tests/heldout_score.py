@@ -40,6 +40,8 @@ LATEX = {
 
 
 def normalise(s):
+    # typesetting variants of one sign: the superscript digits, the Greek capitals for sum and product, the transpose sign
+    s = s.replace('²', '^2').replace('³', '^3').replace('¹', '^1').replace('Σ', '∑').replace('Π', '∏').replace('⊤', 'T')
     s = unicodedata.normalize('NFKC', s)
     s = re.sub(r'<br\s*/?>', ' ', s)
     s = re.sub(r'</?(?:u|b|i|em|strong)>', '', s)
@@ -56,14 +58,18 @@ def normalise(s):
     s = re.sub(r'(_(?:\{[^{}]*\}|[^{}\s^_]))\^\{([′\'])([^{}]*)\}', r"\2\1^{\3}", s)
     s = re.sub(r'\^(\{[^{}]*\}|[^{}\s^_])_(\{[^{}]*\}|[^{}\s^_])', r'_\2^\1', s)
     s = re.sub(r'\^\{?\*\}?', '', s)
+    # a prime written after the scripts (θ_0^′) is the prime before them (θ′_0)
+    s = re.sub(r"(_(?:\{[^{}]*\}|[^{}\s^_]))\^\{?([′'])\}?", r"\2\1", s)
+    s = re.sub(r"\^\{?([′'])\}?", r"\1", s)  # a prime is raised anyway
     # (1)/(√d_k) and 1/√d_k are one fraction: brackets round a side that is a single term carry no meaning
     s = re.sub(r'\(([\w√_^\']+)\)(?=/)', r'\1', s)
+    s = re.sub(r'\(([\w√_^\']+/[\w√_^\']+)\)', r'\1', s)  # (J/2) and J/2: a bracketed fraction of single terms
     s = re.sub(r'(?<=/)\(([\w√_^\']+)\)', r'\1', s)
     s = re.sub(r'[−–—‐‑]', '-', s)
     s = re.sub(r'[′’‘`]', "'", s).replace('∼', '~')
     s = re.sub(r'[“”]', '"', s)
     s = re.sub(r'[\ue000-\uf8ff]', '', s)  # private-use bullet glyphs
-    return re.sub(r'[{}$\\\s*]', '', s).replace('()', '')
+    return re.sub(r'[{}$\\\s*_]', '', s).replace('()', '')
 
 
 def found(expected, text, table):

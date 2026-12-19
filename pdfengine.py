@@ -21,6 +21,7 @@ from pdfminer.psparser import PSLiteral
 from pdfminer.utils import decode_text
 from PIL import Image
 
+import glyphcodes
 import pdftext
 import textlayer
 from pdfgeometry import Matrix, Point, Rect
@@ -512,7 +513,31 @@ class Page:
                                     wmode)
                 char.object = order.get(address, -1)
                 result.append((char, mode, char.object))
+        self._name_unmapped(result)
         return textlayer.repair_chars(result), set(objects)
+
+    def _name_unmapped(self, result):
+        """Give characters PDFium reported as U+FFFD the glyph their code stands for in the font (see glyphcodes)."""
+        lost = [item[0] for item in result if item[0].c == '\ufffd']
+        if not lost:
+            return
+        catalog = self.parent.catalog
+        if isinstance(catalog, Exception) or not catalog or self.number >= len(catalog[1]) or self._turn:
+            return
+        index = {}
+        for font, x, y, text in glyphcodes.recovered(catalog[1][self.number]):
+            px, py = self._to_page.point(x, y)
+            index.setdefault((font, int(px // 2), int(py // 2)), []).append((px, py, text))
+        for char in lost:
+            best = None
+            for dx in (-1, 0, 1):
+                for dy in (-1, 0, 1):
+                    for px, py, text in index.get((char.font, int(char.x // 2) + dx, int(char.y // 2) + dy), ()):
+                        gap = abs(px - char.x) + abs(py - char.y)
+                        if gap < .6 and (best is None or gap < best[0]):
+                            best = gap, text
+            if best:
+                char.c = best[1]
 
     def _describe(self, obj, fonts, hidden):
         if hidden and _layer(obj) in hidden:
