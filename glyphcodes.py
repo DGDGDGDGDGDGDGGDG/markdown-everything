@@ -16,11 +16,11 @@ from pdfminer.pdftypes import resolve1, stream_value
 # TeX's large-symbol font in its usual order; the converter reads these as codes (structure.CMEX)
 CMEX_NAMES = (
     'parenleftbig parenrightbig bracketleftbig bracketrightbig floorleftbig floorrightbig ceilingleftbig ceilingrightbig '
-    'braceleftbig bracerightbig anglebracketleftbig anglebracketrightbig vextendsingle vextenddouble slashbig backslashbig '
+    'braceleftbig bracerightbig angbracketleftbig angbracketrightbig vextendsingle vextenddouble slashbig backslashbig '
     'parenleftBig parenrightBig parenleftbigg parenrightbigg bracketleftbigg bracketrightbigg floorleftbigg floorrightbigg '
-    'ceilingleftbigg ceilingrightbigg braceleftbigg bracerightbigg anglebracketleftbigg anglebracketrightbigg slashbigg backslashbigg '
+    'ceilingleftbigg ceilingrightbigg braceleftbigg bracerightbigg angbracketleftbigg angbracketrightbigg slashbigg backslashbigg '
     'parenleftBigg parenrightBigg bracketleftBigg bracketrightBigg floorleftBigg floorrightBigg ceilingleftBigg ceilingrightBigg '
-    'braceleftBigg bracerightBigg anglebracketleftBigg anglebracketrightBigg slashBigg backslashBigg slashBig backslashBig '
+    'braceleftBigg bracerightBigg angbracketleftBigg angbracketrightBigg slashBigg backslashBigg slashBig backslashBig '
     'parenlefttp parenrighttp bracketlefttp bracketrighttp bracketleftbt bracketrightbt bracketleftex bracketrightex '
     'bracelefttp bracerighttp braceleftbt bracerightbt braceleftmid bracerightmid braceex arrowvertex '
     'parenleftbt parenrightbt parenleftex parenrightex angbracketleftBig angbracketrightBig unionsqtext unionsqdisplay '

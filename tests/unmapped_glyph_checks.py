@@ -42,6 +42,9 @@ class UnmappedGlyphChecks(unittest.TestCase):
         self.assertEqual(glyphcodes.glyph_char('prime', False), '′')
         self.assertEqual(glyphcodes.glyph_char('summationtext', True), chr(0x50))
         self.assertEqual(glyphcodes.glyph_char('nosuchglyph', False), '')
+        # TeX's large-symbol font spells its angle brackets 'angbracket...'
+        self.assertIn('angbracketleftbig', glyphcodes.CMEX_CODE)
+        self.assertNotIn('anglebracketleftbig', glyphcodes.CMEX_CODE)
 
     def test_script_between_two_letters_does_not_make_a_line_prose(self):
         # e = v_a W_a s_c + U_d h_j, : three letter pairs each with a script in the gap, no word in it; the comma ends a display line, never a run in a sentence

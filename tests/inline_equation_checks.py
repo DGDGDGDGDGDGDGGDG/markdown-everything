@@ -91,6 +91,28 @@ class ScorerSpellingChecks(unittest.TestCase):
         self.assertNotEqual(heldout_score.normalise('a/(a+b)'), heldout_score.normalise('a/a+b'))
         self.assertNotEqual(heldout_score.normalise('x_a^b'), heldout_score.normalise('x_b^a'))
 
+    def test_brackets_that_change_the_formula_are_kept(self):
+        different = lambda a, b: self.assertNotEqual(heldout_score.normalise(a), heldout_score.normalise(b), (a, b))
+        different('(a/b)^2', 'a/b^2')
+        different('f(x/y)', 'fx/y')
+        different('(1/2)x', '1/2x')
+        different('f(x)/y', 'fx/y')
+        different('a/(b)^2', 'a/b^2')
+        self.same('(J/2)', 'J/2')
+        self.same('(a)/(b)', 'a/b')
+
+    def test_a_lost_subscript_does_not_match(self):
+        self.assertNotEqual(heldout_score.normalise('x_i'), heldout_score.normalise('xi'))
+        self.assertNotEqual(heldout_score.normalise('W_{as}'), heldout_score.normalise('Was'))
+        self.same('x_{i}', 'x_i')
+
+    def test_covariance_sign_is_not_the_sum_sign(self):
+        self.assertNotEqual(heldout_score.normalise('Σ'), heldout_score.normalise('∑'))
+        self.assertNotEqual(heldout_score.normalise('Σ_k'), heldout_score.normalise('∑_k'))
+        self.same('Σ_{i=1}^n x_i', '∑_{i=1}^n x_i')
+        self.same('x²', 'x^2')
+        self.same('A^⊤', 'A^T')
+
 
 if __name__ == '__main__':
     unittest.main()

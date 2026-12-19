@@ -256,6 +256,16 @@ def wordy(text):
     return any(len(r) >= 6 for r in runs) or len(runs) >= 2
 
 
+def bad_side(text):
+    """True for a fraction side that is not a formula part: a chart axis (a row of bare numbers) or a fragment cut from a longer line."""
+    t = plain(text)
+    if re.fullmatch(r'[\d.,−\-\s]+', text.strip()) and (len(re.findall(r'\d+', text)) >= 3 or len(text.split()) >= 2):
+        return True  # axis values, not one number over another
+    if re.match(r'[_^]', t) or re.search(r'[,;:_^]$', t) or re.search(r'[,;]_', t):
+        return True  # starts on a script, ends on a separator, or a comma before a script: a piece of another line
+    return False
+
+
 def wrapped(text):
     """A fraction side or radicand, in brackets when it has an operator at its top level or several factors."""
     top = strip_scripts(text)
@@ -370,7 +380,7 @@ def read(chars, bars, size, depth=0):
         lower = [b for b in inside if b[2] > bar[2]]
         up = group(read(top, upper, size, depth + 1), size)[1]
         down = group(read(bottom, lower, size, depth + 1), size)[1]
-        if wordy(up) or wordy(down):
+        if wordy(up) or wordy(down) or bad_side(up) or bad_side(down):
             continue  # a rule over or under words (a citation, a chart label) is not a fraction
         for c in top + bottom:
             pool.remove(c)
