@@ -241,8 +241,8 @@ def add_figure_text(page, n, output, content, tables, reasons, regions, get_ocr)
         areas = [a for a in figure_text.figure_areas(page, [t['bbox'] for t in tables if t.get('bbox')])
                  if not any(figure_text._inside(a, p) > .3 for p in plots)]
         for number, area in enumerate(areas, 1):
-            if figure_text.word_count(page, area) >= figure_text.OUTLINED_WORDS:
-                labels = [l for l in figure_text.figure_labels(page, area)]
+            if figure_text.word_count(page, area, areas) >= figure_text.OUTLINED_WORDS:
+                labels = [l for l in figure_text.figure_labels(page, area, areas)]
                 labels = novel_labels(labels, content)
                 if len(labels) >= 2:
                     content += '\n\n[Text inside the figure at the top left (%d, %d), label by label; verify against the page]\n' % (area[0], area[1]) + '\n'.join('- ' + l for l in labels)
@@ -254,7 +254,8 @@ def add_figure_text(page, n, output, content, tables, reasons, regions, get_ocr)
             page.get_pixmap(matrix=pdfengine.Matrix(3, 3), clip=clip, alpha=False).save(str(region))
             result, _ = get_ocr()(str(region))
             lines = figure_text.ocr_labels(result)
-            lines += figure_text.sideways_labels(get_ocr(), str(region), lines)
+            if figure_text.wants_turned_reads(result):
+                lines += figure_text.sideways_labels(get_ocr(), str(region), lines)
             lines = novel_labels(lines, content)
             if len(lines) >= 2:
                 regions.append({'image': region.name, 'bbox': list(clip)})

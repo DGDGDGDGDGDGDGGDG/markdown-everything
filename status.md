@@ -1,6 +1,16 @@
 # Project status
 
-Updated: 18 December 2026 (Asia/Singapore), fractions in exponents and multi-line-cell tables.
+Updated: 19 December 2026, review fixes for PRs 12 to 14 and one score of main.
+
+## Review fixes for PRs 12 to 14 and one score of main (19 December 2026)
+
+Figure panels (`figure_text.py`). Two panels drawn side by side were read as one figure because a backdrop or frame drawn around both bridged them; a label near the edge of one panel could also be taken by its neighbour, so tick and legend labels were mixed, and two same-size labels standing close together ("DenseNet-201" "ResNet-101") were glued into one. Now `figure_areas` sets a spanning frame aside and splits an area into panels when its drawn objects fall into two or more clusters of real weight; a text line goes to the nearest panel (`figure_labels` and `word_count` take the other areas); and same-size neighbours without a space between them are two labels (sub- and superscripts, which are smaller, still join). Real page (set 4, already seen): the two plots now read as two lists with each panel's own ticks, legend entries and axis titles, each once, nothing glued. New check 7 in `tests/figure_text_checks.py` builds a two-panel page with a backdrop; it fails without the change.
+
+OCR passes on outlined figures. The two turned readings (a quarter each way) used to run for every figure area read by OCR. They now run only when the upright reading shows a tall narrow box or a box read with low confidence (`wants_turned_reads`). New check 8 counts OCR calls on a clean reading (one call, not three); it fails without the change. Set 4 page s15 (the worst page; whole conversion from a cold start, this machine, OCR extra installed): 14.4 s before, 11.1 s after, peak memory 1016 MB both times, so there is no extra memory.
+
+Score of main with PRs 12, 13 and 14 together, OCR extra installed, scored once each (set 6 not run): set 3 111/140 (79%), set 4 452/560 (81%), set 5 330/414 (80%), 893/1114 (80%) together, no miss on an unflagged page. The same figures come out with and without this change. Sets 3, 4 and 5 are all tuned: PR 13 fixed a slide table from set 4 and earlier PRs were aimed at misses on sets 3 and 5, so this is not an estimate for new documents. Classes: set 3 formula 14/20, text 65/86; set 4 table 131/149, formula 30/62, fraction 1/7, text 196/244; set 5 chart 14/19, form 11/21, formula 4/12, text 190/243. The "83 missed table facts" figure quoted for PR 13 was measured without the OCR extra; with it installed the three sets miss 0, 18 and 7 table facts (131 of 149 on set 4), so the extra recovers most of them. Without the extra, scans and pictures are marked unread and flagged.
+
+README reviewed: added a short accuracy section. ROADMAP reviewed: rewritten as the current list.
 
 ## OCR engine: RapidOCR 3.10, PP-OCRv6 small (19 December 2026)
 

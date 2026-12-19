@@ -24,6 +24,10 @@ python -m venv .venv
 
 To build a one-file Windows program that needs no Python, see [the guide](docs/guide.md#standalone-windows-program).
 
+## How accurate it is
+
+On held-out real pages with known answers (English only), main reads 893 of 1114 facts (80%): set 3 111/140, set 4 452/560, set 5 330/414, measured with the OCR extra installed and no miss on an unflagged page. All three sets were used for fixes, so this is not an estimate for new documents; a fresh set is needed for that. Weakest: formulas and fractions, forms, charts and degraded scans. Details in `status.md` and `ROADMAP.md`.
+
 ## Use
 
 The command is `markdown-converter`.

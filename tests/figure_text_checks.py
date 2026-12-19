@@ -92,6 +92,7 @@ doc, page = build(show_text=False)
 pdf = pdfengine.open(stream=doc.tobytes())
 page = pdf[0]
 area = figure_text.figure_areas(page)[0]
+outlined = page
 assert figure_text.word_count(page, area) < figure_text.OUTLINED_WORDS
 
 
@@ -151,4 +152,48 @@ if plt:
     labels = [l.replace(' ', '') for l in figure_text.figure_labels(plot, areas[0])]
     for wanted in ('ObservedM4l(GeV)'.replace('M', 'm'), 'Expected', 'Time(s)', 'Strain(10\u221221)', 'Fitresult', '0.5', '3.0'):
         assert wanted in labels, (wanted, labels)
+
+# 7. Two panels side by side under one backdrop are read one after the other, each with its own labels, and two
+# same-size labels standing close together are not glued into one.
+doc = pymupdf.open()
+page = doc.new_page()
+page.draw_rect((60, 90, 560, 290), color=(.9, .9, .9))  # a backdrop spanning both panels
+for dx, name in ((0, 'Alpha'), (260, 'Beta')):
+    page.draw_line((100 + dx, 260), (100 + dx, 100), width=.8)
+    page.draw_line((100 + dx, 260), (240 + dx, 260), width=.8)
+    for i in range(30):
+        page.draw_circle((104 + dx + 4 * i, 250 - 4 * i), 1.5, fill=(.2, .4, .8))
+    for i in range(5):
+        page.draw_line((96 + dx, 260 - 30 * i), (100 + dx, 260 - 30 * i))
+        text(page, 78 + dx, 263 - 30 * i, '%d' % (10 * i + (5 if dx else 0)))
+        text(page, 94 + dx + 30 * i, 274, '%d' % (i + (100 if dx else 0)))
+    text(page, 110 + dx, 120, 'Legend ' + name)
+    text(page, 130 + dx, 180, 'DenseNet-201')
+    text(page, 130 + 60 + dx, 180, 'ResNet-101')  # starts 2 points after the previous word ends
+pdf = pdfengine.open(stream=doc.tobytes())
+page = pdf[0]
+areas = figure_text.figure_areas(page)
+assert len(areas) == 2, areas
+areas.sort()
+first = figure_text.figure_labels(page, areas[0], areas)
+second = figure_text.figure_labels(page, areas[1], areas)
+assert 'Legend Alpha' in first and 'Legend Beta' not in first, first
+assert 'Legend Beta' in second and 'Legend Alpha' not in second, second
+assert '45' not in first and '40' not in second and '100' not in first and '4' not in second, (first, second)
+assert 'DenseNet-201' in first and 'ResNet-101' in first and not any('DenseNet-201 ResNet' in l for l in first), first
+assert sum(l == 'Legend Alpha' for l in first + second) == 1  # nothing listed twice
+
+# 8. The turned readings run only when the upright one hints at sideways text (a tall box or a weak reading).
+assert not figure_text.wants_turned_reads([(box(5, 5, 50, 10), 'Time (s)', .95), (box(5, 30, 40, 10), '0.45', .9)])
+assert figure_text.wants_turned_reads([(box(5, 5, 50, 10), 'Time (s)', .95), (box(2, 40, 9, 60), 'Velocity', .9)])
+assert figure_text.wants_turned_reads([(box(5, 5, 50, 10), 'Tmie', .5)])
+assert not figure_text.wants_turned_reads([])
+with tempfile.TemporaryDirectory() as tmp:
+    calls = []
+
+    def counting(path):
+        calls.append(path)
+        return ([(box(10, 10, 30, 9), 'Inspiral', .95), (box(10, 40, 30, 9), 'Merger', .95)], 0)
+    pdf_pipeline.add_figure_text(outlined, 1, Path(tmp), 'Body text.', [], [], [], lambda: counting)
+    assert len(calls) == 1, calls  # a clean upright reading is not read again turned
 print('figure text checks passed')
