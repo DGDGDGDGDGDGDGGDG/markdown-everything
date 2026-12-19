@@ -65,8 +65,8 @@ if not ocr_guard.installed():
 
 with tempfile.TemporaryDirectory() as folder:
     folder = Path(folder)
-    from rapidocr_onnxruntime import RapidOCR
-    engine = pdf_pipeline.FlipCounting(RapidOCR())
+    from ocr_guard import load_engine
+    engine = pdf_pipeline.FlipCounting(load_engine())
 
     flat = str(folder / 'table.png')
     page_picture(flat, rows=TABLE)

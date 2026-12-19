@@ -82,7 +82,7 @@ class LogoChecks(unittest.TestCase):
                 with pymupdf.open(path) as doc:
                     return types.SimpleNamespace(text_content=doc[0].get_text())
         fake_ocr = types.SimpleNamespace(RapidOCR=lambda: lambda *_: ([], None))
-        with patch.object(pdf_pipeline, 'MarkItDown', Converter), patch.dict(sys.modules, {'rapidocr_onnxruntime': fake_ocr}):
+        with patch.object(pdf_pipeline, 'MarkItDown', Converter), patch.dict(sys.modules, {'rapidocr': fake_ocr}):
             pdf_pipeline.main([str(source), str(out), *options])
         return json.loads((out / 'report.json').read_text(encoding='utf-8'))
 

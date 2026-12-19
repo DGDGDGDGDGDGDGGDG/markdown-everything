@@ -11,46 +11,82 @@ class OcrNotInstalled(RuntimeError):
 
 def installed():
     try:
-        return importlib.util.find_spec('rapidocr_onnxruntime') is not None
+        return importlib.util.find_spec('rapidocr') is not None
     except ValueError:  # a stand-in module already loaded, without a spec
         return True
 
 
 def load_engine():
-    """A new OCR engine; OcrNotInstalled when the optional package is absent."""
+    """A new OCR engine; OcrNotInstalled when the optional package is absent.
+
+    Calling it returns `(lines, None)` with lines as `[box, text, score]` (None when nothing was read),
+    and `flipped` is the share of lines the angle classifier turned upside-up in the last call.
+    """
     try:
-        from rapidocr_onnxruntime import RapidOCR
+        from rapidocr import RapidOCR
     except ImportError:
         if installed():
             raise  # installed but broken: keep the real error
         raise OcrNotInstalled() from None
-    return bounded_ocr(RapidOCR())
+    engine = RapidOCR()
+    # a stand-in without the library's classifier step (the tests' fake engines) is used as it is
+    if not hasattr(engine, 'cls_and_rotate'):
+        return engine
+    from rapidocr.utils.log import logger
+    logger.setLevel('ERROR')  # the library reports every model it loads
+    return Engine(engine)
 
 
-class BoundedDetector:
-    """The OCR engine's text finder, kept from enlarging a hair-thin picture to hundreds of megapixels.
+# A picture whose longer side is more than this many times its shorter side is padded with white (at the
+# right or bottom, so every position stays unchanged). The text finder enlarges the shorter side to 736 px,
+# so a hair-thin picture (2 x 634 px) became a multi-gigabyte array and exhausted memory.
+MAX_ASPECT = 8
+# Pictures with a side under this are padded to it: the models fail on slivers of a few pixels.
+MIN_SIDE = 32
 
-    It scales a picture until its shorter side is 736 px, so a 2 x 634 px rule drawn as an image became
-    736 x 233,000 px and took over 20 GB of memory. A very tall picture is widened with white on the right,
-    which leaves every position unchanged. Very wide ones already skip the text finder.
-    """
-    def __init__(self, detect):
-        self.detect = detect
+
+def bounded_picture(picture):
+    """The picture, padded with white so neither its shape nor its aspect ratio can blow up memory."""
+    import numpy
+    height, width = picture.shape[:2]
+    new_height = max(height, MIN_SIDE, -(-width // MAX_ASPECT))
+    new_width = max(width, MIN_SIDE, -(-height // MAX_ASPECT))
+    if (new_height, new_width) == (height, width):
+        return picture
+    blank = numpy.full((new_height, new_width, *picture.shape[2:]), 255, dtype=picture.dtype)
+    blank[:height, :width] = picture
+    return blank
+
+
+class Engine:
+    """The RapidOCR engine with bounded memory use and the older call and result format."""
+    def __init__(self, engine):
+        self.engine, self.flipped = engine, None
+        classify = getattr(engine, 'cls_and_rotate', None)
+        if classify is not None:
+            def counted(crops):
+                turned, result = classify(crops)
+                labels = result.cls_res or []
+                threshold = getattr(getattr(engine, 'text_cls', None), 'cls_thresh', .9)
+                self.flipped = (sum(1 for label, score in labels if '180' in str(label) and score > threshold) / len(labels)
+                                if labels else None)
+                return turned, result
+            engine.cls_and_rotate = counted
 
     def __call__(self, picture):
-        height, width = picture.shape[:2]
-        if height > 8 * width:
-            import numpy
-            blank = numpy.full((height, -(-height // 8) - width, *picture.shape[2:]), 255, dtype=picture.dtype)
-            picture = numpy.concatenate([picture, blank], axis=1)
-        return self.detect(picture)
+        import numpy
+        self.flipped = None
+        if isinstance(picture, (str, bytes)) or hasattr(picture, 'read') or hasattr(picture, '__fspath__'):
+            picture = self.load(picture)
+        elif not isinstance(picture, numpy.ndarray):
+            picture = numpy.asarray(picture)
+        if picture.ndim < 2 or min(picture.shape[:2]) < 1:
+            return None, None
+        result = self.engine(bounded_picture(picture))
+        if getattr(result, 'txts', None) is None or getattr(result, 'boxes', None) is None or len(result.txts) == 0:
+            return None, None
+        return [[box.tolist(), text, float(score)] for box, text, score in zip(result.boxes, result.txts, result.scores)], None
 
-    def __getattr__(self, name):
-        return getattr(self.detect, name)
-
-
-def bounded_ocr(engine):
-    """The OCR engine with its memory use bounded for any picture shape."""
-    if getattr(engine, 'text_detector', None) is not None:
-        engine.text_detector = BoundedDetector(engine.text_detector)
-    return engine
+    def load(self, source):
+        from rapidocr.utils.load_image import LoadImage
+        return LoadImage()(source)

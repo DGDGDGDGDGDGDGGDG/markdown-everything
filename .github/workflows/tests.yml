@@ -74,7 +74,7 @@ jobs:
 
       - name: Check native conversion dependencies
         run: |
-          python -I -c "import office; from rapidocr_onnxruntime import RapidOCR; assert office.find_libreoffice(), 'LibreOffice unavailable'; RapidOCR(); print('LibreOffice and local OCR initialized')"
+          python -I -c "import office; from rapidocr import RapidOCR; assert office.find_libreoffice(), 'LibreOffice unavailable'; RapidOCR(); print('LibreOffice and local OCR initialized')"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Run regression and installed-package checks

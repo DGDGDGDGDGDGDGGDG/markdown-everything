@@ -16,12 +16,12 @@ hidden = list(project['tool']['setuptools']['py-modules']) + ['markdown_converte
 
 datas, binaries = [], []
 # OCR models and settings, the file type model and the PDF libraries carry files that are not code.
-for package in ('rapidocr_onnxruntime', 'magika', 'pypdfium2', 'pypdfium2_raw', 'pdfplumber', 'pdfminer'):
+for package in ('rapidocr', 'onnxruntime', 'magika', 'pypdfium2', 'pypdfium2_raw', 'pdfplumber', 'pdfminer'):
     try:
-        metadata.distribution({'rapidocr_onnxruntime': 'rapidocr-onnxruntime', 'pypdfium2_raw': 'pypdfium2',
+        metadata.distribution({'pypdfium2_raw': 'pypdfium2',
                                'pdfminer': 'pdfminer.six'}.get(package, package))
     except metadata.PackageNotFoundError:
-        if package == 'rapidocr_onnxruntime':
+        if package in ('rapidocr', 'onnxruntime'):
             raise SystemExit('The standalone program must include OCR: pip install ".[ocr]" first.')
         continue  # not a dependency any more
     package_datas, package_binaries, package_hidden = collect_all(package)

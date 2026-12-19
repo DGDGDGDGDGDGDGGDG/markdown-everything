@@ -53,7 +53,7 @@ class Checks(unittest.TestCase):
         doc.save(source)
         converter = types.SimpleNamespace(convert=lambda _: types.SimpleNamespace(text_content=''))
         engine = types.SimpleNamespace(RapidOCR=lambda: (lambda *_: (ocr, None)))
-        with patch.object(pdf_pipeline, 'MarkItDown', lambda: converter), patch.dict(sys.modules, {'rapidocr_onnxruntime': engine}), \
+        with patch.object(pdf_pipeline, 'MarkItDown', lambda: converter), patch.dict(sys.modules, {'rapidocr': engine}), \
                 contextlib.redirect_stdout(io.StringIO()):
             rows = pdf_pipeline.extract_pdf(source, self.folder / 'out')
         text = (self.folder / 'out' / 'extracted.md').read_text(encoding='utf-8')
