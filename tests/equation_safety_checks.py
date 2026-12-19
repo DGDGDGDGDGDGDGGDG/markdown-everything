@@ -145,6 +145,56 @@ class EquationSafetyChecks(unittest.TestCase):
         self.assertFalse(doubt('x+1/255 ifx<1'))
         self.assertFalse(doubt('∫_0^∞e^{−x^2}dx=√π/2'))
 
+    def test_tall_bracket_whose_box_only_touches_the_line_above_settles_to_its_own_line(self):
+        Ch = equation_layout.Ch
+        letters = [Ch(100 + 6 * i, 105 + 6 * i, 92, 102, 100, SIZE, 'x') for i in range(4)]  # the line above: most support
+        below = Ch(126, 131, 106, 116, 114, SIZE, 'y')
+        bracket = Ch(120, 125, 104, 122, 100, SIZE, '(')  # its middle (113) lies on the lower line
+        bracket.floating = True
+        chars = equation_layout.Chars(letters + [below, bracket])
+        equation_layout.settle(chars, SIZE)
+        self.assertEqual(bracket.base, 114)
+
+    def test_unsafe_lines(self):
+        unsafe = equation_layout.unsafe_line
+        # replacement or unmapped glyph
+        self.assertTrue(unsafe('θ=θ_0^\ufffd=−θ_1^\ufffd'))
+        self.assertTrue(unsafe('x=\ue001+1'))
+        self.assertFalse(unsafe('θ=θ_0^∗'))
+        # ends on a relation or an operator
+        self.assertTrue(unsafe('RdV≥'))
+        self.assertTrue(unsafe('a+b+'))
+        self.assertTrue(unsafe('δ(x)='))
+        self.assertTrue(unsafe('x=y−'))
+        self.assertFalse(unsafe('Z→e^+e^−'))
+        self.assertFalse(unsafe('x=1,', inline=False))
+        self.assertTrue(unsafe('x=1,', inline=True))
+        # brackets that do not pair, from either side
+        self.assertTrue(unsafe('n))=(bc ('))
+        self.assertTrue(unsafe('y=f(x'))
+        self.assertTrue(unsafe('y=x)'))
+        self.assertFalse(unsafe('β∈[0,1)'))
+        self.assertFalse(unsafe('y=f(x_{(i)})'))
+        # leading fragments
+        self.assertTrue(unsafe('√d_k'))
+        self.assertTrue(unsafe('^{B}√(Var[x]+ϵ)'))
+        self.assertTrue(unsafe('+b=c'))
+        self.assertTrue(unsafe(')=c'))
+        self.assertFalse(unsafe('=E_x[f(x)]+c'))  # a continuation line of a display
+        self.assertTrue(unsafe('=E_x[f(x)]+c', inline=True))
+        self.assertFalse(unsafe('x=√d_k'))
+        # prose mixed into an inline run, and a run with no left or right side
+        self.assertTrue(unsafe('R^n,c=1', inline=True))
+        self.assertFalse(unsafe('β_1,β_2∈[0,1)', inline=True))
+        self.assertTrue(unsafe('x_i=', inline=True))
+        self.assertTrue(unsafe('a+b', inline=True))
+        self.assertFalse(unsafe('x_i=a/b', inline=True))
+
+    def test_replacement_character_in_a_line_writes_nothing(self):
+        chars = row('p=', 80, 100) + [('\ufffd', 'CMMI10', SIZE, 92, 97, 100)] + row('q', 98, 100) \
+            + row('u', 120, 100) + row('v', 120, 114)
+        self.assertEqual([t for t in lines(FakePage(chars, rules=[(118, 128, 104)])) if '\ufffd' in t], [])
+
 
 if __name__ == '__main__':
     unittest.main()
