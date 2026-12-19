@@ -708,7 +708,7 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=()):
                         if layer:
                             content += '\n\n[Embedded text layer of the scan, kept line by line where local OCR agrees; verify against page]\n' + layer
                             reasons.append("scan's hidden text layer used where it agrees with local OCR; verify against page")
-                        ocr_text = '\n'.join(novel_ocr([item[1] for item in (result or [])], content))
+                        ocr_text = '\n'.join(novel_ocr([item[1] for item in structure.ocr_in_reading_order(result)], content))
                         if found_table and ocr_text.strip():
                             content += '\n\n[Local OCR, read as a table by columns and rows; verify against page]\n\n' + ocr_lead(found_table) + native_table_markdown(found_table) + ocr_trail(found_table)
                             reasons.append('scanned table read from OCR boxes by columns and rows; verify headers, merged cells and values'

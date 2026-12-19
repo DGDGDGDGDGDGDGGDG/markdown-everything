@@ -2756,6 +2756,103 @@ def deskewed(engine, path, result, turn):
     return result
 
 
+def ocr_in_reading_order(result):
+    """OCR (box, text, score) results in reading order: each text column read whole, a table's rows kept level.
+
+    The page is cut where empty space runs across it: a gap between columns (read one after the other), or a gap
+    between stretches (title, body, footer). Neighbouring columns that hold only short entries (numbers, labels)
+    are one table and are read row by row. Boxes at the same height join into one line. A page with a single
+    column comes back as it was.
+    """
+    result = list(result or [])
+    if len(result) < 8:
+        return result
+    boxes = []
+    for entry in result:
+        xs, ys = [p[0] for p in entry[0]], [p[1] for p in entry[0]]
+        boxes.append((min(xs), min(ys), max(xs), max(ys), entry))
+    width = max(b[2] for b in boxes) - min(b[0] for b in boxes)
+    if width <= 0:
+        return result
+    gap = max(2, .003 * width)
+    ordered = []
+
+    def cuts(group, low, high, minimum):
+        spans = sorted((b[low], b[high]) for b in group)
+        end, found = spans[0][1], []
+        for start, stop in spans[1:]:
+            if start - end >= minimum:
+                found.append((end + start) / 2)
+            end = max(end, stop)
+        return found
+
+    def rows(group):
+        group = sorted(group, key=lambda b: (b[1] + b[3]) / 2)
+        lines = []
+        for b in group:
+            centre, height = (b[1] + b[3]) / 2, b[3] - b[1]
+            if lines and abs(centre - lines[-1]['centre']) <= .5 * max(height, lines[-1]['height']):
+                lines[-1]['boxes'].append(b)
+                lines[-1]['centre'] = sum((x[1] + x[3]) / 2 for x in lines[-1]['boxes']) / len(lines[-1]['boxes'])
+            else:
+                lines.append({'centre': centre, 'height': height, 'boxes': [b]})
+        for line in lines:
+            line = sorted(line['boxes'], key=lambda b: b[0])
+            if len(line) == 1:
+                ordered.append(line[0][4])
+                continue
+            x0, y0 = min(b[0] for b in line), min(b[1] for b in line)
+            x1, y1 = max(b[2] for b in line), max(b[3] for b in line)
+            ordered.append(([[x0, y0], [x1, y0], [x1, y1], [x0, y1]], ' '.join(b[4][1] for b in line),
+                            min(float(b[4][2]) for b in line)))
+
+    def short(band):
+        return sum(len(b[4][1].split()) <= 2 for b in band) >= .8 * len(band)
+
+    def read(group, depth=0):
+        if len(group) < 2 or depth > 8:
+            rows(group)
+            return
+        found = cuts(group, 0, 2, gap)
+        if found:
+            bands = [[] for _ in range(len(found) + 1)]
+            for b in group:
+                bands[sum(b[0] > c for c in found)].append(b)
+            blocks = []
+            for band in bands:
+                if blocks and short(band) and short(blocks[-1]):
+                    blocks[-1].extend(band)
+                else:
+                    blocks.append(list(band))
+            for block in blocks:
+                if short(block):
+                    rows(block)
+                else:
+                    read(block, depth + 1)
+            return
+        found = cuts(group, 1, 3, 1)
+        if found:
+            bands = [[] for _ in range(len(found) + 1)]
+            for b in group:
+                bands[sum((b[1] + b[3]) / 2 > c for c in found)].append(b)
+            # Lines of one column section are separate stretches when the columns' lines are level;
+            # keep such a section whole so its columns are read one after the other.
+            sections = []
+            for band in bands:
+                if sections and cuts(band, 0, 2, gap) and cuts(sections[-1], 0, 2, gap) \
+                        and cuts(sections[-1] + band, 0, 2, gap):
+                    sections[-1] = sections[-1] + band
+                else:
+                    sections.append(band)
+            for section in sections:
+                read(section, depth + 1)
+            return
+        rows(group)
+
+    read(boxes)
+    return ordered
+
+
 def ocr_entries(result, covered=None):
     """RapidOCR output as [{'text', 'score'}], with low-confidence and symbol-only lines dropped."""
     boxes = []
