@@ -2051,7 +2051,97 @@ def checked_tables(page):
         if all((rect + (-3, -3, 3, 3)).contains(pdfengine.Rect(t['bbox'])) for t in overlapping):
             good = [t for t in good if t not in overlapping]
             good.append(table)
+    held = set().union(*(t['words'] for t in good)) if good else set()
+    good += spaced_tables(page, held)
     return good, rejected
+
+
+def spaced_tables(page, taken=()):
+    """Tables of figures set out without any ruling, found from the words' places alone.
+
+    A table is a header row and at least two rows below it, evenly spaced, in which the words fall into the same
+    three or more cells (separated by a gap much wider than a word space), with the same left, right or centre
+    edge in each column, and at least two columns that mostly hold figures. Prose, lists and contents pages do
+    not have that shape.
+    """
+    words = [w for w in page_words(page) if w[4].strip()]
+    rows, found = visual_rows(words), []
+    cells = []
+    for row in rows:
+        height = max(w[3] - w[1] for w in row)
+        groups = [[row[0]]]
+        for w in row[1:]:
+            if w[0] - groups[-1][-1][2] >= 2.2 * height:
+                groups.append([w])
+            else:
+                groups[-1].append(w)
+        cells.append(groups)
+
+    def box(group):
+        return (min(w[0] for w in group), min(w[1] for w in group), max(w[2] for w in group), max(w[3] for w in group))
+
+    def figure(text):
+        return bool(re.search(r'\d', text)) and not re.search(r'[A-Za-z]{3,}', text)
+
+    n = len(rows)
+    i = 0
+    while i < n:
+        count = len(cells[i + 1]) if i + 1 < n else 0
+        if count < 3:
+            i += 1
+            continue
+        j = i + 1
+        while j < n and len(cells[j]) == count:
+            height = max(w[3] - w[1] for w in rows[j])
+            previous = rows[j - 1]
+            if min(w[1] for w in rows[j]) - max(w[3] for w in previous) > 1.6 * height:
+                break
+            j += 1
+        data = list(range(i + 1, j))
+        header_ok = len(cells[i]) >= 2 and i >= 0
+        if len(data) >= 2 and header_ok:
+            height = max(w[3] - w[1] for r in rows[i:j] for w in r)
+            tol = 1.5 * height
+            columns = []
+            for c in range(count):
+                boxes = [box(cells[r][c]) for r in data]
+                aligned = any(max(b[k] for b in boxes) - min(b[k] for b in boxes) <= tol for k in (0, 2)) or \
+                    max((b[0] + b[2]) / 2 for b in boxes) - min((b[0] + b[2]) / 2 for b in boxes) <= tol
+                numeric = sum(figure(' '.join(w[4] for w in cells[r][c])) for r in data) >= .6 * len(data)
+                columns.append((aligned, numeric))
+            texts = [' '.join(w[4] for w in g) for r in data for g in cells[r]]
+            # Dot leaders, or several figures in one cell, mean the gaps were misread: not a table of this shape.
+            clean_cells = not any(re.search(r'[._\-]{4,}', t) or len(re.findall(r'\d[\d.,]*%?', t)) >= 2 and not re.search(r'[A-Za-z]', t)
+                                  for t in texts)
+            sizes = sorted(w[3] - w[1] for r in rows[i:j] for w in r)
+            # A raised or lowered figure (a power, an index) is smaller than the rest: leave that to the other readers.
+            level = sizes[0] >= .8 * sizes[len(sizes) // 2]
+            if level:
+                top, bottom = min(w[1] for r in rows[i:j] for w in r), max(w[3] for r in rows[i:j] for w in r)
+                spans = [sp['size'] for b in page.get_text('dict')['blocks'] for ln in b.get('lines', []) for sp in ln['spans']
+                         if sp['text'].strip() and top <= (sp['bbox'][1] + sp['bbox'][3]) / 2 <= bottom]
+                level = bool(spans) and min(spans) >= .85 * max(spans)
+            if level and clean_cells and all(a for a, _ in columns) and sum(m for _, m in columns) >= 2:
+                head = cells[i]
+                # A header over fewer columns is spread as written; one with more cells than columns is not a table.
+                if len(head) <= count + 1:
+                    lines = [[' '.join(w[4] for w in g) for g in cells[r]] for r in data]
+                    centres = [sum((box(cells[r][c])[0] + box(cells[r][c])[2]) / 2 for r in data) / len(data) for c in range(count)]
+                    header = [[] for _ in range(count)]
+                    for w in rows[i]:
+                        header[min(range(count), key=lambda c: abs((w[0] + w[2]) / 2 - centres[c]))].append(w[4])
+                    header = [' '.join(h) for h in header]
+                    if len(head) == count:  # the header's own cells, when it has one for each column
+                        header = [' '.join(w[4] for w in g) for g in head]
+                    group = [w for r in rows[i:j] for w in r]
+                    keys = {w[5:8] for w in group}
+                    if not (keys & set(taken)):
+                        found.append({'header': header, 'rows': lines, 'bbox': list(box(group)), 'words': keys,
+                                      'covered': False, 'fractions': 0, 'refilled': False})
+                    i = j
+                    continue
+        i += 1
+    return found
 
 
 def highlighted_prose(page):
