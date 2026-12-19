@@ -20,13 +20,13 @@ python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 ~~~
 
-`[ocr]` adds the OCR engine that reads scans and words in pictures (RapidOCR 3.10 with the PP-OCRv6 small models, about 31 MB, bundled in the package; Apache 2.0). A plain `pip install .` leaves it out: everything else still works, and each scan or picture that was not read is marked and flagged. For harder scans, an optional larger model (PP-OCRv6 medium, about 140 MB) re-reads each scanned page when its files are present; set `MARKDOWN_OCR_MEDIUM=1` once to download them (`0` turns it off). It is several times slower and, on 33 scanned test pages, found 13 more of 314 facts.
+`[ocr]` adds the OCR engine that reads scans and words in pictures (RapidOCR 3.10 with the PP-OCRv6 small models, about 31 MB, bundled in the package; Apache 2.0). A plain `pip install .` leaves it out: everything else still works, and each scan or picture that was not read is marked and flagged. For harder scans, an optional larger model (PP-OCRv6 medium, about 140 MB) re-reads each scanned page when its files are present; set `MARKDOWN_OCR_MEDIUM=1` once to download them (`0` turns it off). It is several times slower. On 17 scanned test pages (12 from set 5, 5 from set 4) it found 13 more of 314 facts than the small model alone (11 on set 5; the 2 on set 4 are within noise); both sets were used for tuning, so this is not an estimate for new documents. If the download fails (for example offline) it is not tried again in that run.
 
 To build a one-file Windows program that needs no Python, see [the guide](docs/guide.md#standalone-windows-program).
 
 ## How accurate it is
 
-On held-out real pages with known answers (English only), main reads 893 of 1114 facts (80%): set 3 111/140, set 4 452/560, set 5 330/414, measured with the OCR extra installed and no miss on an unflagged page. All three sets were used for fixes, so this is not an estimate for new documents; a fresh set is needed for that. Weakest: formulas and fractions, forms, charts and degraded scans. Details in `status.md` and `ROADMAP.md`.
+On held-out real pages with known answers (English only), main reads 900 of 1114 facts (81%): set 3 111/140, set 4 460/560, set 5 329/414, measured with the OCR extra installed and no miss on an unflagged page. All three sets were used for fixes, so this is not an estimate for new documents; a fresh set is needed for that. Weakest: formulas and fractions, forms, charts and degraded scans. Details in `status.md` and `ROADMAP.md`.
 
 ## Use
 

@@ -1,6 +1,6 @@
 # Next work
 
-Last reviewed: 19 December 2026 (after the two-column reading fix), against `status.md`.
+Last reviewed: 19 December 2026 (after PR 16 and 17), against `status.md`.
 
 This file lists open work and its state. `status.md` is the record of what was done and verified; this file is the forward-looking list. Whenever a change finishes, adds, narrows or blocks an item here, update the item in the same change and record "ROADMAP reviewed" in `status.md`. Delete an item once it is done and verified, and say where in `status.md`. Do not leave finished work listed as open, and do not list ideas as planned unless someone intends to do them.
 
@@ -22,18 +22,18 @@ Do not make a model a default conversion step. OCR confidence measures text reco
 
 ## PDF accuracy (current focus)
 
-The held-out real-page scorer (`tests/heldout_score.py`, pages kept in ignored `tmp/`) is the measure. Score of main with PRs 12 to 14 together, OCR extra installed, one run per set (19 December 2026):
+The held-out real-page scorer (`tests/heldout_score.py`, pages kept in ignored `tmp/`) is the measure. Score of main with PRs 12 to 17 together, OCR extra installed, one run per set (19 December 2026):
 
 | Set | Facts found | Notes |
 | --- | --- | --- |
 | 1 | 184/222 (83%) | course pages; tuned; older run |
 | 2 | 250/271 (92%) | course pages; tuned; older run (untouched score before tuning was 89%) |
 | 3 | 111/140 (79%) | papers, a report, scans; tuned |
-| 4 | 452/560 (81%) | slides, papers, forms; tuned (PR 13 fixed a slide table from it) |
-| 5 | 330/414 (80%) | tuned |
+| 4 | 460/560 (82%) | slides, papers, forms; tuned (PR 13 fixed a slide table from it) |
+| 5 | 329/414 (79%) | tuned |
 | 6 | not scored | frozen: score once, never tune |
 
-Sets 3, 4 and 5 together: 893/1114 (80%), no miss on an unflagged page. Every scored set has been used for fixes, so none of these figures is an estimate for new documents. The figures for sets 1 and 2 are from earlier code. Without the OCR extra scans and pictures stay unread (the 83 missed table facts quoted for PR 13 were measured that way); with it, the three sets miss 0, 18 and 7 table facts.
+Sets 3, 4 and 5 together: 900/1114 (81%), no miss on an unflagged page. Every scored set has been used for fixes, so none of these figures is an estimate for new documents. The figures for sets 1 and 2 are from earlier code. Without the OCR extra scans and pictures stay unread (the 83 missed table facts quoted for PR 13 were measured that way); with it, the three sets miss 0, 18 and 7 table facts.
 
 Weakest classes in the latest run: formulas and fractions (set 4 formula 30/62, fraction 1/7; set 5 formula 4/12; set 3 formula 14/20), set 5 forms (11/21) and charts (14/19), and prose text on scans (set 3 text 65/86, set 5 text 190/243).
 
@@ -47,11 +47,11 @@ Focus is born-digital pages (a text layer or vector drawing in the file); scan a
 4. **open** Vector-graphics analysis for tables, rules and chart axes so structure is found without OCR.
 5. **partial** Chart and figure panels. Done: side-by-side panels are split, labels go to the nearest panel, same-size neighbours are not glued (checked on one real set 4 page and constructed pages). Open: line, pie, scatter, horizontal and stacked charts are not listed by kind, panels without a drawn cluster of real weight (under 12 objects) are not split, stacked panels were not tried on a real page, and outlined figures cost one OCR pass plus turned passes when sideways text is suspected.
 6. **partial** Formulas and fractions: the Higgs, LIGO and LoRA pages, batch-norm hats, fonts without Unicode maps (`(cid:N)` codes), long expressions, fractions in exponents, deeper nesting, big brackets, and fractions that are words or in scans.
-10. **open** Weak-scan OCR (another thread is editing the OCR code): low-contrast, tilted or noisy scans; measure on sets 3 to 5 scans only after it lands.
-11. **open** Degraded scans: upside-down or mixed-orientation scans read line by line, OCR noise, column headings not placed over their columns, sparse values landing in a neighbouring column.
-7. **open** State and column lists, forms and key-value pages (set 5 form 11/21); a slide label/value table written as separate lines; a wrapped table cell splitting its header row; tables with brackets drawn around cells.
-8. **open** A fresh set 7, built and frozen before anything is tuned, and scored once, to replace the tuned figures with an honest one. Include non-English pages only when English work is done, and facts written by someone who has not seen the converter. Set 6 stays frozen until then.
-9. **open** Release and licence checks: dependency licences of the wheel and standalone program (no AGPL now), bundled licence texts, a run of the release workflow on a hosted runner, a fresh-PC test, code signing, then a release.
+7. **partial** Weak-scan OCR (scans are not the current focus). Done (PR 16): a scan read weakly by the small model is read again with the medium model when its files are present; the medium model is opt-in (`MARKDOWN_OCR_MEDIUM=1` downloads it, `0` turns it off). Left: low-contrast, tilted or noisy scans, a lighter gate for the medium model, escalation in image-region OCR, deskew.
+8. **open** Degraded scans: upside-down or mixed-orientation scans read line by line, OCR noise, column headings not placed over their columns, sparse values landing in a neighbouring column.
+9. **open** State and column lists, forms and key-value pages (set 5 form 11/21); a slide label/value table written as separate lines; a wrapped table cell splitting its header row; tables with brackets drawn around cells.
+10. **open** A fresh set 7, built and frozen before anything is tuned, and scored once, to replace the tuned figures with an honest one. Include non-English pages only when English work is done, and facts written by someone who has not seen the converter. Set 6 stays frozen until then.
+11. **open** Release and licence checks: dependency licences of the wheel and standalone program (no AGPL now), bundled licence texts, a run of the release workflow on a hosted runner, a fresh-PC test, code signing, then a release.
 12. **open** Public repository housekeeping: delete merged work branches, keep PR bodies free of personal names and hidden attribution comments, keep CI on a free allowance, keep commits on the no-reply author.
 13. **open** Complex reading order, malformed Arabic native font maps, handwriting and arbitrary formulas (known limits from the adversarial repairs); right-to-left text comes out split into lines.
 
