@@ -2083,7 +2083,7 @@ def group_rows(row, height):
     lines = [line_groups(cell, height * .45) for cell in row]
     counts = [len(l) for l in lines]
     many = [c for c in counts if c > 1]
-    if not many or len(many) < 2 or len(set(many)) != 1 or counts[0] != 1 or counts.count(1) != 1:
+    if not many or len(many) < 2 or len(set(many)) != 1 or counts[0] != 1 or counts.count(1) != 1 or 0 in counts:
         return [[cell_text(cell, height) for cell in row]]
     k = many[0]
     ys = [[l['y'] for l in group] for group, c in zip(lines, counts) if c == k]
@@ -2206,6 +2206,47 @@ def word_rows(rows, columns):
     return not any(re.search(r'[a-z]{3,}[.!?]$', cell) and len(cell.split()) > 3 for cell in cells)
 
 
+CAPTION_START = re.compile(r'(table|figure|fig\.?|notes?|source|sources)\b[\s.:\d]*', re.I)
+
+
+def caption_band(items, height):
+    """True for a stretch of words that is a caption or a note (a sentence), not a table heading.
+
+    A table heading is column names set apart on a line or two; a caption starts "Table 6." or
+    "Notes:", and a note runs on as prose, so neither heads the table that follows it.
+    """
+    lines = line_groups(items, height * .45)
+    if not lines:
+        return False
+    first = ' '.join(w[4] for w in sorted(lines[0]['items'], key=lambda w: w[0]))
+    if CAPTION_START.match(first) and len(first.split()) >= 3:
+        return True
+    return all(len(runs_of(line['items'], height)) == 1 and len(line['items']) >= 8 for line in lines)
+
+
+def filled_down(rows):
+    """A row label printed once over several rows (a dataset over its three metrics) is written on each of them.
+
+    Only the leading columns of words are filled, and only on rows that hold figures, so a row's cells
+    can be read alone. A column with a blank before its first label is left as it is.
+    """
+    number = re.compile(r'^[-+\u2212\u2013]?\(?[\d.,]+(?:\u00b1[\d.,]+)?%?\)?$')
+    width = len(rows[0]) if rows else 0
+    first = next((c for c in range(width) if sum(bool(number.match(r[c])) for r in rows) * 2 > len(rows)), 0)
+    rows = [list(r) for r in rows]
+    for c in range(first):
+        texts = [r[c] for r in rows if r[c]]
+        if not texts or any(number.match(t) for t in texts) or not rows[0][c]:
+            continue
+        last = ''
+        for r in rows:
+            if r[c]:
+                last = r[c]
+            elif sum(bool(number.match(x)) for x in r[first:]) * 2 >= width - first:
+                r[c] = last
+    return rows
+
+
 def plain_rule_tables(rules, found, height, chars):
     """Tables of figures set between horizontal rules, one printed line to a row.
 
@@ -2230,7 +2271,7 @@ def plain_rule_tables(rules, found, height, chars):
     for band in bands + [(0, 0, [], False, 0)]:
         if band[3]:
             # A heading of a few lines may have its words close together; it still heads the table below it.
-            if not current and before and before[4] <= 6:
+            if not current and before and before[4] <= 6 and not caption_band(before[2], height):
                 current.append(before)
             current.append(band)
         else:
@@ -2251,7 +2292,7 @@ def plain_rule_tables(rules, found, height, chars):
         crossing = len(lines) // 10
         spans = []
         for x in steps:
-            if sum(any(w[0] <= x <= w[2] for w in line['items']) for line in lines) > crossing:
+            if sum(any(w[0] <= x + .5 and w[2] >= x - .5 for w in line['items']) for line in lines) > crossing:
                 if spans and x - spans[-1][1] <= max(1, height * .4):  # a word space does not part columns
                     spans[-1][1] = x
                 else:
@@ -2298,6 +2339,7 @@ def plain_rule_tables(rules, found, height, chars):
         if sum(any(c.isdigit() for c in cell) for cell in figures) < .7 * len(figures) and not word_rows(rows, columns):
             continue
         header = [clean(' '.join(row[i] for row in heads if row[i])) for i in range(columns)]
+        rows = filled_down(rows)
         result.append({'header': header, 'rows': rows,
                        'bbox': [left - 3, group[0][0], right + 3, group[-1][1]],
                        'words': {w[5:8] for w in inside}, 'covered': False, 'fractions': 0, 'rule': True, 'plain': True})
@@ -2425,6 +2467,9 @@ def unstacked_rows(table, rows, used, inside):
                 grid[min(range(len(bands)), key=lambda b: abs(centres[b] - y))][c].append(text)
         filled = [[' '.join(cell) for cell in line] for line in grid]
         if len(bands) > 1 and any(sum(bool(c) for c in line) < 2 for line in filled):
+            if r < len(rows) - 1 and sum(bool(c) for c in rows[r]) >= 3:  # a heading row whose cell wraps off the line of the others stays as it was read
+                result.append(rows[r])
+                continue
             return None
         result += filled
     return result if len(result) > len(rows) else None
@@ -2696,12 +2741,14 @@ def figure_rows(found):
                for row in visual_rows(found))
 
 
-def same_baseline_lines(lines):
+def same_baseline_lines(lines, scripts_apart=False):
     """Join PDF lines that are one printed line: a style change (bold run, italic run) can start a new PDF line
     in the middle of a printed line, which reading by columns would then take for a column of its own.
     Neighbouring words of different PDF lines on one visual row are joined when no more than a word space lies
     between them, or a little more when the left line stops short of the right margin of its column (a label
-    such as "QNLI:" followed by its text); a left line that runs to the margin ends a column and is not joined."""
+    such as "QNLI:" followed by its text); a left line that runs to the margin ends a column and is not joined.
+    With scripts_apart, a small piece touching the word before it (a raised or lowered figure) is left for the
+    caller to attach to its word."""
     parent = {key: key for key in lines}
 
     def root(key):
@@ -2719,6 +2766,8 @@ def same_baseline_lines(lines):
                 continue
             height = max(a[3] - a[1], b[3] - b[1])
             gap = b[0] - a[2]
+            if scripts_apart and len(b[4]) <= 3 and b[3] - b[1] <= .85 * (a[3] - a[1]) and gap <= .3 * height:
+                continue
             if gap > 2.3 * height or gap < -1:
                 continue
             if gap > 1.2 * height:
@@ -2868,6 +2917,38 @@ def table_markdown(table):
     return '\n'.join(rendered)
 
 
+def joined_run_ins(content, page):
+    """A bold run-in heading ("Variable Spacing.") and the text that follows it on the same printed line are two
+    PDF lines, which the first reading can write apart and in the wrong order; each pair that stands as two whole
+    lines of `content` is written as one line, heading first."""
+    lines = {}
+    for w in page_words(page):
+        lines.setdefault(w[5:7], []).append(w)
+    if len(lines) < 2:
+        return content
+    groups, owner = {}, {}
+    merged = same_baseline_lines(lines, scripts_apart=True)
+    for root, line in merged.items():
+        for w in line:
+            owner[w[5:7]] = root
+    for key in lines:
+        groups.setdefault(owner[key], []).append(key)
+    text = content.split('\n')
+    for keys in groups.values():
+        if len(keys) != 2:
+            continue
+        pieces = sorted(((min(w[0] for w in lines[k]), ' '.join(w[4] for w in sorted(lines[k], key=lambda w: w[0]))) for k in keys))
+        (_, first), (_, second) = pieces
+        if len(first.split()) > 6 or not first.rstrip().endswith('.') or text.count(first) != 1 or text.count(second) != 1:
+            continue
+        at, then = text.index(first), text.index(second)
+        if abs(at - then) > 1 and at < then:
+            continue
+        text[at] = f'{first} {second}'
+        del text[then]
+    return '\n'.join(text)
+
+
 def page_text(page, tables, *, horizontal_only=False, markdown=False):
     """The page's own words in reading order. Table rows are kept together."""
     used = set().union(*(t['words'] for t in tables)) if tables else set()
@@ -2913,6 +2994,9 @@ def page_text(page, tables, *, horizontal_only=False, markdown=False):
                     part += tuple(w[:4]) in starts
                     cut.setdefault((key, part), []).append(w)
             lines = same_baseline_lines({(*key, part): line for (key, part), line in cut.items()})
+        else:  # a bold run-in heading and the text after it are PDF lines of their own, but one printed line
+            # (a raised or lowered figure is a line of its own that is joined to its word below, never here)
+            lines = same_baseline_lines(lines, scripts_apart=True)
         joined = []
         for line in lines.values():
             last = joined[-1][-1] if joined else None
