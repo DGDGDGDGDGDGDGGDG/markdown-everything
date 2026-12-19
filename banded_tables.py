@@ -5,6 +5,7 @@ the heading). The other has no lines at all, only fill rectangles behind alterna
 columns come from the gaps between words. Both are kept only when every row fills the columns, so prose,
 charts and a list with shaded lines are left to the other readers.
 """
+import re
 from statistics import median
 
 import pdfengine
@@ -53,7 +54,7 @@ def joined_uprights(upright):
     lines = []
     for x, a, b in sorted(upright):
         for line in lines:
-            if abs(line[0] - x) <= 1.5 and a - line[2] <= 8:
+            if abs(line[0] - x) <= 3 and a - line[2] <= 16:
                 line[2] = max(line[2], b)
                 break
         else:
@@ -105,8 +106,6 @@ def ruled_columns(page, placed, upright, flat):
         if across:  # the rule under the heading shows how far the table reaches
             left, right = min(left, across[0][1]), max(right, across[0][2])
         outer = [f for f in flat if abs(f[0] - top) <= 3 or abs(f[0] - bottom) <= 3]
-        if len(across) > 1:
-            continue  # a full grid, which the other readers handle
         region = pdfengine.Rect(left - 3, top - 1, right + 3, bottom + 1)
         inside = [w for w, _ in placed if region.contains(structure.centre(w)) and w[3] - w[1] > 2]
         if len(inside) < 8 or len({w[5:8] for w in inside}) != len(inside):
@@ -115,12 +114,45 @@ def ruled_columns(page, placed, upright, flat):
         lines = structure.line_groups(inside, height * .45)
         if len(lines) < 3:
             continue
+        # a rule under almost every line makes a full grid, which the other readers handle
+        if len(across) > 1:
+            parted = sum(any(a['y'] < f[0] < b['y'] for f in across) for a, b in zip(lines, lines[1:]))
+            if parted > .6 * (len(lines) - 1):
+                continue
         inner = edges[1:-1] if len(edges) >= 3 and not (left < edges[0] - 8) else edges
         # the outer rules are the sides of the table; every rule between them parts two columns
         cut = across[0][0] if across else None
         head = [l for l in lines if cut is not None and l['y'] < cut] or lines[:1]
         body = [l for l in lines if l not in head]
-        rows = [cells_of(l['items'], inner, height) for l in body]
+        def one_row(l):
+            # a single run of words crossing the column rules, between horizontal rules, is a group name
+            if len(across) > 1 and len(structure.runs_of(l['items'], height)) == 1 and len(l['items']) > 1 \
+                    and any(min(w[0] for w in l['items']) < e < max(w[2] for w in l['items']) for e in inner):
+                return [structure.clean(' '.join(w[4] for w in sorted(l['items'], key=lambda w: w[0])))] + [''] * len(inner)
+            return cells_of(l['items'], inner, height)
+        # figures side by side inside one cell mean the rules do not part every column of the table
+        crowded = sum(any(sum(bool(re.fullmatch(r'[-+(]?\d[\d.,]*%?\)?', t)) for t in c.split()) >= 2
+                          for c in cells_of(l['items'], inner, height)[1:]) for l in body)
+        if crowded > .3 * len(body):
+            continue
+        # lines between two rules whose first cell is written on one line only are the lines of one row
+        # (a label set halfway down a cell of several lines)
+        cuts = sorted(f[0] for f in across)
+        def band(l):
+            return sum(l['y'] > c for c in cuts)
+        grouped = []
+        for l in body:
+            if grouped and band(grouped[-1][0]) == band(l):
+                grouped[-1].append(l)
+            else:
+                grouped.append([l])
+        rows = []
+        for group in grouped:
+            parts = [one_row(l) for l in group]
+            if len(cuts) > 1 and len(parts) > 1 and sum(bool(p[0]) for p in parts) == 1:
+                rows.append([structure.clean(' '.join(p[i] for p in parts if p[i])) for i in range(len(parts[0]))])
+            else:
+                rows += parts
         # a line with nothing in the first column continues the cell above it
         merged = []
         for row in rows:
@@ -130,7 +162,10 @@ def ruled_columns(page, placed, upright, flat):
                 merged.append(row)
         rows = merged
         columns = len(inner) + 1
-        if len(rows) < 2 or sum(bool(c) for r in rows for c in r) < .85 * len(rows) * columns:
+        # a row of one run in the first column, between the rules, names the group of rows below it
+        sections = [r for r in rows if r[0] and not any(r[1:]) and len(across) > 1]
+        counted = [r for r in rows if r not in sections]
+        if len(counted) < 2 or sum(bool(c) for r in counted for c in r) < .85 * len(counted) * columns:
             continue
         heads = [head_cells(l['items'], inner, height) for l in head]
         header = [structure.clean(' '.join(h[i] for h in heads if h[i])) for i in range(columns)]

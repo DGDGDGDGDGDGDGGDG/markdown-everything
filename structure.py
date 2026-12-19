@@ -2385,6 +2385,46 @@ def refilled_rows(table, rows, used, inside, drawings, chars=None):
     return filled
 
 
+def unstacked_rows(table, rows, used, inside):
+    """A ruled grid whose body is one tall cell per column, each cell holding the lines of many rows (the rules
+    between the rows are not drawn): the rows come back by cutting the cells on the baselines they share.
+
+    Returns the new rows (the heading row as it was), or None unless every body line of every column lands on a
+    baseline shared with a cell of another column, so that no cell is left to guess at.
+    """
+    result = [rows[0]]
+    for r, row in enumerate(table.rows[:len(rows)]):
+        if r == 0:
+            continue
+        columns = []
+        for index in used:
+            box = row.cells[index] if index < len(row.cells) else None
+            ws = [w for w in inside if box and pdfengine.Rect(box).contains(centre(w))]
+            columns.append([(centre(line[0]).y, max(w[3] - w[1] for w in line),
+                             clean(' '.join(w[4] for w in sorted(line, key=lambda w: w[0]))))
+                            for line in visual_rows(ws)])
+        marks = sorted((y, h) for column in columns for y, h, _ in column)
+        if not marks:
+            result.append([''] * len(used))
+            continue
+        bands = [[marks[0]]]
+        for y, h in marks[1:]:
+            if y - bands[-1][-1][0] <= .5 * h:
+                bands[-1].append((y, h))
+            else:
+                bands.append([(y, h)])
+        centres = [sum(y for y, _ in band) / len(band) for band in bands]
+        grid = [[[] for _ in used] for _ in bands]
+        for c, column in enumerate(columns):
+            for y, h, text in column:
+                grid[min(range(len(bands)), key=lambda b: abs(centres[b] - y))][c].append(text)
+        filled = [[' '.join(cell) for cell in line] for line in grid]
+        if len(bands) > 1 and any(sum(bool(c) for c in line) < 2 for line in filled):
+            return None
+        result += filled
+    return result if len(result) > len(rows) else None
+
+
 def table_body_scrambled(content, tables):
     """True when none of a page's table rows were written as a row in the first reading: their cells stand as loose lines.
 
@@ -2458,13 +2498,18 @@ def checked_tables(page):
                     and d['rect'].height > 20 and d['rect'].intersects(rect) for d in drawings)
         stacked = any(number_stack([w for w in inside if pdfengine.Rect(cell).contains(centre(w))])
                       for cell in table.cells if cell)
-        refilled = False
+        refilled, unstacked = False, False
         if len(rows) >= 2 and len(rows[0]) >= 2 and cells and not popup and not stacked \
                 and cells != words(' '.join(w[4] for w in inside)):
             again = refilled_rows(table, rows, used, inside, drawings, math_chars(page))
             if again:
                 rows, refilled = again, True
                 cells = words(' '.join(w[4] for w in inside))  # refilled_rows has compared the words and cells
+        if stacked and not popup and len(rows) >= 2 and len(rows[0]) >= 2:
+            again = unstacked_rows(table, rows, used, inside)
+            if again:
+                rows, stacked, unstacked = again, False, True
+                cells = words(' '.join(w[4] for w in inside))  # the cells were filled from these very words
         if len(rows) < 2 or len(rows[0]) < 2 or not cells or cells != words(' '.join(w[4] for w in inside)) \
                 or popup or stacked:
             rejected += 1
@@ -2483,11 +2528,16 @@ def checked_tables(page):
         good = [t for t in good if t not in overlapping]
         rows = merged_header(rows)
         good.append({'header': rows[0], 'rows': rows[1:], 'bbox': list(table.bbox),
-                     'words': {w[5:8] for w in inside}, 'covered': False, 'fractions': fractions, 'refilled': refilled})
+                     'words': {w[5:8] for w in inside}, 'covered': False, 'fractions': fractions, 'refilled': refilled,
+                     **({'rule': True, 'unstacked': True} if unstacked else {})})
     # Rule-bounded tables whose cells run over several lines: the other readers split each such row.
     for table in rule_tables(page, placed):
         rect = pdfengine.Rect(table['bbox'])
         overlapping = [t for t in good if rect.intersects(pdfengine.Rect(t['bbox']))]
+        if table.get('plain') and overlapping and all(t.get('unstacked') for t in overlapping):
+            good = [t for t in good if t not in overlapping]  # the columns of a plain table come from the words
+            good.append(table)
+            continue
         if table.get('plain') and overlapping:
             # Same body, richer heading (a spanning heading repeated over its columns): keep the table found first, with that heading.
             if len(overlapping) == 1 and overlapping[0]['rows'] == table['rows'] and len(overlapping[0]['header']) == len(table['header']) \
@@ -2495,7 +2545,8 @@ def checked_tables(page):
                 overlapping[0]['header'] = table['header']
             continue
         # It replaces tables it contains, never a larger table that already passed the checks and holds it.
-        if all((rect + (-3, -3, 3, 3)).contains(pdfengine.Rect(t['bbox'])) for t in overlapping):
+        # (a table rebuilt from stacked cells gives way to a rule-bounded one, whose columns come from the words)
+        if all((rect + (-3, -3, 3, 3)).contains(pdfengine.Rect(t['bbox'])) or t.get('unstacked') for t in overlapping):
             good = [t for t in good if t not in overlapping]
             good.append(table)
     for table in good:
@@ -2504,7 +2555,16 @@ def checked_tables(page):
     from banded_tables import banded_tables
     for table in banded_tables(page, placed, drawings):
         rect = pdfengine.Rect(table['bbox'])
-        if not any(rect.intersects(pdfengine.Rect(t['bbox'])) for t in good):
+        overlapping = [t for t in good if rect.intersects(pdfengine.Rect(t['bbox']))]
+        # A table the rules marked only in part (sub-headings, the heading and the last rows lie outside the
+        # rules) gives way to one that holds it whole: its letters and digits contain all of the old table's.
+        def letters(*tables):
+            return Counter(re.sub(r'\W', '', ''.join(c for t in tables for row in [t['header'], *t['rows']] for c in row)))
+        if overlapping and all((rect + (-3, -3, 3, 3)).contains(pdfengine.Rect(t['bbox'])) for t in overlapping) \
+                and not letters(*overlapping) - letters(table) and letters(table) - letters(*overlapping):
+            good = [t for t in good if t not in overlapping]
+            overlapping = []
+        if not overlapping:
             good.append(table)
     return good, rejected
 
@@ -2645,6 +2705,16 @@ def column_joins(page):
     return []
 
 
+def last_figure(figure, head):
+    """Index of the first figure row at or below row head."""
+    return next(i for i in range(head, len(figure)) if figure[i])
+
+
+def over_columns(row, figures):
+    """A long row of headings is a table's own when most of its words stand over a figure of the row below."""
+    return sum(any(w[0] < f[2] and f[0] < w[2] for f in figures) for w in row) >= .8 * len(row)
+
+
 def figure_bands(found):
     """Split a page's words into prose and bands of figure rows: (prose words, [words of each band]).
 
@@ -2667,7 +2737,8 @@ def figure_bands(found):
     for first, last in spans:
         head = first
         while head > 0 and first - head < 2 and not figure[head - 1] and (head - 1) not in taken \
-                and len(rows[head - 1]) <= 15 and not rows[head - 1][-1][4].endswith(('.', ':')) \
+                and (len(rows[head - 1]) <= 15 or over_columns(rows[head - 1], rows[last_figure(figure, head)])) \
+                and not rows[head - 1][-1][4].endswith(('.', ':')) \
                 and rows[head][0][1] - rows[head - 1][0][3] < 1.8 * (rows[head][0][3] - rows[head][0][1]):
             head -= 1
         indices = range(head, last + 1)
@@ -2675,6 +2746,19 @@ def figure_bands(found):
         bands.append([w for i in indices for w in rows[i]])
     prose = [w for i, row in enumerate(rows) if i not in taken for w in row]
     return prose, bands
+
+
+def figure_rows_scattered(page, content):
+    """True when a page of figure rows was written with its rows broken up: most rows of four or more figures
+    do not stand together on one line of the text."""
+    rows = [[w[4] for w in row] for row in visual_rows(page.get_text('words'))]
+    rows = [[t for t in row if re.fullmatch(r'[-+(]?\d*[.,]?\d+%?\)?', t)] for row in rows]
+    rows = [r for r in rows if len(r) >= 4]
+    if len(rows) < 5:
+        return False
+    lines = [re.sub(r'[|\s]+', ' ', line) for line in content.splitlines()]
+    whole = sum(any(' '.join(r) in line for line in lines) for r in rows)
+    return whole < .5 * len(rows)
 
 
 def number_table(page):
