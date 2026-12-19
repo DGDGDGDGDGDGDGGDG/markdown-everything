@@ -14,6 +14,7 @@ dependencies = [
   "pdfplumber==0.11.11",
   "pdfminer.six==20260107",
   "Pillow",
+  "numpy",
   "beautifulsoup4",
   "olefile",
   "xlrd",
@@ -30,4 +31,4 @@ markdown-converter = "markdown_converter.cli:main"
 
 [tool.setuptools]
 packages = ["markdown_converter"]
-py-modules = ["convert", "pdf_pipeline", "pages", "office", "docx_reader", "pptx_reader", "inbox", "sheets", "xlsx_reader", "structure", "decorations", "vlm", "ollama_signin", "merge", "conversion_metadata", "cross_check", "ocr_guard", "ocr_prepare", "legacy_office", "pdfengine", "pdftext", "pdfgeometry", "figure_text", "vector_chart", "banded_tables", "textlayer", "equation_layout", "glyphcodes"]
+py-modules = ["convert", "pdf_pipeline", "pages", "office", "docx_reader", "pptx_reader", "inbox", "sheets", "xlsx_reader", "structure", "decorations", "vlm", "ollama_signin", "merge", "conversion_metadata", "cross_check", "ocr_guard", "ocr_prepare", "legacy_office", "pdfengine", "pdftext", "pdfgeometry", "figure_text", "vector_chart", "banded_tables", "textlayer", "equation_layout", "glyphcodes", "glyphshape", "outline_digits"]

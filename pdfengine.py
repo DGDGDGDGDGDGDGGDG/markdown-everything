@@ -538,6 +538,20 @@ class Page:
                             best = gap, text
             if best:
                 char.c = best[1]
+        self._name_by_shape(result)
+
+    def _name_by_shape(self, result):
+        """Letters of a font with no character values, named after the page's mapped letters they look like."""
+        lost = [item[0] for item in result if item[0].c == '\ufffd']
+        known = [item[0] for item in result if item[0].c != '\ufffd']
+        if not lost or not known or self._turn:
+            return
+        import numpy
+        import glyphshape
+        picture = numpy.asarray(self.get_pixmap(matrix=SimpleNamespace(a=glyphshape.ZOOM)).image.convert('L'))
+        named = glyphshape.recognise(picture, lost, known)
+        for char in lost:
+            char.c = named.get(id(char), char.c)
 
     def _describe(self, obj, fonts, hidden):
         if hidden and _layer(obj) in hidden:

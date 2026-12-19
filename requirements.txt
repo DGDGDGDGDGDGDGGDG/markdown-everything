@@ -8,6 +8,7 @@ openpyxl  # tests only: builds sample workbooks
 python-pptx  # tests only: builds sample decks
 pymupdf==2.2  # tests only: builds sample PDFs
 Pillow
+numpy
 beautifulsoup4
 olefile
 xlrd

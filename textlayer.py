@@ -176,3 +176,69 @@ def drop_doubled_lines(content, page_text):
             continue
         out.append(line)
     return '\n'.join(out)
+
+
+_CODE = re.compile(r'\(cid:(\d+)\)|([\x00-\x08\x0b\x0c\x0e-\x1f\x7f\ufffd])', re.IGNORECASE)
+
+
+def learn_ligatures(content, page_text):
+    """Fill a damaged code that stands for the same letters wherever the page uses it (a lost "ti" ligature).
+
+    A font that draws "ti" as one glyph with no Unicode value leaves "Produc(cid:31)vity". Where the page spells such
+    a word out elsewhere ("productivity", in any case), that word says what the code was; the code is then filled
+    in everywhere it stands, the title in capitals included. Nothing is changed when two different answers fit.
+    """
+    answer = ligature_codes(content, page_text)
+    if not answer:
+        return content
+
+    def put(m):
+        return answer.get(m.group(1) or m.group(2), m.group())
+
+    return _CODE.sub(put, content)
+
+
+def _vocabulary(text):
+    return {w.casefold() for w in re.findall(r"[A-Za-z]{3,}", text)}
+
+
+def ligature_codes(content, page_text):
+    """What each damaged code of the content stands for, where the page's own words say so (see learn_ligatures)."""
+    words = _vocabulary(page_text + ' ' + content)
+    votes = {}
+    for token in re.findall(r'[^ \t\r\n]+', content):
+        marks = list(_CODE.finditer(token))
+        if len(marks) != 1:
+            continue
+        m = marks[0]
+        code = m.group(1) or m.group(2)
+        head, tail = token[:m.start()], token[m.end():]
+        head, tail = re.sub(r'^[^A-Za-z]+', '', head), re.sub(r'[^A-Za-z]+$', '', tail)
+        if not head and not tail or _bad(head) or _bad(tail) or not re.fullmatch(r'[A-Za-z]*', head + tail):
+            continue
+        shape = re.compile(re.escape(head.casefold()) + '([a-z]{2,3})' + re.escape(tail.casefold()))
+        found = {m2.group(1) for w in words if (m2 := shape.fullmatch(w))}
+        if len(found) == 1:
+            votes.setdefault(code, set()).add(found.pop())
+    return {code: next(iter(found)) for code, found in votes.items() if len(found) == 1}
+
+
+def close_ligature_gaps(text, letters, vocabulary_text):
+    """Words a lost ligature split in two ("Produc vity") joined again with the letters the page's other lines show."""
+    if not letters:
+        return text
+    words = _vocabulary(vocabulary_text)
+
+    tokens = text.split(' ')
+    out = []
+    for token in tokens:
+        if out and re.fullmatch(r'[A-Za-z]{2,}', token) and re.fullmatch(r'[A-Za-z]{2,}', out[-1]):
+            for ligature in letters:
+                if (out[-1] + ligature + token).casefold() in words:
+                    out[-1] += ligature + token
+                    break
+            else:
+                out.append(token)
+        else:
+            out.append(token)
+    return ' '.join(out)

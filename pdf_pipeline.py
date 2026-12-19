@@ -15,6 +15,7 @@ from markitdown import MarkItDown
 sys.path.insert(0, str(Path(__file__).parent))  # bundled Python does not add this
 import cross_check
 import equation_layout
+import outline_digits
 import textlayer
 import figure_text
 import ocr_prepare
@@ -237,7 +238,21 @@ FIGURE_REASON = 'text inside a drawn figure (axis titles, tick labels, legend, b
 FIGURE_OCR_REASON = 'labels of a drawn figure had no text layer and were read by OCR; verify against the page'
 
 
-def add_figure_text(page, n, output, content, tables, reasons, regions, get_ocr):
+def outlined_numbers(page, area):
+    """Tick labels the figure draws as outlined shapes, read by their shape: one line per row of numbers."""
+    import numpy
+    known = [item[0] for item in page._chars() if item[0].c != '\ufffd']
+    image = numpy.asarray(page.get_pixmap(matrix=pdfengine.Matrix(outline_digits.ZOOM, outline_digits.ZOOM)).image.convert('L'))
+    lines = []
+    for item in outline_digits.read(page, area, figure_text.LABEL_REACH, known, image):
+        if lines and abs(lines[-1][0] - (item[1] + item[3]) / 2) < 2:
+            lines[-1][1].append(item[4])
+        else:
+            lines.append([(item[1] + item[3]) / 2, [item[4]]])
+    return [' '.join(words) for _, words in lines]
+
+
+def add_figure_text(page, n, output, content, tables, reasons, regions, get_ocr, ligatures=()):
     """Append the labels of each drawn figure on the page, rebuilt from the text layer or, if outlined, read by OCR."""
     try:
         plots = [r[0] for r in structure.chart_regions(page)[0]]
@@ -245,13 +260,19 @@ def add_figure_text(page, n, output, content, tables, reasons, regions, get_ocr)
                  if not any(figure_text._inside(a, p) > .3 for p in plots)]
         for number, area in enumerate(areas, 1):
             if figure_text.word_count(page, area, areas) >= figure_text.OUTLINED_WORDS:
-                labels = [l for l in figure_text.figure_labels(page, area, areas)]
-                labels = novel_labels(labels, content)
-                if len(labels) >= 2:
+                labels = [textlayer.close_ligature_gaps(l, ligatures, content) for l in figure_text.figure_labels(page, area, areas)]
+                numbers = novel_labels(outlined_numbers(page, area), content)
+                labels = novel_labels(labels, content) + numbers
+                if len(labels) >= 2 or numbers:
                     content += '\n\n[Text inside the figure at the top left (%d, %d), label by label; verify against the page]\n' % (area[0], area[1]) + '\n'.join('- ' + l for l in labels)
                     if FIGURE_REASON not in reasons:
                         reasons.append(FIGURE_REASON)
                 continue
+            drawn = novel_labels(outlined_numbers(page, area), content)
+            if drawn:
+                content += '\n\n[Numbers the figure at the top left (%d, %d) draws as outlined shapes, read by their shape; verify against the page]\n' % (area[0], area[1]) + '\n'.join('- ' + l for l in drawn)
+                if FIGURE_REASON not in reasons:
+                    reasons.append(FIGURE_REASON)
             clip = pdfengine.Rect(*area)
             region = output / f'page-{n}-figure-{number}.png'
             page.get_pixmap(matrix=pdfengine.Matrix(3, 3), clip=clip, alpha=False).save(str(region))
@@ -496,6 +517,7 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=()):
             if visible_body is not None:
                 text = content = visible_body
             reasons = []
+            ligatures = set()
             metadata = []
             if nonvisible_metadata:
                 reasons.append('non-painted or off-page PDF source text separated from visible body; inspect saved extras and original')
@@ -635,6 +657,8 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=()):
             content = textlayer.fix_text(content)
             content = textlayer.drop_doubled_lines(content, text)
             content = textlayer.repair_lines(content, text)
+            ligatures = set(textlayer.ligature_codes(content, text).values())
+            content = textlayer.learn_ligatures(content, text)
             damaged = {key: count for key, count in textlayer.damage(content).items() if count and key != 'replacement'}
             if damaged:
                 reasons.append('unreadable characters in the text layer (' + ', '.join(
@@ -937,7 +961,7 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=()):
                 if drawn:
                     reasons.append('chart values read from vector shapes and axis scale; verify against the page')
             if not (hidden_text or layers):
-                content = add_figure_text(page, n, output, content, tables, reasons, regions, get_ocr)
+                content = add_figure_text(page, n, output, content, tables, reasons, regions, get_ocr, ligatures)
             content = structure.drop_pie_ocr_lines(structure.drop_empty_tables(content))
             for table in tables:
                 native_table = native_table_markdown(table)
