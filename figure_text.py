@@ -108,6 +108,92 @@ def _gap(area, cx, cy):
     return max(area[0] - cx, 0, cx - area[2]) + max(area[1] - cy, 0, cy - area[3])
 
 
+def _paths(page):
+    """Drawn paths as lists of segments ((x0, y0), (x1, y1)), one list per drawing."""
+    drawings = []
+    for d in page.get_drawings():
+        segments = [((i[1].x, i[1].y), (i[2].x, i[2].y)) for i in d['items'] if i[0] == 'l']
+        if segments and len(segments) == len(d['items']):
+            drawings.append((d, segments))
+    return drawings
+
+
+def drawn_glyphs(page):
+    """Letters that a figure draws as small paths instead of text: [(x0, y0, x1, y1, character)].
+
+    A square-root sign is a short tick, a long stroke and an overline, joined into one chain (the overline is the
+    top of the box over the radicand); an outlined triangle is a capital delta (a filled one is a marker)."""
+    glyphs = []
+    singles = []
+    for d, segments in _paths(page):
+        r = d['rect']
+        if len(segments) == 1 and r.width < 12 and r.height < 12:
+            singles.append(segments[0])
+        elif len(segments) >= 6 and d.get('fill') is not None and 2 <= r.width <= 14 and 2 <= r.height <= 14:
+            pts = [p for seg in segments for p in seg]
+            hull = _hull_points(pts)
+            width, height = r.width, r.height
+            apex = [p for p in hull if p[1] <= r.y0 + .15 * height]
+            base = [p for p in hull if p[1] >= r.y1 - .15 * height]
+            top = (min(p[0] for p in apex) + max(p[0] for p in apex)) / 2 if apex else 0
+            if (len(hull) in (3, 4) and 1 <= len(apex) <= 2 and len(base) == 2 and len(hull) == len(apex) + 2
+                    and max(p[0] for p in apex) - min(p[0] for p in apex) <= .25 * width
+                    and abs(top - (r.x0 + r.x1) / 2) <= .2 * width
+                    and abs(min(p[0] for p in base) - r.x0) <= .1 * width and abs(max(p[0] for p in base) - r.x1) <= .1 * width):
+                glyphs.append((r.x0, r.y0, r.x1, r.y1, 'Δ'))
+    # chains of single strokes: tick, long stroke, overline
+    ends = {}
+    for seg in singles:
+        for index in (0, 1):
+            ends.setdefault((round(seg[index][0]), round(seg[index][1])), []).append((seg, index))
+
+    def touching(point, index):
+        """Strokes that have their start (index 0) or end (index 1) at the point."""
+        found = []
+        for dx in (-1, 0, 1):
+            for dy in (-1, 0, 1):
+                for seg, i in ends.get((round(point[0]) + dx, round(point[1]) + dy), []):
+                    if i == index and _near(seg[i], point):
+                        found.append(seg)
+        return found
+
+    for last in singles:
+        (ax, ay), (bx, by) = last
+        if abs(ay - by) > .3 or bx - ax < 1.5:  # a rightward horizontal stroke
+            continue
+        for mid in touching((ax, ay), 1):
+            if not mid[0][1] > ay + 3:  # starts well below the overline
+                continue
+            for tick in touching(mid[0], 1):
+                if tick[0][1] < mid[0][1] - 1.5 and tick[0][0] <= mid[0][0] + .3:
+                    glyphs.append((min(tick[0][0], mid[0][0]), ay, bx, mid[0][1], '√'))
+    return glyphs
+
+
+def _near(a, b, tolerance=.35):
+    return abs(a[0] - b[0]) <= tolerance and abs(a[1] - b[1]) <= tolerance
+
+
+def _hull_points(points):
+    """Corner points of the convex hull, collinear points dropped."""
+    points = sorted(set((round(x, 2), round(y, 2)) for x, y in points))
+    if len(points) < 3:
+        return points
+
+    def cross(o, a, b):
+        return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+    lower, upper = [], []
+    for p in points:
+        while len(lower) >= 2 and cross(lower[-2], lower[-1], p) <= 1e-6:
+            lower.pop()
+        lower.append(p)
+    for p in reversed(points):
+        while len(upper) >= 2 and cross(upper[-2], upper[-1], p) <= 1e-6:
+            upper.pop()
+        upper.append(p)
+    return lower[:-1] + upper[:-1]
+
+
 def _fragments(page, area, margin, others=()):
     """Text lines (x0, y0, x1, y1, text, rotated) whose centre lies in the area grown by the margin; a line nearer to
     one of the other areas belongs to that one."""
@@ -170,23 +256,114 @@ def _join(frags, rotated):
             prev = f
         text = re.sub(r'\s+', ' ', text).strip()
         if text:
-            result.append((min(f[0] for f in label), min(f[1] for f in label), text))
+            result.append((min(f[0] for f in label), min(f[1] for f in label), text,
+                           max(f[2] for f in label), max(f[3] for f in label)))
+    return result
+
+
+VALUE = re.compile(r'^[+\-\u2212\u2013]?\s?\d[\d.,]*\s?%?$')
+
+
+def pair_rows(labels, minimum=6):
+    """Value labels put back beside the category they belong to, in a chart whose category names stand in one column.
+
+    Bars of different length put their value labels at different distances from the names, so a reader that goes by
+    position separates a value from its name. The names that line up on one edge (six or more) are matched with the
+    one number on the same row, and the pair is written in the order it stands on the page."""
+    names = [l for l in labels if not VALUE.match(l[2].strip())]
+    numbers = [l for l in labels if VALUE.match(l[2].strip())]
+    columns, taken = [], set()
+    for edge in (0, 3):
+        for anchor in names:
+            group = [l for l in names if abs(l[edge] - anchor[edge]) <= 3 and id(l) not in taken]
+            if len(group) >= minimum and id(anchor) not in taken:
+                columns.append(group)
+                taken.update(id(l) for l in group)
+    if not columns or not numbers:
+        return labels
+    paired, used = {}, set()
+    for best in columns:
+        found = {}
+        for name in best:
+            mid, height = (name[1] + name[4]) / 2, name[4] - name[1]
+            row = [n for n in numbers if abs((n[1] + n[4]) / 2 - mid) <= .4 * height
+                   and (n[3] < name[0] or n[0] > name[3]) and min(abs(n[0] - name[3]), abs(name[0] - n[3])) <= 220]
+            if len(row) == 1 and id(row[0]) not in used:
+                found[id(name)] = row[0]
+        if len(found) >= .6 * len(best):
+            paired.update(found)
+            used.update(id(n) for n in found.values())
+    result = [l for l in labels if id(l) not in used and id(l) not in paired]
+    for best in columns:
+        for name in best:
+            number = paired.get(id(name))
+            if number:
+                first, second = sorted((name, number), key=lambda l: l[0])
+                result.append((first[0], min(name[1], number[1]), first[2] + ' ' + second[2], second[3],
+                               max(name[4], number[4])))
+    return result
+
+
+def _with_glyphs(frags, glyphs):
+    """Write the drawn letters (square-root and delta signs) in front of the text they stand before."""
+    result = []
+    for f in frags:
+        x0, y0, x1, y1, text, rotated, direction = f
+        if not rotated and glyphs and not text.lstrip().startswith(('√', 'Δ')):
+            for gx0, gy0, gx1, gy1, char in glyphs:
+                if char == 'Δ':
+                    fits = -.5 <= x0 - gx1 <= 2.5 and y0 - 1 <= gy1 <= y1 + 1 and gy0 >= y0 - 2
+                else:
+                    fits = gx0 - .5 <= x0 <= gx1 - .5 and y0 - 3 <= gy0 <= y0 + .5 * (y1 - y0)
+                if fits:
+                    text, x0 = char + text.lstrip(), min(x0, gx0)
+                    break
+        result.append((x0, y0, x1, y1, text, rotated, direction))
     return result
 
 
 def figure_labels(page, area, others=()):
     """The labels of one figure area as strings, horizontal ones top to bottom then rotated ones."""
     frags = [f for f in _fragments(page, area, LABEL_REACH, others) if len(f[4].split()) <= 6]  # longer lines are prose
+    frags = _with_glyphs(frags, [g for g in drawn_glyphs(page) if _gap(area, (g[0] + g[2]) / 2, (g[1] + g[3]) / 2) <= LABEL_REACH])
     horizontal = [f for f in frags if not f[5]]
     rotated = [f for f in frags if f[5]]
-    lines = [t for _, _, t in sorted(_join(horizontal, False), key=lambda l: (round(l[1] / 4), l[0]))]
-    lines += [t for _, _, t in sorted(_join(rotated, True), key=lambda l: (l[0], l[1]))]
+    lines = [l[2] for l in sorted(pair_rows(_join(horizontal, False)), key=lambda l: (round(l[1] / 4), l[0]))]
+    lines += [l[2] for l in sorted(_join(rotated, True), key=lambda l: (l[0], l[1]))]
     return lines
 
 
 def word_count(page, area, others=()):
     """Words in short lines (labels, not prose) in or just around the area."""
     return sum(len(f[4].split()) for f in _fragments(page, area, LABEL_REACH, others) if len(f[4].split()) <= 4)
+
+
+def _unwrapped(found):
+    """Labels that are one word broken at a hyphen over two lines ('Ring-' above 'down') put back together. When the
+    first box holds other words too, only its last word is joined, if the second box stands under that word."""
+    result = list(found)
+    for lower in found:
+        if not lower[4][:1].islower():
+            continue
+        height = lower[3] - lower[1]
+        for upper in result:
+            if upper is lower or not upper[4].endswith('-') or len(upper[4]) < 2:
+                continue
+            below = .3 * height <= lower[1] - upper[1] <= 1.6 * height and abs(lower[3] - upper[3] - height) <= height
+            width = max(upper[2] - upper[0], 1)
+            words = upper[4].split()
+            start = upper[0] + (len(upper[4]) - len(words[-1])) / len(upper[4]) * width
+            if not below or lower[0] < start - .15 * width or lower[2] > upper[2] + .15 * width:
+                continue
+            joined = words[-1] + lower[4]
+            rest = ' '.join(words[:-1])
+            result.remove(lower)
+            result.remove(upper)
+            if rest:
+                result.append((upper[0], upper[1], start, upper[3], rest))
+            result.append((min(lower[0], start), upper[1], max(upper[2], lower[2]), lower[3], joined))
+            break
+    return result
 
 
 def ocr_labels(result, minimum=.5):
@@ -199,6 +376,7 @@ def ocr_labels(result, minimum=.5):
             continue
         xs, ys = [p[0] for p in points], [p[1] for p in points]
         found.append((min(xs), min(ys), max(xs), max(ys), text))
+    found = _unwrapped(found)
     upright = [f for f in found if f[3] - f[1] <= 1.5 * (f[2] - f[0]) or len(f[4]) < 3]
     sideways = [f for f in found if f not in upright]
     upright.sort(key=lambda f: (round(f[1] / 12), f[0]))
@@ -223,6 +401,7 @@ def sideways_labels(read, picture, known):
     import tempfile
     from PIL import Image
     known_text = re.sub(r'\W', '', ' '.join(known)).lower()
+    known_keys = [re.sub(r'\W', '', k).lower() for k in known]
     found = []
     with Image.open(picture) as image, tempfile.TemporaryDirectory() as scratch:
         for angle in (90, 270):
@@ -232,7 +411,8 @@ def sideways_labels(read, picture, known):
                 text = text.strip()
                 letters = re.sub(r'[^A-Za-z]', '', text)
                 key = re.sub(r'\W', '', text).lower()
-                if float(score) >= .75 and len(letters) >= 4 and len(letters) >= .6 * len(re.sub(r'\s', '', text)) \
+                extends = len(letters) >= 4 and any(len(k) >= 6 and key.startswith(k) and key != k for k in known_keys)
+                if float(score) >= .75 and len(letters) >= 4 and (extends or len(letters) >= .6 * len(re.sub(r'\s', '', text))) \
                         and key not in known_text and text not in found:
                     found.append(text)
     # A longer reading of a title makes its shorter pieces redundant.
