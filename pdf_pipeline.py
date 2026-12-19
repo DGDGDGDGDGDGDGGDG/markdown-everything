@@ -14,6 +14,7 @@ from markitdown import MarkItDown
 
 sys.path.insert(0, str(Path(__file__).parent))  # bundled Python does not add this
 import cross_check
+import figure_text
 import ocr_prepare
 import pdfengine
 import structure
@@ -227,6 +228,50 @@ def ocr_chart_block(result, where, content):
     if extra:
         block += '\n\n[Local OCR; verify against page]\n' + '\n'.join(extra)
     return block
+
+
+FIGURE_REASON = 'text inside a drawn figure (axis titles, tick labels, legend, boxes) rebuilt label by label; verify against the page'
+FIGURE_OCR_REASON = 'labels of a drawn figure had no text layer and were read by OCR; verify against the page'
+
+
+def add_figure_text(page, n, output, content, tables, reasons, regions, get_ocr):
+    """Append the labels of each drawn figure on the page, rebuilt from the text layer or, if outlined, read by OCR."""
+    try:
+        plots = [r[0] for r in structure.chart_regions(page)[0]]
+        areas = [a for a in figure_text.figure_areas(page, [t['bbox'] for t in tables if t.get('bbox')])
+                 if not any(figure_text._inside(a, p) > .3 for p in plots)]
+        for number, area in enumerate(areas, 1):
+            if figure_text.word_count(page, area) >= figure_text.OUTLINED_WORDS:
+                labels = [l for l in figure_text.figure_labels(page, area)]
+                labels = novel_labels(labels, content)
+                if len(labels) >= 2:
+                    content += '\n\n[Text inside the figure at the top left (%d, %d), label by label; verify against the page]\n' % (area[0], area[1]) + '\n'.join('- ' + l for l in labels)
+                    if FIGURE_REASON not in reasons:
+                        reasons.append(FIGURE_REASON)
+                continue
+            clip = pdfengine.Rect(*area)
+            region = output / f'page-{n}-figure-{number}.png'
+            page.get_pixmap(matrix=pdfengine.Matrix(3, 3), clip=clip, alpha=False).save(str(region))
+            result, _ = get_ocr()(str(region))
+            lines = figure_text.ocr_labels(result)
+            lines += figure_text.sideways_labels(get_ocr(), str(region), lines)
+            lines = novel_labels(lines, content)
+            if len(lines) >= 2:
+                regions.append({'image': region.name, 'bbox': list(clip)})
+                content += '\n\n[Text inside the figure at the top left (%d, %d), read by OCR; verify against the page]\n' % (area[0], area[1]) + '\n'.join('- ' + l for l in lines)
+                if FIGURE_OCR_REASON not in reasons:
+                    reasons.append(FIGURE_OCR_REASON)
+    except OcrNotInstalled:
+        pass
+    except Exception as exc:
+        reasons.append(f'Could not read the text inside drawn figures: {exc}')
+    return content
+
+
+def novel_labels(labels, content):
+    """The labels that are not already a whole line of the page text (markup and spacing ignored)."""
+    have = {re.sub(r'<[^>]+>|\s', '', line) for line in content.splitlines()}
+    return [l for l in labels if re.sub(r'\s', '', l) not in have]
 
 
 def held_text(page, text, scale, origin=(0, 0)):
@@ -835,6 +880,8 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=()):
                     content += '\n\n[Chart labels on this page, sorted by kind; verify against the page]\n' + '\n'.join(chart)
                 if charts:
                     reasons.append(CHART_REASON)
+            if not (hidden_text or layers):
+                content = add_figure_text(page, n, output, content, tables, reasons, regions, get_ocr)
             for table in tables:
                 native_table = native_table_markdown(table)
                 data_rows = native_table.splitlines()[2:]
