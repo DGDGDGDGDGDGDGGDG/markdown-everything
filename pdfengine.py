@@ -53,6 +53,9 @@ TEX_CODES = {
 # One typesetter's math set (fonts named AdvP + six hex digits) puts brackets, plus and equals on other codes.
 PI_FONT = re.compile(r'(?:[A-Z]{6}\+)?AdvP[0-9A-F]{6}$')
 PI_CODES = {'ð': '(', 'Þ': ')', 'þ': '+', '¼': '='}
+# The same typesetter's italic text font (AdvTT + eight hex digits + .I) carries the slash on the code of the equals sign;
+# its equals signs are all in the math set above, and the slash is half an em wide where an equals sign is three quarters.
+SLASH_FONT = re.compile(r'(?:[A-Z]{6}\+)?AdvTT[0-9a-f]{8}\.I$')
 
 
 # Ascender and descender of the standard fonts a PDF may name without embedding them.
@@ -446,6 +449,8 @@ class Page:
                 value = tex[code]
             elif chr(code) in PI_CODES and PI_FONT.match(font[0]):
                 value = PI_CODES[chr(code)]
+            elif code == 0x3d and SLASH_FONT.match(font[0]):
+                value = '/'
             elif code == 0 and font[0].startswith('CMEX'):
                 value = '\0'  # a big bracket, known by its code alone
             else:

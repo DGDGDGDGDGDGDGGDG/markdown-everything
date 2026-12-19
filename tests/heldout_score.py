@@ -50,6 +50,15 @@ def normalise(s):
     s = re.sub(r'\\([A-Za-z]+)', lambda m: LATEX.get(m.group(1), m.group(0)), s)
     s = re.sub(r'\^\(([^()]*)\)', r'^\1', s)
     s = re.sub(r'_\(([^()]*)\)', r'_\1', s)
+    s = s.replace('∆', 'Δ').replace('∗', '*')  # increment sign and asterisk operator: the Greek capital and the star
+    # typesetting variants of one expression: the prime before the scripts or inside the raised one, and a raised
+    # script written before a lowered one
+    s = re.sub(r'(_(?:\{[^{}]*\}|[^{}\s^_]))\^\{([′\'])([^{}]*)\}', r"\2\1^{\3}", s)
+    s = re.sub(r'\^(\{[^{}]*\}|[^{}\s^_])_(\{[^{}]*\}|[^{}\s^_])', r'_\2^\1', s)
+    s = re.sub(r'\^\{?\*\}?', '', s)
+    # (1)/(√d_k) and 1/√d_k are one fraction: brackets round a side that is a single term carry no meaning
+    s = re.sub(r'\(([\w√_^\']+)\)(?=/)', r'\1', s)
+    s = re.sub(r'(?<=/)\(([\w√_^\']+)\)', r'\1', s)
     s = re.sub(r'[−–—‐‑]', '-', s)
     s = re.sub(r'[′’‘`]', "'", s).replace('∼', '~')
     s = re.sub(r'[“”]', '"', s)
