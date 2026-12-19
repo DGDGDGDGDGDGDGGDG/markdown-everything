@@ -39,7 +39,7 @@ LATEX = {
 }
 
 
-def normalise(s, keep_sub=True):
+def normalise(s, keep_sub=True, keep_sup=True):
     # typesetting variants of one sign: the superscript digits, the Greek capitals for sum and product, the transpose sign
     s = s.replace('²', '^2').replace('³', '^3').replace('¹', '^1').replace('⊤', 'T')
     s = unicodedata.normalize('NFKC', s)
@@ -75,18 +75,22 @@ def normalise(s, keep_sub=True):
     s = re.sub(r'[“”]', '"', s)
     s = re.sub(r'[\ue000-\uf8ff]', '', s)  # private-use bullet glyphs
     s = re.sub(r'[{}$\\\s*]', '', s).replace('()', '')
-    return s if keep_sub else s.replace('_', '')
+    s = s if keep_sub else s.replace('_', '')
+    return s if keep_sup else s.replace('^', '')
 
 
 def found(expected, text, table):
     if table and '|' in expected:
-        pattern = '.*?'.join(re.escape(normalise(c)) for c in expected.split('|'))
-        return any(re.search(pattern, normalise(line)) for line in text.splitlines())
+        up = '^' in normalise(expected)  # a flat cell ("10-4") is met by a raised figure in the output
+        pattern = '.*?'.join(re.escape(normalise(c, True, up)) for c in expected.split('|'))
+        return any(re.search(pattern, normalise(line, True, up)) for line in text.splitlines())
     # a fact written with a subscript mark (x_i) needs the mark in the output; a fact written flat (xi, as read off the
     # page) is also met by output that marks the subscript
+    # (and likewise a raised figure: a fact "10-4" is met by output "10<sup>-4</sup>")
     keep = '_' in normalise(expected)
-    norm_text = normalise(text, keep)
-    if normalise(expected, keep) in norm_text:
+    keep_up = '^' in normalise(expected)
+    norm_text = normalise(text, keep, keep_up)
+    if normalise(expected, keep, keep_up) in norm_text:
         return True
     # A fact copied from a page that ends in a line-end hyphen ('combi-') is
     # satisfied when the converter joined the word ('combination').

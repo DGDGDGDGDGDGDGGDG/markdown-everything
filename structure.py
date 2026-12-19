@@ -223,7 +223,7 @@ def mark_in_place(content, marked):
     """Put the raised and lowered marks into the main text where that is certain.
 
     Only a whole line that appears exactly once, and reads the same apart from
-    the marks, is replaced.
+    the marks, is replaced; so is a run of two or more words that stands once, inside a longer line.
     """
     lines = content.split('\n')
     for line in marked:
@@ -234,16 +234,34 @@ def mark_in_place(content, marked):
             continue
         # A lowered or raised run that was read onto a line of its own, just below.
         runs = re.findall(r'<su[pb]>(.*?)</su[pb]>', line)
-        if len(runs) != 1:
-            continue
-        without = unescape(re.sub(r'<su[pb]>.*?</su[pb]>', '', line)).split()
-        same = [i for i, existing in enumerate(lines) if existing.split() == without]
-        if len(same) == 1:
-            after = next((i for i in range(same[0] + 1, len(lines)) if lines[i].strip()), None)
-            if after is not None and lines[after].strip() == unescape(runs[0]).strip():
-                lines[same[0]] = unescape(line)
-                del lines[after]
+        if len(runs) == 1:
+            without = unescape(re.sub(r'<su[pb]>.*?</su[pb]>', '', line)).split()
+            same = [i for i, existing in enumerate(lines) if existing.split() == without]
+            if len(same) == 1:
+                after = next((i for i in range(same[0] + 1, len(lines)) if lines[i].strip()), None)
+                if after is not None and lines[after].strip() == unescape(runs[0]).strip():
+                    lines[same[0]] = unescape(line)
+                    del lines[after]
+                    continue
+        # A marked PDF line that is a part of one longer printed line of the text.
+        lines = marked_inside_line(lines, plain, unescape(line))
     return '\n'.join(lines)
+
+
+def marked_inside_line(lines, plain, marked):
+    """Replace the words `plain` by `marked` when they stand once, as a run of words, in one line of `lines`.
+
+    A printed line that was read from several PDF lines is one line of the text, so a marked PDF line is a part of
+    it. Fewer than two words, or a run that stands twice anywhere, is left alone.
+    """
+    if len(plain) < 2:
+        return lines
+    pattern = re.compile(r'(?<!\S)' + r'\s+'.join(re.escape(word) for word in plain) + r'(?!\S)')
+    found = [(i, m) for i, existing in enumerate(lines) for m in pattern.finditer(existing)]
+    if len(found) != 1:
+        return lines
+    i, match = found[0]
+    return [*lines[:i], lines[i][:match.start()] + marked + lines[i][match.end():], *lines[i + 1:]]
 
 
 def mark_in_tables(content, marked):
@@ -2290,9 +2308,12 @@ def plain_rule_tables(rules, found, height, chars):
         lines = line_groups(body, height * .45)
         steps = range(int(left), int(right) + 2)
         crossing = len(lines) // 10
+        # In a small font a word space is only a point or two, which the whole-point steps can step over; in a
+        # larger one the same slack would close the gap between two columns.
+        tol = .5 if height < 7 else 0
         spans = []
         for x in steps:
-            if sum(any(w[0] <= x + .5 and w[2] >= x - .5 for w in line['items']) for line in lines) > crossing:
+            if sum(any(w[0] <= x + tol and w[2] >= x - tol for w in line['items']) for line in lines) > crossing:
                 if spans and x - spans[-1][1] <= max(1, height * .4):  # a word space does not part columns
                     spans[-1][1] = x
                 else:
@@ -2764,17 +2785,21 @@ def same_baseline_lines(lines, scripts_apart=False):
         for a, b in zip(row, row[1:]):
             if owner[tuple(a[:4])] == owner[tuple(b[:4])]:
                 continue
+            if any(len(w[4]) > 3 and w[3] - w[1] > 2 * (w[2] - w[0]) for w in (a, b)):  # turned text (an axis title) is no part of a line
+                continue
             height = max(a[3] - a[1], b[3] - b[1])
             gap = b[0] - a[2]
             if scripts_apart and len(b[4]) <= 3 and b[3] - b[1] <= .85 * (a[3] - a[1]) and gap <= .3 * height:
                 continue
             if gap > 2.3 * height or gap < -1:
                 continue
-            if gap > 1.2 * height:
+            if gap > .6 * height:
                 # the right margin of the column the left word is in
-                rights = sorted(right for left, right in extent.values() if a[0] - 20 <= left < a[2])
+                rights = sorted(right for left, right in extent.values() if left <= a[0] <= right)
                 margin = rights[len(rights) // 2] if rights else a[2]
-                if a[2] > margin - 1.5 * height or not a[4].endswith(':'):
+                if a[2] > margin - 1.5 * height:  # a word at the margin of its column is the end of the column, not of a style run
+                    continue
+                if gap > 1.2 * height and not a[4].endswith(':'):
                     continue
             parent[root(owner[tuple(b[:4])])] = root(owner[tuple(a[:4])])
     merged = {}

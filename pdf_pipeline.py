@@ -297,9 +297,25 @@ def add_figure_text(page, n, output, content, tables, reasons, regions, get_ocr,
 
 
 def novel_labels(labels, content):
-    """The labels that are not already a whole line of the page text (markup and spacing ignored)."""
-    have = {re.sub(r'<[^>]+>|\s', '', line) for line in content.splitlines()}
-    return [l for l in labels if re.sub(r'\s', '', l) not in have]
+    """The labels that are not already in the page text (markup and spacing ignored).
+
+    A label is held when it is a whole line, or its words stand as a run inside a short line (a printed line that
+    was read from several PDF lines holds the labels of a figure side by side). A label of under four characters
+    (a tick number) is held that way only by a line of figure-like pieces, never by a sentence or a heading.
+    """
+    lines = [re.sub(r'<[^>]+>', '', line).split() for line in content.splitlines()]
+    have = {''.join(words) for words in lines}
+    short = [words for words in lines if 0 < len(words) <= 14]
+    figure_like = [words for words in short if all(re.fullmatch(r'[^A-Za-z]*[A-Za-z]{0,3}[^A-Za-z]*', w) for w in words)]
+
+    def held(label):
+        words = re.sub(r'<[^>]+>', '', label).split()
+        if not words or ''.join(words) in have:
+            return bool(words)
+        pool = short if len(''.join(words)) >= 4 else figure_like
+        return any(line[i:i + len(words)] == words for line in pool for i in range(len(line) - len(words) + 1))
+
+    return [l for l in labels if not held(l)]
 
 
 def held_text(page, text, scale, origin=(0, 0)):
