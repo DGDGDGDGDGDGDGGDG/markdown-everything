@@ -149,8 +149,12 @@ def two_columns(page):
         text(page, 320, 85 + i * 11, 'beside another one with more', 9)
     line(page, 80, 200, 520, 200)
 
-for build in (plain, prose_between, two_columns):
+for build in (prose_between, two_columns):
     assert structure.rule_tables(made(build)[1]) == [], build.__name__
+# The table of one-line rows is read with a row to each printed line.
+document, page = made(plain)
+[found] = structure.rule_tables(page)
+assert found['rows'] == [[f'row{i}', f'{i * 11}x{i * 11}', f'value {i}a', f'value {i}b', f'value {i}c'] for i in range(1, 5)], found
 
 
 # A glossary (terms in one column, two-line definitions in the other) is a table, whatever float rounding does to line
