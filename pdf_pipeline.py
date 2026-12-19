@@ -596,6 +596,10 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=()):
                 content = '[Native numeric table rows after orientation normalization; verify column headers and values]\n\n' + rows
                 if rotated_text:
                     content += '\n\n[Sideways marginal source text, separate from numeric rows]\n' + '\n'.join(rotated_text)
+            elif not (nonvisible_metadata or layers) and not tables and structure.number_table(page) and structure.figure_rows_scattered(page, content):
+                # The first reading wrote a page of figure rows one column at a time: read each row whole instead.
+                content, _ = structure.page_text(page, tables)
+                reasons.append('figure rows rebuilt from the page, one row to a line; first reading wrote them by columns; verify values')
             if not (nonvisible_metadata or layers) and not tables and structure.highlighted_prose(page) and re.search(r'^\s*\|?.*\|.*\n\s*\|?\s*:?-{3,}', content, re.MULTILINE):
                 # MarkItDown can turn inline highlight boxes into table cells even
                 # when the independent grid detector finds no table. Rebuild the
