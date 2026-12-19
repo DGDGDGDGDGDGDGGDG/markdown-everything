@@ -318,3 +318,12 @@ Before publication (18 December 2026): course codes, coursework file names, a lo
 - Fixed: columns that sit between full-width bands (title above, caption below) were read line by line across; each column section is now read one column after the other. Words broken at a line end ("consoli-" / "dation") are joined, keeping compound hyphens ("self-" / "contained"). Constructed tests: tests/reading_order_checks.py.
 - Held-out sets scored once before and once after (not tuned against): set 3 95/140 -> 95/140, set 4 397/560 -> 402/560, set 5 252/414 -> 244/414. The set 5 drop is eight facts that were written as raw line text ending in a hyphen ("...combi-"); the output now has the whole word, so those facts no longer match literally. No gains on set 5.
 - Open: right-to-left line splitting (English-only test pages for now), lists and headings are not marked up as Markdown.
+
+## Scans with a text layer, tables with few rules (19 Dec 2026)
+- First score of held-out set 5 (English, 22 pages, 414 facts), before any change and on main b12c66c: 252/414 (61%), every miss on a flagged page. Peak memory 1.24 GB under an 8 GB cap. Its misses were then read, so it is no longer blind.
+- A scan with a hidden text layer is now read from a 200 dpi drawing instead of the 108 dpi review picture (scans without a layer are handled by ocr_prepare). On a constructed page with 6 pt faded print: 31 of 129 words before, 125 after.
+- A table of figures between horizontal rules, one printed line to a row, is now read by rows and added below the page's text.
+- Flag codes: "extractable" no longer counts as "table". Line-end joins keep the hyphen before common compound endings (-making, -based and the like); other compounds split at a line end can still lose their hyphen.
+- Re-scores on seen sets (not blind), main with the column-order and scan-cleaning changes together, then with this change: set 3 97 -> 96 of 140, set 4 402 -> 424 of 560, set 5 243 -> 270 of 414. The main figures were not taken after the optional-OCR change. This is the first score of the column-order and scan-cleaning changes together.
+- Full local run of tests/run_checks.py under an 8 GB cap: 50/50 scripts passed.
+- README reviewed: no change needed; docs/guide.md updated. ROADMAP reviewed: held-out lines updated.

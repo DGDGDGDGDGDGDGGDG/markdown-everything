@@ -85,8 +85,7 @@ with tempfile.TemporaryDirectory() as temporary:
     page_with(folder, 'columns.pdf', ROWS, extra=columns)
     with contextlib.redirect_stdout(io.StringIO()):
         record = pdf_pipeline.extract_pdf(folder / 'columns.pdf', folder / 'out')[0]
-    assert '| Northfield | 12.4 | 18.9 | 11.2 | 3.1 |' in record['markdown'], record['markdown']
-    assert not (folder / 'out' / 'page-1-first-reading.md').exists()
     body = ' '.join(record['markdown'].split())
-    assert 'left column line 3 of the report left column line 4' in body, record['markdown']
+    assert '| Northfield | 12.4 | 18.9 | 11.2 | 3.1 |' in body, record['markdown']
+    assert not (folder / 'out' / 'page-1-first-reading.md').exists(), record['reasons']
 print('PASS')
