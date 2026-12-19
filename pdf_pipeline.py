@@ -14,6 +14,7 @@ from markitdown import MarkItDown
 
 sys.path.insert(0, str(Path(__file__).parent))  # bundled Python does not add this
 import cross_check
+import ocr_prepare
 import pdfengine
 import structure
 import decorations
@@ -678,7 +679,8 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=()):
                 if (len(text.split()) < 20 or '\ufffd' in text) and not (vertical_native and not images):
                     whole_page_ocr_attempted = True
                     try:
-                        result, turned = structure.upright_ocr(get_ocr(), str(output / image_name))
+                        result, turned = (structure.upright_ocr(get_ocr(), str(output / image_name)) if hidden_text else
+                                          ocr_prepare.read_page(get_ocr(), page, str(output / image_name), structure.upright_ocr, pdfengine))
                         found_table = structure.ocr_table(result)
                         ocr_found += structure.ocr_entries(result, None if turned else held_text(page, text, 1.5))
                         layer = scan_layer(page, result) if hidden_text else ''
@@ -729,7 +731,8 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=()):
                     image_name = f'page-{n}.png'
                     page.get_pixmap(matrix=pdfengine.Matrix(1.5, 1.5), alpha=False).save(str(output / image_name))
                 try:
-                    result, turned = structure.upright_ocr(get_ocr(), str(output / image_name))
+                    result, turned = (structure.upright_ocr(get_ocr(), str(output / image_name)) if hidden_text else
+                                          ocr_prepare.read_page(get_ocr(), page, str(output / image_name), structure.upright_ocr, pdfengine))
                     found_table = structure.ocr_table(result)
                     ocr_found += structure.ocr_entries(result, None if turned else held_text(page, text, 1.5))
                     layer = scan_layer(page, result) if hidden_text else ''
