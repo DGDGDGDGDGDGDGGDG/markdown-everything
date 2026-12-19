@@ -30,4 +30,4 @@ markdown-converter = "markdown_converter.cli:main"
 
 [tool.setuptools]
 packages = ["markdown_converter"]
-py-modules = ["convert", "pdf_pipeline", "pages", "office", "docx_reader", "pptx_reader", "inbox", "sheets", "xlsx_reader", "structure", "decorations", "vlm", "ollama_signin", "merge", "conversion_metadata", "cross_check", "ocr_guard", "ocr_prepare", "legacy_office", "pdfengine", "pdftext", "pdfgeometry", "figure_text", "textlayer"]
+py-modules = ["convert", "pdf_pipeline", "pages", "office", "docx_reader", "pptx_reader", "inbox", "sheets", "xlsx_reader", "structure", "decorations", "vlm", "ollama_signin", "merge", "conversion_metadata", "cross_check", "ocr_guard", "ocr_prepare", "legacy_office", "pdfengine", "pdftext", "pdfgeometry", "figure_text", "vector_chart", "textlayer"]

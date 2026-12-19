@@ -19,6 +19,7 @@ import figure_text
 import ocr_prepare
 import pdfengine
 import structure
+import vector_chart
 import decorations
 import conversion_metadata
 from pages import parse_pages
@@ -600,12 +601,14 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=()):
             if not (nonvisible_metadata or layers):
                 content = structure.tidy_tables(content, page, tables)
                 ruled = [t for t in tables if t.get('rule') and not t.get('plain')]  # a plain one is added below the text
+                if not ruled and tables and not any(structure.column_joins(page)) and structure.table_body_scrambled(content, tables):
+                    ruled = tables  # a grid the first reading wrote one column at a time, with its words loose around it
                 if ruled and not all(row in content for t in ruled for row in native_table_markdown(t).splitlines()[2:]):
                     # Rows whose cells run over several lines come out of the first extractor with labels and values
                     # on different lines. Write the page from its own words, with each such table read by its columns.
                     original_name = f'page-{n}-first-reading.md'
                     (output / original_name).write_text(content, encoding='utf-8')
-                    content, _ = structure.page_text(page, tables, markdown=True)
+                    content, _ = structure.page_text(page, [{**t, 'rule': True} for t in tables], markdown=True)
                     reasons.append(f'table with multi-line cells rebuilt from the page by columns and rows; first reading saved as {original_name}; verify visually')
             detected_rows = 0
             try:
@@ -900,6 +903,15 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=()):
                     content += '\n\n[Chart labels on this page, sorted by kind; verify against the page]\n' + '\n'.join(chart)
                 if charts:
                     reasons.append(CHART_REASON)
+                try:
+                    drawn = vector_chart.read(page)
+                except Exception as exc:
+                    drawn = []
+                    reasons.append(f'Could not read chart values from the drawing: {exc}')
+                for block in drawn:
+                    content += '\n\n' + '\n'.join(block)
+                if drawn:
+                    reasons.append('chart values read from vector shapes and axis scale; verify against the page')
             if not (hidden_text or layers):
                 content = add_figure_text(page, n, output, content, tables, reasons, regions, get_ocr)
             for table in tables:
