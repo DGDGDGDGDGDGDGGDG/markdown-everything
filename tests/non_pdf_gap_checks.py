@@ -33,6 +33,13 @@ class FindLibreOffice(unittest.TestCase):
             self.assertIsNone(office.find_libreoffice())
 
 
+class FixedFolders(unittest.TestCase):
+    def test_fixed_folder_is_found_when_not_on_path(self):
+        want = Path('/usr/lib/libreoffice/program/soffice')
+        with patch('shutil.which', lambda name: None), patch.object(Path, 'exists', lambda self: self == want):
+            self.assertEqual(office.find_libreoffice(), want)
+
+
 class JsonTables(unittest.TestCase):
     def convert(self, value):
         with tempfile.TemporaryDirectory() as tmp:
@@ -50,6 +57,20 @@ class JsonTables(unittest.TestCase):
 
     def test_top_level_list(self):
         self.assertIn('| a | b |\n| --- | --- |\n| 1 | 2 |', self.convert([{'a': 1, 'b': 2}, {'a': 3, 'b': 4}]))
+
+    def test_nested_value_still_makes_a_table(self):
+        text = self.convert([{'a': 1, 'b': {'x': [1, 2]}}, {'a': 2, 'b': 'plain'}])
+        self.assertIn('| 1 | {"x":\\[1,2\\]} |', text)
+        self.assertIn('| 2 | plain |', text)
+
+    def test_cells_are_escaped(self):
+        text = self.convert([{'a': '[x](http://e.com)', 'b': '<b>hi</b>\nline'}, {'a': 'y', 'b': 'z'}])
+        self.assertIn(r'| \[x\](http://e.com) | &lt;b&gt;hi&lt;/b&gt; line |', text)
+
+    def test_path_with_dot_in_key_is_unambiguous(self):
+        text = self.convert({'a.b': [{'x': 1}, {'x': 2}], 'a': {'b': [{'y': 1}, {'y': 2}]}})
+        self.assertIn('`$["a.b"]`', text)
+        self.assertIn('`$["a"]["b"]`', text)
 
     def test_other_json_is_left_as_before(self):
         text = self.convert({'name': 'x', 'items': [1, 2, 3], 'one': [{'a': 1}]})
