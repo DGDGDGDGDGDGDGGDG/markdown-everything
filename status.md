@@ -336,3 +336,9 @@ Before publication (18 December 2026): course codes, coursework file names, a lo
 - The new OCR engine (RapidOCR 3.10) already returns label and figure as separate boxes on those pages (10 of 12 rows kept with and without the change), so on constructed scans the change is now a guard, not a visible gain. The unit test uses merged boxes and fails without it.
 - Held-out sets scored once before and once after on the new engine, English: set 3 102/140 and 102/140, set 4 404/560 and 405/560 (table facts 82 to 84 of 149, one other fact lost; not traced), set 5 272/414 and 272/414. No measurable effect; not tuned against them.
 - New tests/scan_table_label_checks.py (merged-box unit test, scanned pages ruled/plain/tilted, contents-style page stays plain lines).
+## Review fixes after PRs 4 to 6 (19 Dec 2026)
+- Set 4 424 vs 404: no engine loss. The 404 was the "before" of PR 6, which was cut before PR 5 landed, so it lacked PR 5's gain. Same set 4 run on three code states with the same scorer: before the engine switch (earlier engine) 402/560; engine switch alone 404/560; with PR 5 on the new engine 426/560; current main plus these fixes 427/560. The engine switch alone is +2, not a loss. Seen set, diagnosis only, nothing tuned against it.
+- `tests/scan_table_label_checks.py` imported the removed `rapidocr_onnxruntime` and was missing from `tests/run_checks.py`; it now uses the current engine and is listed (the workflow runs `run_checks.py`).
+- Line-end hyphen join: a true prefix split ("in-" / "dependent", "un-" / "related", "un-" / "aware") is joined again; real compounds ("time-" / "related", "decision-" / "making") keep the hyphen. Tests in `tests/reading_order_checks.py`.
+- The split of digits glued to a label in scanned table boxes now applies only to a figure with a thousands or decimal mark ("area2,235"); names such as "covid19" stay whole. Test added.
+

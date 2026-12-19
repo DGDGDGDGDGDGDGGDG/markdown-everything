@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 CHECKS = (
     'inbox_checks.py', 'saved_content_checks.py',
     'bug_checks.py', 'flag_checks.py', 'structure_checks.py',
-    'false_table_checks.py', 'word_table_checks.py', 'script_checks.py', 'superscript_checks.py', 'pdf_layout_checks.py', 'fraction_checks.py', 'formula_checks.py', 'root_accent_checks.py', 'script_stack_checks.py', 'layout_table_checks.py', 'inline_fraction_checks.py', 'orientation_checks.py', 'rotated_scan_checks.py', 'scan_table_block_checks.py', 'scan_table_rows_checks.py','kept_table_checks.py', 'scan_layer_checks.py', 'refilled_table_checks.py', 'ligature_checks.py', 'empty_set_checks.py', 'cmex_checks.py', 'indentation_checks.py', 'chart_label_checks.py', 'review_fix_checks.py', 'cross_check_checks.py',
+    'false_table_checks.py', 'word_table_checks.py', 'script_checks.py', 'superscript_checks.py', 'pdf_layout_checks.py', 'fraction_checks.py', 'formula_checks.py', 'root_accent_checks.py', 'script_stack_checks.py', 'layout_table_checks.py', 'inline_fraction_checks.py', 'orientation_checks.py', 'rotated_scan_checks.py', 'scan_table_block_checks.py', 'scan_table_label_checks.py', 'scan_table_rows_checks.py','kept_table_checks.py', 'scan_layer_checks.py', 'refilled_table_checks.py', 'ligature_checks.py', 'empty_set_checks.py', 'cmex_checks.py', 'indentation_checks.py', 'chart_label_checks.py', 'review_fix_checks.py', 'cross_check_checks.py',
     'logo_checks.py', 'package_checks.py', 'vlm_checks.py', 'merge_checks.py', 'refactor_checks.py', 'reading_order_checks.py',
     'word_reader_checks.py', 'xlsx_reader_checks.py', 'pptx_reader_checks.py', 'legacy_office_checks.py',
     'web_checks.py',
