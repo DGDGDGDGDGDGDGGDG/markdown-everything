@@ -1,6 +1,18 @@
 # Project status
 
-Updated: 19 December 2026, review fixes for charts and tables.
+Updated: 19 December 2026, drawn letters and value pairs in figure labels.
+
+## Drawn letters and value pairs in figure labels (19 December 2026)
+
+`figure_text.py`: a square-root sign or capital delta drawn as a small path (not text) is written back in front of the text it stands before (`√s = 7 TeV`, `ΔScore (%)`); in a bar chart whose category names line up in a column (six or more), each value label is written beside the name on its row, in page order (`-34.0 KITTI Distance`), because long bars had left values far from their names; an OCR label broken at a hyphen over two lines is joined (`Ring-down`); a rotated title that OCR cut at a superscript is replaced by the longer reading from the turned picture. New check: `tests/figure_glyph_checks.py` (fails without the changes). Sets 3, 4 and 5 with OCR, tuned sets: chart 48/51 to 51/51 (set 4), 14/19 to 18/19 (set 5), set 3 unchanged; totals 111, 464 to 467, 331 to 335 (set 5). No other category moved. Set 6 not run. Left: `Separation (RS)` (subscript read as lower case), raster figure labels OCR misses (`SoftMax`, `output segmentation map`).
+
+ROADMAP reviewed: item 5 updated.
+
+## Drawn letters and value pairs in figure labels (19 December 2026)
+
+`figure_text.py`: a square-root sign or capital delta drawn as a small path (not text) is written back in front of the text it stands before (`√s = 7 TeV`, `ΔScore (%)`); in a bar chart whose category names line up in a column (six or more), each value label is written beside the name on its row, in page order (`-34.0 KITTI Distance`), because long bars had left values far from their names; an OCR label broken at a hyphen over two lines is joined (`Ring-down`); a rotated title that OCR cut at a superscript is replaced by the longer reading from the turned picture. New check: `tests/figure_glyph_checks.py` (fails without the changes). Sets 3, 4 and 5 with OCR (tuned sets): chart 48/51 to 51/51 (set 4), 14/19 to 18/19 (set 5), set 3 unchanged; totals set 4 464 to 467, set 5 331 to 335. No other category moved. Set 6 not run. Left: `Separation (RS)` (subscript read as lower case), raster figure labels OCR misses (`SoftMax`, `output segmentation map`).
+
+ROADMAP reviewed: item 5 updated.
 
 ## Review fixes for charts and tables, text-layer repair note, one score for PRs 19 to 21 (19 December 2026)
 

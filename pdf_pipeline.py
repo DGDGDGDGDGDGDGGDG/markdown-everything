@@ -257,7 +257,10 @@ def add_figure_text(page, n, output, content, tables, reasons, regions, get_ocr)
             result, _ = get_ocr()(str(region))
             lines = figure_text.ocr_labels(result)
             if figure_text.wants_turned_reads(result):
-                lines += figure_text.sideways_labels(get_ocr(), str(region), lines)
+                turned = figure_text.sideways_labels(get_ocr(), str(region), lines)
+                lines = [l for l in lines if not any(re.sub(r'\W', '', t).lower().startswith(re.sub(r'\W', '', l).lower())
+                                                     and len(re.sub(r'\W', '', l)) >= 6 and l != t for t in turned)]  # a cut title
+                lines += turned
             lines = novel_labels(lines, content)
             if len(lines) >= 2:
                 regions.append({'image': region.name, 'bbox': list(clip)})
