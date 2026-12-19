@@ -342,3 +342,25 @@ Before publication (18 December 2026): course codes, coursework file names, a lo
 - Line-end hyphen join: a true prefix split ("in-" / "dependent", "un-" / "related", "un-" / "aware") is joined again; real compounds ("time-" / "related", "decision-" / "making") keep the hyphen. Tests in `tests/reading_order_checks.py`.
 - The split of digits glued to a label in scanned table boxes now applies only to a figure with a thousands or decimal mark ("area2,235"); names such as "covid19" stay whole. Test added.
 
+## Review fixes after PRs 8 to 10, and one score for main (19 December 2026)
+
+Score of main with PRs 8, 9 and 10 together (commit c3081ed, before the fixes below), one run, full local OCR on CPU:
+
+| Set | Facts read | Share | Peak memory |
+|---|---|---|---|
+| 3 | 110/140 | 79% | 1.13 GB |
+| 4 | 447/560 | 80% | 1.37 GB |
+| 5 | 318/414 | 77% | 1.39 GB |
+| All three | 875/1114 | 79% | |
+
+No miss was on an unflagged page, and every page was flagged, so that says nothing about how well flagging picks pages. All three sets have been seen and fixes were aimed at their misses; set 5 was also used while making PR 8. These are not estimates for new documents. Set 6 is frozen and was not run. Weakest: set 5 chart facts 2/19, fractions 1/7 and formulas 30/62 on set 4. The sets were not scored again after the fixes below.
+
+Fixes:
+- `tests/ocr_reading_order_checks.py` was not listed in `tests/run_checks.py`, so the workflow skipped it. It is listed now.
+- Numbered and split equations are joined within one column on two-column pages, so prose in the other column is no longer glued to an equation. Limit: the two columns must be plain (a gutter near the middle, aligned right column); otherwise the page is read across as before.
+- Very wide scanned grids: a mostly-empty column is kept if anything in it was read with confidence; only low-confidence boxes are left out, and they are now counted as doubtful. A grid still over 16 columns falls back to plain text.
+- Underscores drawn as thin filled rectangles (LaTeX) are read, not only stroked lines.
+- A rule counts as a table rule only when the other text on the baseline stands at least 1.5 font sizes away, so a fraction top in two pieces is not read as a plain line. Pieces set further apart than that can still be read that way.
+- New `tests/thin_rule_checks.py` and `tests/review_fix_2_checks.py`. The second fails in all three cases without the fixes; the first fails without the rule-gap fix (its thin-picture and subscript parts add coverage for behaviour already present).
+
+Local runs: the two new checks and the underscore, noisy-columns, formula-layout, table-script, reading-order, superscript and script checks passed. The full suite runs in the Tests workflow. README reviewed: no change needed. ROADMAP reviewed: score line updated.

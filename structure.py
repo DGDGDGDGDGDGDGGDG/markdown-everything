@@ -344,10 +344,15 @@ def drawn_underscores(page):
     pairs = []
     for drawing in page.get_drawings():
         for item in drawing['items']:
-            if item[0] != 'l' or abs(item[1].y - item[2].y) > .3:
+            # TeX draws the underscore as a thin filled rectangle; other writers stroke a line.
+            if item[0] == 'l' and abs(item[1].y - item[2].y) <= .3:
+                left, right = sorted((item[1].x, item[2].x))
+                y = item[1].y
+            elif item[0] == 're' and item[1].height <= 1 and drawing.get('fill') is not None:
+                left, right = item[1].x0, item[1].x1
+                y = (item[1].y0 + item[1].y1) / 2
+            else:
                 continue
-            left, right = sorted((item[1].x, item[2].x))
-            y = item[1].y
             before = [w for w in words if abs(w[2] - left) <= 1 and w[1] - .5 <= y <= w[3] + 1.5 and y >= w[1] + .6 * (w[3] - w[1])]
             after = [w for w in words if abs(w[0] - right) <= 1 and w[1] - .5 <= y <= w[3] + 1.5 and y >= w[1] + .6 * (w[3] - w[1])]
             if len(before) == 1 and len(after) == 1 and 1 <= right - left <= 1.2 * (before[0][3] - before[0][1]):
@@ -364,11 +369,17 @@ def join_underscores(content, pairs):
 
 def under_other_text(spans, lines, left, right, y):
     """True when a rule from left to right at height y also runs under another printed line on this baseline:
-    a table's rule, which is neither an underline nor a fraction bar."""
+    a table's rule, which is neither an underline nor a fraction bar.
+
+    The other text must stand well apart, as another cell does: pieces of one fraction top stand close together."""
     mine = {id(span) for span in spans}
-    baseline = max(span['origin'][1] for span in spans if span['text'].strip())
+    printed = [span for span in spans if span['text'].strip()]
+    baseline = max(span['origin'][1] for span in printed)
+    apart = 1.5 * max(span['size'] for span in printed)
+    start, end = min(s['bbox'][0] for s in printed), max(s['bbox'][2] for s in printed)
     return any(id(other) not in mine and other['text'].strip() and left - 1 <= other['bbox'][0] and other['bbox'][2] <= right + 1
                and abs(other['origin'][1] - baseline) <= 1.5
+               and max(other['bbox'][0] - end, start - other['bbox'][2]) >= apart
                for line in lines for other in line)
 
 
@@ -1439,6 +1450,37 @@ def case_layouts(page):
 NUMBER_TAG = re.compile(r'\(\d{1,3}(?:\.\d{1,3})?[a-z]?\)')
 
 
+def column_gutter(rows, width, size):
+    """The x between two columns of running text, or None when the page does not plainly have two.
+
+    rows: the page's characters grouped by height. A gutter is crossed by few rows, has wide text on both sides,
+    and most rows to its right start at one left edge.
+    """
+    for x in range(int(.4 * width), int(.6 * width) + 1, 2):
+        left = crossing = 0
+        starts, widths = [], []
+        for row in rows:
+            if crosses_gutter(row, x, size):
+                crossing += 1
+                continue
+            left += any(c[1] <= x for c in row)
+            right = [c for c in row if c[0] >= x]
+            if right:
+                starts.append(min(c[0] for c in right))
+                widths.append(max(c[1] for c in right) - starts[-1])
+        if (left >= 5 and len(starts) >= 5 and crossing <= .15 * len(rows) and median(widths) > .2 * width
+                and sum(abs(s - median(starts)) < 2 for s in starts) >= max(5, .5 * len(starts))):
+            return x
+    return None
+
+
+def crosses_gutter(row, x, size):
+    """True when a row of characters is printed across x, with no column-sized gap there."""
+    left = [c[1] for c in row if c[1] <= x]
+    right = [c[0] for c in row if c[0] >= x]
+    return any(c[0] < x < c[1] for c in row) or bool(left and right and min(right) - max(left) < size)
+
+
 def equation_lines(page, fractions=None):
     """Displayed equations read as whole lines: a number set at the right margin is put back at the end of its
     equation, and a line that starts with a relation sign ("= ...") is joined to the line above it.
@@ -1468,13 +1510,31 @@ def equation_lines(page, fractions=None):
             rows[-1].append(c)
         else:
             rows.append([c])
-    lines = []
-    for row in rows:
-        base = sum(c[2] for c in row) / len(row)
-        small = [c for c in kept if c[3] <= .85 * size and abs(c[2] - base) <= .75 * size
-                 and any(-.5 * size <= c[0] - m[1] <= .3 * size for m in row if abs(m[2] - base) <= .35 * size)]
-        lines.append((base, sorted(row + small)))
+    # On a two-column page each column is read by itself, so that prose beside an equation is not glued to it.
     width = page.rect.width
+    gutter = column_gutter(rows, width, size)
+    columns = {None: (0, width)} if gutter is None else {0: (0, gutter), 1: (gutter, width), None: (0, width)}
+    lines = {column: [] for column in columns}
+    for row in rows:
+        if gutter is None or crosses_gutter(row, gutter, size):
+            parts = [(None, row)]
+        else:
+            parts = [(0, [c for c in row if c[1] <= gutter]), (1, [c for c in row if c[0] >= gutter])]
+        for column, part in parts:
+            if not part:
+                continue
+            base = sum(c[2] for c in part) / len(part)
+            small = [c for c in kept if c[3] <= .85 * size and abs(c[2] - base) <= .75 * size
+                     and any(-.5 * size <= c[0] - m[1] <= .3 * size for m in part if abs(m[2] - base) <= .35 * size)]
+            lines[column].append((base, sorted(part + small)))
+    result = []
+    for column, (left, right) in columns.items():
+        joined_equations(lines[column], left, right, size, result)
+    return result
+
+
+def joined_equations(lines, left, right, size, result):
+    """Add to result the numbered and split equations of one column's (baseline, characters) lines."""
     read = []
     for base, members in lines:
         number = []
@@ -1490,7 +1550,7 @@ def equation_lines(page, fractions=None):
         word = ''.join(c[4] for c in number)
         body = members
         tag = None
-        if number and NUMBER_TAG.fullmatch(word) and number[0][0] >= width * .55 and len(members) > len(number) \
+        if number and NUMBER_TAG.fullmatch(word) and number[0][0] >= left + .55 * (right - left) and len(members) > len(number) \
                 and number[0][0] - members[-len(number) - 1][1] >= 2.5 * size:
             body, tag = members[:-len(number)], word
         if not body:
@@ -1501,7 +1561,6 @@ def equation_lines(page, fractions=None):
         has_relation = any(c[4] in tuple(RELATIONS) for c in body if not isinstance(c[4], Piece))
         text = marked_run(body, size, base) if (tag or relation_first) and has_relation else None
         read.append((base, text, tag, relation_first))
-    result = []
     for index, (base, text, tag, relation_first) in enumerate(read):
         if text is None:
             continue
@@ -1523,7 +1582,6 @@ def equation_lines(page, fractions=None):
             joined += '  ' + tag
         if joined not in result and (tag or k != index):
             result.append(joined)
-    return result
 
 
 def join_operators(content, operators):
@@ -2756,13 +2814,19 @@ def body_table(items, low):
         else:
             spans.append([x0, x1])
     # Boxes of noise (dotted leaders and stains read as symbols) make columns that no other row has: when that
-    # leaves more columns than a table has, a column needs a share of the rows behind it, and a box outside every kept column is left out (and counted doubtful).
+    # leaves more columns than a table has, a column is left out only if it has few rows and nothing in it was read
+    # with confidence. A real column that is mostly empty is kept. What is left out is counted as doubtful.
     support = [sum(any(not (i[2] < x0 or i[0] > x1) for i in line) for k, line in enumerate(band) if body[first + k]) for x0, x1 in spans]
     needed = max(3, .3 * sum(body[first:last]))
-    kept = [span for span, n in zip(spans, support) if n >= needed]
-    if len(spans) > 16 and len(kept) >= 3 and len(kept) < len(spans):
+    over = lambda box, span: not (box[2] < span[0] or box[0] > span[1])
+    kept = [span for span, n in zip(spans, support)
+            if n >= needed or any(i[:5] not in low for line in band for i in line if over(i, span))]
+    dropped = 0
+    if len(spans) > 16 and 3 <= len(kept) < len(spans):
         spans = kept
-        band = [[i for i in line if any(not (i[2] < x0 or i[0] > x1) for x0, x1 in spans)] for line in band]
+        before = sum(len(line) for line in band)
+        band = [[i for i in line if i[:5] not in low or any(over(i, span) for span in spans)] for line in band]
+        dropped = before - sum(len(line) for line in band)
     if not 3 <= len(spans) <= 16:
         return None
     def column(box):
@@ -2786,7 +2850,7 @@ def body_table(items, low):
     return {'header': header, 'rows': [[clean(' '.join(c)) for c in row] for row in grid],
             'lead': [text_of(line) for line in lead], 'trail': [text_of(line) for line in lines[last:]],
             'bbox': [min(i[0] for i in items), min(i[1] for i in items), max(i[2] for i in items), max(i[3] for i in items)],
-            'words': set(), 'covered': False, 'fractions': 0, 'doubtful': sum(i[:5] in low for line in band for i in line),
+            'words': set(), 'covered': False, 'fractions': 0, 'doubtful': dropped + sum(i[:5] in low for line in band for i in line),
             'loose_headings': True}
 
 
