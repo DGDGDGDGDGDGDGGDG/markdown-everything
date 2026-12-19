@@ -2258,8 +2258,8 @@ def refilled_rows(table, rows, used, inside, drawings, chars=None):
     if len(rows) < 3 or flat < 3 or upright < 2:
         return None
     # Words that touch (a raised power against its base) were one word in the cell text and two on the page, so
-    # the two readings are compared by their letters and digits.
-    squash = lambda text: Counter(re.sub(r'<[^>]*>|[^\w]', '', text).casefold())
+    # the two readings are compared by their letters and digits (a written "&lt;" is the sign it stands for).
+    squash = lambda text: Counter(re.sub(r'\W', '', unescape(re.sub(r'</?su[pb]>', '', text))).casefold())
     marks = {}
     for visual in (visual_rows(inside) if chars else []):  # a baseline is judged within one row of text
         marks.update(zip(map(id, visual), marked_word_list(visual, chars)))
@@ -2615,7 +2615,19 @@ def real_table_blocks(markdown, page_text, sorted_text=''):
             if len(blocks) > before:
                 spans.append((start, number))
             start = None
-    return ['\n'.join(lines[a:b]) for a, b in spans]
+    return [without_empty_columns(lines[a:b]) for a, b in spans]
+
+
+def without_empty_columns(lines):
+    """A kept table's pipe rows with any column that is empty in every row taken out (a gap the reader made)."""
+    rows = [[c.strip() for c in re.split(r'(?<!\\)\|', line.strip()[1:-1])] for line in lines]
+    body = [r for r in rows if not all(re.fullmatch(r':?-{2,}:?', c) for c in r)]
+    if len({len(r) for r in rows}) != 1 or not body:
+        return '\n'.join(lines)
+    empty = {i for i in range(len(rows[0])) if not any(r[i] for r in body)}
+    if not empty or len(empty) == len(rows[0]):
+        return '\n'.join(lines)
+    return '\n'.join('| ' + ' | '.join(c for i, c in enumerate(r) if i not in empty) + ' |' for r in rows)
 
 
 def plain_grid(items, height):
