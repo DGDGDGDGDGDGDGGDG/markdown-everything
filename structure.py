@@ -701,16 +701,25 @@ def fraction_side(chars, bar, above, words=False, bars=()):
     roots = {}
     for c in chars:
         if (c[4] == '√' and c not in line and left - 2 <= (c[0] + c[1]) / 2 <= right + 2 and c[3] <= size * 1.15
-                and c[5] - .3 * size <= base <= c[6] + 1.2 * size and c[5] < y < c[6] + .3 * size + 3 * (not above) and (c[2] > y) != above
+                and c[5] - .3 * size <= base <= c[6] + 1.2 * size and (c[5] < y < c[6] + .3 * size + 3 if not above else c[5] < y and 0 < y - base <= 1.2 * size) and (c[2] > y) != above
                 and any(abs(d[0] - c[1]) <= 2.5 and -.6 * size <= d[2] - base <= .35 * size for d in line)):
             line.append(c)
             vinculum = [b for b in bars if abs(b[0] - c[1]) <= 3 and c[5] - 3 <= b[2] <= c[6]]
             roots[c] = vinculum[0][1] if vinculum else None
     line.sort()
+    # The small number before a root sign (the 3 of a cube root) is its index, not a script of what follows.
+    indexes, spent = {}, []
+    for sign in roots:
+        mine = [d for d in line if d not in roots and d[3] <= size * .7 and sign[0] - 2 <= d[0] <= sign[0] + .6 * (sign[1] - sign[0])
+                and base - d[2] > .2 * size and d[2] - sign[5] > -.2 * size]
+        if mine:
+            indexes[sign] = ''.join(d[4] for d in sorted(mine))
+            line = [d for d in line if d not in mine]
+            spent += mine
     # A glyph in this space that is not part of the line (a large bracket, integral or
     # second row) would be silently lost, so the whole fraction is left alone.
     low, high = (base - .9 * size, y) if above else (y, base + .3 * size)
-    if any(c not in line and left - 1 <= (c[0] + c[1]) / 2 <= right + 1
+    if any(c not in line and c not in spent and left - 1 <= (c[0] + c[1]) / 2 <= right + 1
            and not (c[4] == '√' and c[5] < y < c[6])  # the root sign of the other side, drawn across the bar
            and (low < (c[5] + c[6]) / 2 < high or c[2] - .6 * c[3] < high and c[2] > low + .1 * c[3])
            for c in chars):
@@ -751,9 +760,10 @@ def fraction_side(chars, bar, above, words=False, bars=()):
                 text += ' '
                 checks += ' '
                 marked += ' '
-            text += '\\sqrt{' if grouped else '\\sqrt '
+            index = indexes.get(glyph)
+            text += ('\\sqrt[' + index + ']{') if index and grouped else ('\\sqrt[' + index + '] ') if index else '\\sqrt{' if grouped else '\\sqrt '
             checks += '√(' if grouped else '√'
-            marked += '√(' if grouped else '√'
+            marked += (f'<sup>{index}</sup>' if index else '') + ('√(' if grouped else '√')
             covered = ends if grouped else None
             previous = x1
             continue
@@ -860,11 +870,26 @@ def folded_operators(chars):
         if op[4] not in ('∑', '∏') or isinstance(op[4], Piece):
             continue
         size = op[3]
-        centred = lambda c: op[0] - .4 * size <= (c[0] + c[1]) / 2 <= op[1] + .4 * size
-        below = sorted((c for c in chars if c is not op and c[3] <= .85 * size and centred(c) and .15 * size <= c[2] - op[2] <= 1.8 * size), key=lambda c: c[0])
-        above = sorted((c for c in chars if c is not op and c[3] <= .85 * size and centred(c) and c[2] <= op[5] + .3 * size and op[5] - c[2] < 1.5 * size), key=lambda c: c[0])
+        def limit_run(rows):
+            """The touching run of small characters over the sign's centre (a limit may be wider than the sign)."""
+            rows = sorted(rows, key=lambda c: c[0])
+            runs = []
+            for c in rows:
+                if runs and c[0] - runs[-1][-1][1] <= .6 * size:
+                    runs[-1].append(c)
+                else:
+                    runs.append([c])
+            middle = (op[0] + op[1]) / 2
+            for run in runs:
+                width = run[-1][1] - run[0][0]
+                if run[0][0] < op[1] + .3 * size and run[-1][1] > op[0] - .3 * size and abs((run[0][0] + run[-1][1]) / 2 - middle) <= max(size, .15 * width):
+                    return run
+            return []
+        wide = lambda c: op[0] - 1.5 * size <= (c[0] + c[1]) / 2 <= op[1] + 1.5 * size
+        above = limit_run([c for c in chars if c is not op and c[3] <= .85 * size and wide(c) and c[2] <= op[5] + .3 * size and op[5] - c[2] < 1.5 * size])
+        below = limit_run([c for c in chars if c is not op and c not in above and c[3] <= .85 * size and wide(c) and .15 * size <= c[2] - op[2] <= 2.4 * size])
         neighbours = [c for c in chars if c is not op and c not in below and c not in above and c[3] > .85 * size
-                      and -2 <= c[0] - op[1] <= 2.5 * size and abs((c[5] + c[6]) / 2 - (op[5] + op[6]) / 2) <= 1.5 * size]
+                      and -2 <= c[0] - op[1] <= 2.5 * size and abs((c[5] + c[6]) / 2 - (op[5] + op[6]) / 2) <= .8 * size]
         if not neighbours or any(max(c[2] for c in group) - min(c[2] for c in group) > .35 * size for group in (below, above) if group):
             continue
         near = min(neighbours, key=lambda c: c[0])
@@ -1285,6 +1310,219 @@ def operator_limits(page, checked=None):
                 pieces.append(written(plain, baseline, size))
             text += ' ' + ''.join(pieces)
         result.append(text.strip())
+    return result
+
+
+BRACE_CODES = {0x08, 0x1a, 0x28, 0x38, 0x3a, 0x3c, 0x3e, 0x6e, 0x6f, 0xf8f1, 0xf8f2, 0xf8f3, 0xf8f4}  # a left curly brace of TeX's large-symbol font, whole or in pieces
+
+
+CASE_TEXT = re.compile(SIDE.pattern[:-2] + r'<>≤≥≠≈∈∉⊂⊆±∞→,;:\[\]{}/]+')
+
+
+def marked_run(chars, size, base):
+    """Characters of one line as text, with raised and lowered small runs marked <sup> and <sub>; None when unsure."""
+    text, shift, previous, after_piece = '', None, None, False
+    for c in sorted(chars):
+        value = c[4]
+        if not isinstance(value, Piece) and not CASE_TEXT.fullmatch(value):
+            return None
+        rise = (base - c[2]) / size
+        if c[3] > size * .85 and abs(rise) < .15:
+            tag = None
+        elif c[3] <= size * .85 and previous is not None and abs(rise) >= .12:
+            tag = '^' if rise > 0 else '_'
+        else:
+            return None
+        if shift and tag != shift:
+            text += '</sup>' if shift == '^' else '</sub>'
+        if tag and tag != shift:
+            text += '<sup>' if tag == '^' else '<sub>'
+        elif previous is not None and (c[0] - previous > .2 * size or after_piece):
+            text += ' '
+        text += value
+        shift, previous, after_piece = tag, c[1], isinstance(value, Piece)
+    if shift:
+        text += '</sup>' if shift == '^' else '</sub>'
+    return text
+
+
+def case_layouts(page):
+    """Piecewise definitions ("cases"): a large left brace with two or more rows to its right, as "lead { row ; row }".
+
+    Columns inside a row (a value, then its condition) are separated by " | ". Anything that is not
+    plainly rows of simple text beside one brace is left alone.
+    """
+    braces = []
+    for block in page.get_text('rawdict')['blocks']:
+        for line in block.get('lines', []):
+            if abs(line['dir'][0] - 1) > .01 or abs(line['dir'][1]) > .01:
+                continue
+            for span in line['spans']:
+                if large_symbol_font(span['font']):
+                    braces += [(c['bbox'][0], c['bbox'][2], c['origin'][1], span['size']) for c in span['chars'] if ord(c['c']) in BRACE_CODES]
+    if not braces:
+        return []
+    # Pieces of one tall brace share a left edge and follow each other down the page.
+    braces.sort(key=lambda b: (round(b[0]), b[2]))
+    groups = []
+    for b in braces:
+        if groups and abs(groups[-1][-1][0] - b[0]) < 2 and 0 < b[2] - groups[-1][-1][2] < 2.5 * b[3]:
+            groups[-1].append(b)
+        else:
+            groups.append([b])
+    chars = [c for c in fraction_chars(page) if not (isinstance(c[4], str) and c[4] < ' ')]
+    result = []
+    for group in sorted(groups, key=lambda g: g[0][2]):
+        size = group[0][3]
+        x0, x1 = min(b[0] for b in group), max(b[1] for b in group)
+        top = group[0][2] - .5 * size
+        bottom = group[-1][2] + (3 if len(group) == 1 else 1.6) * size
+        near = [c for c in chars if c[0] >= x1 - 1 and top <= c[2] <= bottom]
+        if not near:
+            continue
+        first = min(c[0] for c in near)
+        if first - x1 > 2.5 * size:
+            continue
+        body = near
+        mains = sorted({round(c[2], 1) for c in body if c[3] > .85 * max(d[3] for d in body)})
+        rows = []
+        for y in mains:
+            if rows and y - rows[-1][-1] < .6 * size:
+                rows[-1].append(y)
+            else:
+                rows.append([y])
+        bases = [sum(r) / len(r) for r in rows]
+        if len(bases) < 2 or len(bases) > 8 or bases[0] - top < -.5 * size:
+            continue
+        if any(b2 - b1 > 2.6 * size for b1, b2 in zip(bases, bases[1:])):
+            continue
+        assigned = [[] for _ in bases]
+        for c in body:
+            k = min(range(len(bases)), key=lambda i: abs(bases[i] - c[2]))
+            if abs(bases[k] - c[2]) > .7 * size:
+                break
+            assigned[k].append(c)
+        else:
+            lines = []
+            for k, row in enumerate(assigned):
+                row.sort()
+                cells, current = [], [row[0]]
+                for c in row[1:]:
+                    if c[0] - current[-1][1] > .9 * size:
+                        cells.append(current)
+                        current = [c]
+                    else:
+                        current.append(c)
+                cells.append(current)
+                texts = [marked_run(cell, max(d[3] for d in cell), bases[k]) for cell in cells]
+                if any(t is None for t in texts):
+                    lines = None
+                    break
+                lines.append(' | '.join(texts))
+            if not lines:
+                continue
+            middle = (bases[0] + bases[-1]) / 2
+            lead = sorted((c for c in chars if c[1] <= x0 + 1 and abs(c[2] - middle) <= .8 * size and x0 - c[1] < 12 * size), key=lambda c: c[0])
+            kept = []
+            for c in reversed(lead):  # the run of characters touching the brace, read right to left
+                if (kept and kept[-1][0] - c[1] > 1.8 * size) or (not kept and x0 - c[1] > 2.5 * size):
+                    break
+                kept.append(c)
+            kept.reverse()
+            head = marked_run(kept, size, middle) if kept else ''
+            if head is None:
+                head = ''
+            result.append((head + ' ' if head else '') + '{ ' + ' ; '.join(lines) + ' }')
+    return result
+
+
+NUMBER_TAG = re.compile(r'\(\d{1,3}(?:\.\d{1,3})?[a-z]?\)')
+
+
+def equation_lines(page, fractions=None):
+    """Displayed equations read as whole lines: a number set at the right margin is put back at the end of its
+    equation, and a line that starts with a relation sign ("= ...") is joined to the line above it.
+
+    fractions: the strict reading's (bar, top, bottom) for the page, when the caller has it. A line is
+    written only when all of it is simple text, a stacked fraction or a folded sum; otherwise it is left out.
+    """
+    chars = [c for c in fraction_chars(page) if not (isinstance(c[4], str) and c[4] < ' ')]
+    if not chars:
+        return []
+    # Cheap look first: only a page with a lone number such as (3) or a line opening with a relation sign can change.
+    text_lines = [line.strip() for line in page.get_text().split('\n')]
+    if not any(NUMBER_TAG.fullmatch(line) or line[:1] in tuple(RELATIONS) for line in text_lines) \
+            and not any(NUMBER_TAG.search(line) and any(r in line for r in RELATIONS) for line in text_lines):
+        return []
+    if fractions is None:
+        fractions = strict_fractions(page, bars_too=True)
+    size = median(c[3] for c in chars)
+    # The characters of a fraction's two sides are replaced by the fraction itself.
+    spans = [bar for bar, _, _ in fractions]
+    kept = [c for c in chars if not any(b[0] - 1 <= (c[0] + c[1]) / 2 <= b[1] + 1 and abs(c[2] - b[2]) < 2.2 * size for b in spans)]
+    for bar, top, bottom in fractions:
+        kept.append((bar[0], bar[1], bar[2] + .25 * size, size, Piece('', f'({top})/({bottom})'), bar[2] - .75 * size, bar[2] + size))
+    rows = []
+    for c in sorted((c for c in kept if c[3] > .85 * size), key=lambda c: c[2]):
+        if rows and abs(c[2] - rows[-1][-1][2]) < .35 * size:
+            rows[-1].append(c)
+        else:
+            rows.append([c])
+    lines = []
+    for row in rows:
+        base = sum(c[2] for c in row) / len(row)
+        small = [c for c in kept if c[3] <= .85 * size and abs(c[2] - base) <= .75 * size
+                 and any(-.5 * size <= c[0] - m[1] <= .3 * size for m in row if abs(m[2] - base) <= .35 * size)]
+        lines.append((base, sorted(row + small)))
+    width = page.rect.width
+    read = []
+    for base, members in lines:
+        number = []
+        for c in reversed(members):
+            number.insert(0, c)
+            if c[4] == '(':
+                break
+            if len(number) > 7 or isinstance(c[4], Piece) or not re.fullmatch(r'[\d.a-z)]', c[4]):
+                number = []
+                break
+        else:
+            number = []
+        word = ''.join(c[4] for c in number)
+        body = members
+        tag = None
+        if number and NUMBER_TAG.fullmatch(word) and number[0][0] >= width * .55 and len(members) > len(number) \
+                and number[0][0] - members[-len(number) - 1][1] >= 2.5 * size:
+            body, tag = members[:-len(number)], word
+        if not body:
+            read.append((base, None, None, False))
+            continue
+        first = body[0][4]
+        relation_first = first in tuple(RELATIONS) and not isinstance(first, Piece)
+        has_relation = any(c[4] in tuple(RELATIONS) for c in body if not isinstance(c[4], Piece))
+        text = marked_run(body, size, base) if (tag or relation_first) and has_relation else None
+        read.append((base, text, tag, relation_first))
+    result = []
+    for index, (base, text, tag, relation_first) in enumerate(read):
+        if text is None:
+            continue
+        # A line that opens with a relation sign goes after the line above it (and that line's own join).
+        k, joined = index, text
+        while relation_first and k > 0 and lines[k][0] - lines[k - 1][0] <= 2.8 * size:
+            above = read[k - 1]
+            if above[1] is not None:
+                joined = above[1] + ' ' + joined
+                relation_first = above[3]
+                k -= 1
+                continue
+            previous = marked_run(lines[k - 1][1], size, lines[k - 1][0])
+            if previous is not None and not re.search(r'\d{1,3}\)$', previous):
+                joined = previous + ' ' + joined
+                k -= 1
+            break
+        if tag:
+            joined += '  ' + tag
+        if joined not in result and (tag or k != index):
+            result.append(joined)
     return result
 
 

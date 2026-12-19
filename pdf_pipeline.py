@@ -689,6 +689,26 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=()):
                     reasons.append(f'Could not check for sums and limits: {exc}')
             if operators:
                 reasons.append('possible equation: sum, product or limit with limits above and below; verify it visually')
+            if hidden_text or layers:
+                cases = []
+            else:
+                try:
+                    cases = structure.case_layouts(page)
+                except Exception as exc:
+                    cases = []
+                    reasons.append(f'Could not check for brace layouts: {exc}')
+            if cases:
+                reasons.append('possible equation: large brace with rows (cases); verify it visually')
+            if hidden_text or layers:
+                equations = []
+            else:
+                try:
+                    equations = structure.equation_lines(page)
+                except Exception as exc:
+                    equations = []
+                    reasons.append(f'Could not check for numbered or split equations: {exc}')
+            if equations:
+                reasons.append('possible equation: numbered or split over lines; verify it visually')
             if not reasons:
                 view = layout_view(page)
                 if view:
@@ -799,6 +819,12 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=()):
                 content += ('\n\n[Sums, products and limits with their limits, written as sign<sub>below</sub><sup>above</sup>; '
                             'the rest of each line may be incomplete. Verify against the page]\n'
                             + '\n'.join('- ' + line for line in operators))
+            if equations:
+                content += ('\n\n[Equations with their numbers put back, and lines that start with = joined to the line above; verify against the page]\n'
+                            + '\n'.join('- ' + line for line in equations))
+            if cases:
+                content += ('\n\n[Large brace with rows, written as { row ; row }, columns of a row separated by |; verify against the page]\n'
+                            + '\n'.join('- ' + line for line in cases))
             if not (hidden_text or layers):
                 try:
                     charts = structure.chart_labels(page, tables)
@@ -825,6 +851,8 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=()):
             fractions = [empty_set(line) for line in fractions]
             operators = [empty_set(line) for line in operators]
             content = structure.join_underscores(content, structure.drawn_underscores(page))
+            cases = [empty_set(line) for line in cases]
+            equations = [empty_set(line) for line in equations]
             content = structure.join_hyphenated(content)
             markdown.append(f'## Page {n}\n\n{content}')
             if tables and not table_found:
@@ -845,6 +873,8 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=()):
             notes += ['Superscript/subscript text: ' + line for line in positioned]
             notes += ['Stacked fraction: ' + line for line in fractions]
             notes += ['Sum, product or limit: ' + line for line in operators]
+            notes += ['Brace with rows: ' + line for line in cases]
+            notes += ['Equation line: ' + line for line in equations]
             notes += ['Monospaced source text (verify spacing):\n' + block for block in source_blocks]
             notes += [f'Review policy: explicitly ignored reviewed margin-image candidate {identifier}'
                       for identifier in ignored_ids]
