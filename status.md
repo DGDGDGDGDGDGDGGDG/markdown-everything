@@ -1,6 +1,10 @@
 # Project status
 
-Updated: 19 December 2026, table output quality and current OCR-off figures.
+Updated: 19 December 2026, table cells, run-in headings and current OCR-off figures.
+
+## Table cells and run-in headings (19 December 2026)
+
+Faults seen on held-out set 7 (now a development set), fixed with rules only and no page-specific code: a caption or a note between two ruled tables was taken as the heading of the table below it, so a header row was split and the note was repeated across the cells (`structure.caption_band`); a label printed once over several rows is now written on each row of a word-and-figure table (`structure.filled_down`); words of a small font that stand a rounded point apart were cut into extra columns; a ruled grid whose heading cell wraps onto a line of its own kept only its first body row (`unstacked_rows`); a bold run-in heading and the text after it were written on two lines, sometimes in the wrong order, by the first reading (`structure.joined_run_ins`, and `same_baseline_lines` now also serves single-column pages); `group_rows` no longer fails on an empty cell. Check: `tests/set7_table_checks.py` (the caption, small-font and run-in cases fail without the fixes; the wrapped-heading fix has no drawn test because the page that needed it could not be rebuilt). OCR off, before to after: set 7 514 to 546 of 607 (table 151 to 181 of 184, text 230 to 232); sets 3, 5, 6 and eq-dev unchanged (87, 214, 399, 92); set 4 486 to 487. Set 7 is a development set now, so this is not an unseen score. About 24 of the table gains are facts that repeat a dataset name the page prints once per group; the converter now writes that name on every row, the facts were not changed. Table-quality counts: set 7 faulty tables 2 to 0; set 6 unchanged (7 faulty, 11 sparse rows, 5 merged cells); set 4 sparse rows 26 to 27 and merged cells 5 to 3 (one tight-column table changed shape; it was already wrong). Not fixed: a lone ruled table whose label columns hold one name over several metric rows still comes out with those rows joined in one cell; heldout-eq/fresh was not run.
 
 ## Table output quality beyond the score (19 December 2026)
 

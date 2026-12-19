@@ -610,6 +610,7 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=()):
                 reasons.append('inline highlights were misread as a table; prose rebuilt in reading order, verify visually')
             if not (nonvisible_metadata or layers):
                 content = structure.tidy_tables(content, page, tables)
+                content = structure.joined_run_ins(content, page)
                 ruled = [t for t in tables if t.get('rule') and not t.get('plain')]  # a plain one is added below the text
                 if not ruled and tables and not any(structure.column_joins(page)) and structure.table_body_scrambled(content, tables):
                     ruled = tables  # a grid the first reading wrote one column at a time, with its words loose around it
