@@ -22,15 +22,15 @@ Do not make a model a default conversion step. OCR confidence measures text reco
 
 ## PDF accuracy (current focus)
 
-The held-out real-page scorer (`tests/heldout_score.py`, pages kept in ignored `tmp/`) is the measure. Score of main with PRs 12 to 17 together, OCR extra installed, one run per set (19 December 2026):
+The held-out real-page scorer (`tests/heldout_score.py`, pages kept in ignored `tmp/`) is the measure. Score of main with PRs 12 to 23 together, OCR extra installed, one run per set (19 December 2026):
 
 | Set | Facts found | Notes |
 | --- | --- | --- |
 | 1 | 184/222 (83%) | course pages; tuned; older run |
 | 2 | 250/271 (92%) | course pages; tuned; older run (untouched score before tuning was 89%) |
 | 3 | 111/140 (79%) | papers, a report, scans; tuned |
-| 4 | 460/560 (82%) | slides, papers, forms; tuned (PR 13 fixed a slide table from it) |
-| 5 | 329/414 (79%) | tuned |
+| 4 | 464/560 (83%) | slides, papers, forms; tuned (PR 13 fixed a slide table from it) |
+| 5 | 331/414 (80%) | tuned |
 | 6 | not scored | frozen: score once, never tune |
 
 Sets 3, 4 and 5 together: 906/1114 (81%; set 3 111/140, set 4 464/560, set 5 331/414), no miss on an unflagged page. Every scored set has been used for fixes, so none of these figures is an estimate for new documents. The figures for sets 1 and 2 are from earlier code. Without the OCR extra scans and pictures stay unread (the 83 missed table facts quoted for PR 13 were measured that way); with it, the three sets miss 0, 18 and 7 table facts.
@@ -100,4 +100,4 @@ Scope review decisions to the uploaded document and record them with its output.
 
 ## Portfolio presentation
 
-Describe implemented behavior and measured results separately. The current deliverable is an installable local Python CLI with structured extraction, review flags and explicit approval of repeated margin-image exclusions, plus optional local VLM review and Markdown merging. It is not a hosted service or an automatic semantic logo classifier. Do not claim quantified accuracy or token reductions until evaluation supports them; the held-out score above is the only independent figure and is a small, single-author measurement.
+Describe implemented behavior and measured results separately. The current deliverable is an installable local Python CLI with structured extraction, review flags and explicit approval of repeated margin-image exclusions, plus optional local VLM review and Markdown merging. It is not a hosted service or an automatic semantic logo classifier. Do not claim quantified accuracy or token reductions until evaluation supports them; the held-out scores above are all from sets that were used for fixes, so none is an independent estimate; set 6 is the frozen unscored set, and any measurement is small and single-author.
