@@ -21,6 +21,9 @@ assert join('a self-\ncontained unit') == 'a self-\ncontained unit'  # compound 
 assert join('the state-\nof-the-art kit') == 'the state-\nof-the-art kit'
 assert join('their decision-\nmaking, and') == 'their decision-\nmaking, and'  # compound kept
 assert join('a model-\nbased plan') == 'a model-\nbased plan'
+assert join('an in-\ndependent view') == 'an independent view'  # prefix split joined
+assert join('un-\nrelated and un-\naware') == 'unrelated and unaware'
+assert join('a time-\nrelated gap') == 'a time-\nrelated gap'
 assert join('| a- |\nb') == '| a- |\nb'
 assert join('range 5-\n7 units') == 'range 5-\n7 units'
 assert join('Heading-\nNext') == 'Heading-\nNext'  # capital continuation is a new sentence or name

@@ -1412,6 +1412,10 @@ KEEP_HYPHEN = {'self', 'non', 'semi', 'anti', 'multi', 'co', 'ex', 'pre', 'post'
 KEEP_AFTER_HYPHEN = {'based', 'making', 'driven', 'specific', 'dependent', 'independent', 'oriented', 'aware', 'free', 'related'}
 
 
+# Prefixes that make one word with the second half, so "in-" / "dependent" is "independent", not a compound.
+PLAIN_PREFIXES = {'in', 'un', 'im', 'il', 'ir', 'dis', 'mis', 're', 'de', 'over', 'under', 'inter', 'sub', 'super', 'trans'}
+
+
 def join_hyphenated(text):
     """Join a word the page broke at the end of a line ("consoli-" / "dation") back into one word.
 
@@ -1424,7 +1428,7 @@ def join_hyphenated(text):
             tail = re.search(r'([A-Za-z]{2,})-$', out[-1])
             word = line.split(' ', 1)[0]
             if tail and tail.group(1).casefold() not in KEEP_HYPHEN and '-' not in word \
-                    and word.rstrip('.,;:)!?') not in KEEP_AFTER_HYPHEN and re.fullmatch(r'[a-z]+[.,;:)!?]*', word):
+                    and (tail.group(1).casefold() in PLAIN_PREFIXES or word.rstrip('.,;:)!?') not in KEEP_AFTER_HYPHEN) and re.fullmatch(r'[a-z]+[.,;:)!?]*', word):
                 out[-1] = out[-1][:-1] + line
                 continue
         out.append(line)
@@ -2345,8 +2349,9 @@ def split_label_numbers(items, low):
     digit = median(widths) if widths else None
     for item in items:
         x0, y0, x1, y1, text = item
-        # A figure that OCR glued to the last letters of the label ("area2,235") is parted from it.
-        text = re.sub(r'(?<=[A-Za-z]{2})(?=\d[\d.,]*\d$)', ' ', text)
+        # A figure with a thousands or decimal mark that OCR glued to the last letters of the label ("area2,235")
+        # is parted from it. A plain run of digits ("covid19", "mp3") is a name, not a figure, and is left whole.
+        text = re.sub(r'(?<=[A-Za-z]{2})(?=\d[\d.,]*[.,][\d.,]*\d$)', ' ', text)
         words = text.split()
         tail = len(words)
         while tail > 1 and NUMBER.fullmatch(words[tail - 1]):

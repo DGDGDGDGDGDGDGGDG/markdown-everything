@@ -112,8 +112,8 @@ with tempfile.TemporaryDirectory() as folder:
             assert kept >= 9, (name, kept)
 
     # A label and the number after it that are not in a table stay plain lines.
-    from rapidocr_onnxruntime import RapidOCR
-    engine = pdf_pipeline.FlipCounting(RapidOCR())
+    from ocr_guard import load_engine
+    engine = pdf_pipeline.FlipCounting(load_engine())
     lines = [(40, 50 + r * 22, f'Chapter {r + 1}. {NAMES[r]} and its people {7 + r * 11}') for r in range(12)]
     doc = pymupdf.open()
     page = doc.new_page(width=560, height=360)
@@ -122,5 +122,15 @@ with tempfile.TemporaryDirectory() as folder:
     page.get_pixmap(matrix=pymupdf.Matrix(3, 3), alpha=False).save(clean)
     degrade(clean, noisy, .5)
     assert structure.ocr_table(structure.upright_ocr(engine, noisy)[0]) is None
+
+# A figure with a thousands mark glued to its label is parted; a name that ends in digits is left whole.
+def parted(text):
+    cut, _ = structure.split_label_numbers([(10, 10, 200, 30, text), (210, 10, 260, 30, '12')], set())
+    return [i[4] for i in cut] if cut else None
+
+
+assert parted('Total area2,235') == ['Total area', '2,235', '12']
+assert parted('covid19') is None
+assert parted('Name covid19') is None
 
 print('Scan table label checks passed.')
