@@ -18,10 +18,13 @@ import pdfengine
 
 NOTE = ('[Chart values read from the drawn shapes and the axis scale, to about the precision of the tick spacing; '
         'verify against the page]')
+MULTIPLIER = re.compile(r'\d?[eE][+\u2212-]?\d{1,2}|[\u00d7x]10[\u207a\u207b\u2070-\u2079\d^]+')
 NUMBER = re.compile(r'[-\u2212+]?\d[\d,]*\.?\d*%?|[-\u2212+]?\.\d+%?')
 
 
 def number(text):
+    if text is None:
+        return None
     text = text.strip().replace('\u2212', '-').replace(',', '').rstrip('%')
     try:
         return float(text)
@@ -180,11 +183,11 @@ def y_axis(words, run):
     return Axis(ys, labels, True) if len(labels) >= max(2, len(ys) * .6) else None
 
 
-def bar_value(axis, p0, p1, low, high):
+def bar_value(axis, p0, p1, low, high, line=None):
     """The value a bar stands for: its far end when it starts on the axis base or on zero, else its length."""
     v0, v1 = axis.value(p0), axis.value(p1)
     lo_p, hi_p = (p0, p1) if p0 <= p1 else (p1, p0)
-    base_pixels = [low, high]
+    base_pixels = [low, high] + ([line] if line is not None else [])
     zero = None if axis.scale[0] == 0 else -axis.scale[1] / axis.scale[0]
     for end, far in ((p0, v1), (p1, v0)):
         if (zero is not None and abs(end - zero) <= 1.2) or min(abs(end - b) for b in base_pixels) <= 2:
@@ -214,6 +217,8 @@ def legend(rects, lines, paths, words, plot_words):
 
 
 def order(label, axis):
+    if axis and axis.scale and number(label) is not None:
+        return number(label)  # a numeric axis: left to right (bottom to top), whatever the tick labels are
     for i, (_, text) in enumerate(axis.labels if axis else []):
         if text == label or (number(label) is not None and number(text) is not None and number(text) == number(label)):
             return i
@@ -244,7 +249,7 @@ def read(page):
                     break
     for xrun in tick_runs(lines, True):
         xaxis = x_axis(words, xrun)
-        if xaxis and xaxis.scale and not any(xaxis.ticks[0] in [t for t in b.ticks] for b in []):
+        if xaxis and xaxis.scale and not any('- Kind: barh chart' in block for block in result):
             block = bars_across(rects, words, xaxis, xrun[1], result)
             if block:
                 result.append(block)
@@ -257,7 +262,7 @@ def bars_across(rects, words, xaxis, xspan, done):
     low, high = min(left, right), max(left, right)
     top = xspan[0]
     bars = [r for r in rects if not pale(r[4]) and r[3] <= top + 3 and r[3] - r[1] >= 3 and r[2] - r[0] >= 1
-            and low - 40 <= r[0] and r[2] <= high + 40 and r[3] - r[1] <= 40 and r[2] - r[0] > r[3] - r[1] * .5]
+            and low - 40 <= r[0] and r[2] <= high + 40 and r[3] - r[1] <= 40 and r[2] - r[0] > (r[3] - r[1]) * .5]
     if len(bars) < 3 or len({round(r[1]) for r in bars}) < 3:
         return None
     bars.sort(key=lambda r: r[1])
@@ -313,12 +318,12 @@ def chart(lines, rects, paths, dots, words, xaxis, yaxis, xspan, yspan):
             c = (r[0] + r[2]) / 2
             label = xaxis.name(c) if not xaxis.scale else fmt(xaxis.value(c), xaxis.decimals)
             if yaxis.scale:
-                series[colour_key(r[4])].append((label, fmt(bar_value(yaxis, r[1], r[3], bottom, top), yaxis.decimals)))
+                series[colour_key(r[4])].append((label, fmt(bar_value(yaxis, r[1], r[3], bottom, top, xspan[0]), yaxis.decimals)))
     elif bars and xaxis and xaxis.scale and yaxis and not xaxis.numeric is False and not yaxis.scale:
         kind = 'barh'
         for r in bars:
             c = (r[1] + r[3]) / 2
-            series[colour_key(r[4])].append((yaxis.name(c), fmt(bar_value(xaxis, r[0], r[2], left, right), xaxis.decimals)))
+            series[colour_key(r[4])].append((yaxis.name(c), fmt(bar_value(xaxis, r[0], r[2], left, right, yspan[1]), xaxis.decimals)))
     # Lines
     if not series:
         for points, colour, width in paths:
@@ -341,10 +346,17 @@ def chart(lines, rects, paths, dots, words, xaxis, yaxis, xspan, yspan):
             if inside(x, y) and xaxis and yaxis and xaxis.scale and yaxis.scale and colour_key(colour) not in ((0, 0, 0),) or False:
                 kind = 'scatter'
                 series[colour_key(colour)].append((fmt(xaxis.value(x), xaxis.decimals), fmt(yaxis.value(y), yaxis.decimals)))
+    if any(label is None for points in series.values() for label, _ in points):
+        return []  # a bar with no readable name: leave the chart to the other readers rather than write 'None'
     if not series or len(series) > 8 or any(len(p) > 60 for p in series.values()):
         return []  # a heat map, a dense scatter or many lines: too many marks to read as values
     # Axis titles: words beyond the tick labels, below the x labels and a column of letters left of the y labels.
     result = [NOTE, f'- Kind: {kind} chart']
+    multiplier = [w[4] for w in words if MULTIPLIER.fullmatch(w[4]) and left - 70 <= centre(w)[0] <= right + 70
+                  and top - 40 <= centre(w)[1] <= bottom + 40]
+    if multiplier:
+        result.append(f'- Axis multiplier printed on the plot: {multiplier[0]} (axis values are in units of it, '
+                      'so the values below are not multiplied by it)')
     title_x = [w for w in words if xspan and xspan[1] + 12 < w[1] < xspan[1] + 40 and left <= centre(w)[0] <= right and w[3] - w[1] < 20 and not number(w[4])] if xspan else []
     title_y = sorted((w for w in words if yspan and yspan[0] - 60 < w[2] < yspan[0] - 12 and top - 5 <= centre(w)[1] <= bottom + 5
                       and w[3] - w[1] > w[2] - w[0] and w[3] - w[1] > 8), key=lambda w: -centre(w)[1])

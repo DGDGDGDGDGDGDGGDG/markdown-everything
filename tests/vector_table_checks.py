@@ -89,6 +89,25 @@ assert structure.merged_header([['Method', 'Score', ''], ['', 'Dev', 'Test'], ['
 assert structure.merged_header([['A', 'B'], ['1', '2'], ['3', '4']]) == [['A', 'B'], ['1', '2'], ['3', '4']]
 
 
+# 3b. A ruled table with a blank top-left corner: the row of labels under the headings is data, not heading.
+def corner(page):
+    xs = (80, 180, 280, 380)
+    for y in (100, 120, 140, 160, 180):
+        page.draw_line((80, y), (380, y), width=.8)
+    for x in xs:
+        page.draw_line((x, 100), (x, 180), width=.8)
+    text(page, 190, 114, 'Python')
+    text(page, 290, 114, 'Java')
+    for i, row in enumerate((('Typing', 'Dynamic', 'Static'), ('Speed', 'Slower', 'Faster'), ('Style', 'Terse', 'Verbose'))):
+        for x, v in zip((90, 190, 290), row):
+            text(page, x, 134 + 20 * i, v)
+
+
+t = tables_of(corner)
+assert t and t[0]['header'] == ['', 'Python', 'Java'] and t[0]['rows'][0] == ['Typing', 'Dynamic', 'Static'], t
+assert structure.merged_header([['', 'Python', 'Java'], ['Typing', 'Dynamic', 'Static'], ['Speed', 'Slower', 'Faster']])[1] == ['Typing', 'Dynamic', 'Static']
+
+
 # 4. A row label over several lines is one row per line, label repeated; a wrapped cell stays one cell.
 def groups(page):
     for y in (100, 120, 220):
