@@ -229,7 +229,7 @@ def group(items, size):
             inner = group(subs, top)[1]
             text += '_' + (inner if len(plain(inner)) == 1 else '{' + inner + '}')
         if sups:
-            inner = group(sups, top)[1]
+            inner = re.sub(r'(?<=\d)=(?=\d)', '/', group(sups, top)[1])  # a slash set in a font whose slash sits on the equals code
             text += '^' + (inner if len(plain(inner)) == 1 else '{' + inner + '}')
         out.append(text)
         previous = run[-1] if previous is None else previous if previous.x1 > run[-1].x1 else run[-1]
