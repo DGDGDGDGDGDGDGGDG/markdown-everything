@@ -1,0 +1,132 @@
+"""The equation reader must write the right equation or nothing (equation_layout.py).
+
+The pages are small fakes that hand the reader characters and drawn rules at chosen positions, so each check
+reproduces one fault found in real papers: a norm bar read as a carriage return, a radical sign whose font gives
+no width, a fourth root with its index inside the sign, rules at nearly equal heights merged into one, scripts of
+the row above taken into a line, and lines mixed with running text."""
+from pathlib import Path
+import re
+import sys
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import equation_layout  # noqa: E402
+import structure  # noqa: E402
+
+SIZE = 10.0
+
+
+class Point:
+    def __init__(self, x, y):
+        self.x, self.y = x, y
+
+
+class Rect:
+    width, height = 600.0, 800.0
+
+
+class FakePage:
+    """chars: (text, font, size, x0, x1, baseline). rules: (x0, x1, y)."""
+    rect = Rect()
+
+    def __init__(self, chars, rules=()):
+        spans = []
+        for text, font, size, x0, x1, base in chars:
+            box = (x0, base - .8 * size, x1, base + .2 * size)
+            spans.append({'font': font, 'size': size, 'text': text, 'bbox': box,
+                          'chars': [{'c': text, 'bbox': box, 'origin': (x0, base)}]})
+        self.lines = [{'dir': (1.0, 0.0), 'spans': [span]} for span in spans]
+        self.rules = rules
+
+    def get_text(self, kind='text', **kwargs):
+        assert kind == 'rawdict'
+        return {'blocks': [{'lines': self.lines}]}
+
+    def get_drawings(self):
+        return [{'color': (0, 0, 0), 'fill': None, 'items': [('l', Point(a, y), Point(b, y))]} for a, b, y in self.rules]
+
+
+def row(text, x, base, font='CMR10', size=SIZE, advance=None):
+    """One character per letter of text, starting at x."""
+    advance = advance or .55 * size
+    return [(c, font, size, x + i * advance, x + (i + 1) * advance, base) for i, c in enumerate(text) if c != ' ']
+
+
+def anchor():
+    """A fraction far from the rest: the reader looks only at pages that have a composite somewhere."""
+    return row('u', 400, 500) + row('v', 400, 514), [(398, 408, 504)]
+
+
+def lines(page):
+    return [re.sub(r'[\s{}]', '', t) for t in equation_layout.equation_text(page)]
+
+
+class EquationSafetyChecks(unittest.TestCase):
+    def test_rules_at_nearly_equal_heights_stay_apart(self):
+        page = FakePage([], rules=[(233.3, 258.5, 152.8), (195.4, 204.6, 153.1)])
+        self.assertEqual(sorted(round(b[0]) for b in structure.drawn_bars(page)), [195, 233])
+
+    def test_double_bar_of_the_large_symbol_font_is_a_norm(self):
+        # a tall double bar arrives as two glyphs of code 0x0d (a carriage return) in the large-symbol font, one above the other
+        chars = row('p=', 100, 100) + [('\r', 'CMEX9', 9, 110, 115, 98), ('\r', 'CMEX9', 9, 110, 115, 103)] + row('x', 116, 100) \
+            + [('\r', 'CMEX9', 9, 122, 127, 98), ('\r', 'CMEX9', 9, 122, 127, 103), ('2', 'CMR6', 6, 128, 131, 95)] \
+            + row('q', 118, 114)
+        found = lines(FakePage(chars, rules=[(108, 132, 106)]))
+        self.assertTrue(any('‖x‖' in t and t.count('‖') == 2 for t in found), found)
+
+    def test_root_sign_without_a_width_still_starts_its_rule(self):
+        # the sign is 4.6 wide in the file but the rule starts 5.4 after its left edge: it is the denominator's root
+        chars = row('x=', 80, 100) + row('a', 106, 100) + [('√', 'CMSY10', SIZE, 100, 104.6, 114)] + row('bc', 111, 114)
+        page = FakePage(chars, rules=[(100, 125, 103), (110.4, 125, 105.2)])
+        found = lines(page)
+        self.assertTrue(any('a/√(bc)' in t or 'a/√bc' in t for t in found), found)
+
+    def test_fourth_root_keeps_its_index_inside_the_sign(self):
+        chars = row('w=', 80, 100) + [('√', 'CMSY10', SIZE, 100, 109, 100), ('4', 'CMR6', 6, 102.5, 105.5, 100)] \
+            + row('m+n', 109, 100) + row('q', 118, 114)
+        page = FakePage(chars, rules=[(109, 124, 91.5)])
+        found = lines(page)
+        self.assertTrue(any('4√(m+n)' in t for t in found), found)
+
+    def test_comma_after_a_radicand_stays_outside_the_root(self):
+        chars = row('w=', 80, 100) + [('√', 'CMSY10', SIZE, 100, 109, 100)] + row('q', 109, 100) + row(',', 114.4, 100, advance=3) \
+            + row('q', 116, 114)
+        page = FakePage(chars, rules=[(109, 114.5, 91.5)])
+        found = lines(page)
+        self.assertTrue(any('√q,' in t for t in found), found)
+
+    def test_scripts_of_the_row_above_are_not_taken_into_the_line(self):
+        extra, rule = anchor()
+        chars = row('m', 100, 88) + row('t', 106, 91, size=7) + row('t←t+1', 100, 100) + extra
+        found = lines(FakePage(chars, rules=rule))
+        self.assertIn('t←t+1', found)
+
+    def test_a_line_with_running_text_is_not_written(self):
+        chars = row('a=', 100, 100) + row('b', 116, 94) + row('c', 116, 106) + row('and', 126, 100) + row('θ←1', 146, 100) \
+            + row('t', 152, 102, size=7)
+        found = lines(FakePage(chars, rules=[(114, 124, 97.5)]))
+        self.assertFalse(any('and' in t for t in found), found)
+
+    def test_stack_that_did_not_become_a_fraction_drops_the_line(self):
+        # 'c' over 'G' with no rule between them: writing the line would lose them
+        chars = row('M=', 100, 100) + row('c', 118, 94) + row('G', 118, 107) + row('=5', 130, 100) + row('u', 160, 94) \
+            + row('v', 160, 106)
+        found = lines(FakePage(chars, rules=[(158, 168, 97.5)]))
+        self.assertFalse(any(t.startswith('M=') for t in found), found)
+
+    def test_text_level_doubts(self):
+        doubt = lambda text: equation_layout.unsure(text, [], [], SIZE, 0, 0, 100)
+        self.assertTrue(doubt('x=1/2 and y=3'))
+        self.assertTrue(doubt('x=\x01+1'))
+        self.assertTrue(doubt('∂ℓ/∂y_i_m·γ'))
+        self.assertTrue(doubt('∂ℓ/∂γ=∑_{mi=1}^m∂ℓ/∂y_i'))
+        self.assertTrue(doubt('·x+(β−(orm_{γE}y)'))
+        self.assertTrue(doubt('x_t−(1−a)/√b·f(x,t))+σ'))
+        self.assertFalse(doubt('=E_x[log p(x)/(q(x)+r(x))]+E_y[log p'))
+        self.assertFalse(doubt('∂ℓ/∂γ=∑_{i=1}^m∂ℓ/∂y_i·x̂_i'))
+        self.assertFalse(doubt('x+1/255 ifx<1'))
+        self.assertFalse(doubt('∫_0^∞e^{−x^2}dx=√π/2'))
+
+
+if __name__ == '__main__':
+    unittest.main()

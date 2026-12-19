@@ -661,8 +661,9 @@ def drawn_bars(page):
                 found.append((item[1].x0, item[1].x1, (item[1].y0 + item[1].y1) / 2))
     bars = []
     for left, right, y in sorted(found, key=lambda b: (round(b[2], 1), b[0])):
-        if bars and abs(bars[-1][2] - y) < .5 and left - bars[-1][1] <= 1:
-            bars[-1] = (bars[-1][0], max(bars[-1][1], right), bars[-1][2])
+        # sorted by height first, so a rule at a nearly equal height further left follows one further right
+        if bars and abs(bars[-1][2] - y) < .5 and left - bars[-1][1] <= 1 and bars[-1][0] - right <= 1:
+            bars[-1] = (min(bars[-1][0], left), max(bars[-1][1], right), bars[-1][2])
         else:
             bars.append((left, right, y))
     return bars
