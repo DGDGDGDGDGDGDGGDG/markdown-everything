@@ -297,6 +297,13 @@ Before publication (18 December 2026): course codes, coursework file names, a lo
 - Installed: script and package copies now match these modules (backup under backups/legacy-office-20261219 in the install folder). The package copy had lagged behind earlier changes (PDF, structure and OCR-guard modules); it is now in step. Installed CLI converted a .doc, .ppt, .xls and .csv. README and ROADMAP reviewed: no further change.
 - ROADMAP reviewed: no further change for the install note.
 
+## 19 Dec 2026: cleaner pictures for OCR of scanned pages
+
+- New ocr_prepare.py: a scanned page with no text layer is read from a picture drawn at up to 216 dpi (12 megapixel cap) with dark scanner edges painted out, uneven lighting divided away, noise removed and contrast stretched. A reading under 0.9 confidence per letter is repeated on the page as before and the more confident one is kept. Pages that carry a hidden text layer keep the old reading (the layer check matches lines against it).
+- Measured on a synthetic degraded-scan dev set (12 pages, rotation, noise, blur, shading, edges; 300 to 110 dpi): word recall 44% to 60%. The weakest pages (110 to 150 dpi, small type, strong blur) stay near 0 to 17%.
+- Held-out sets, scored once before and once after, English: set 3 95 to 94 of 140, set 4 397 to 396 of 560, set 5 252 to 255 of 414. No measurable gain; the sets hold few image-only scans. The layer-page rule was added after seeing the set 3 and 4 losses (those pages carry text layers), so the after figures were taken without it and it was not re-scored on those sets.
+- Not done: pre-OCR deskew (the existing after-reading deskew stays; on a two-column dev page it lowered recall), per-region retry at higher resolution.
+- Checks: tests/ocr_prepare_checks.py (7). flag_checks and structure_checks fail on main too in the cloud.
 ## Reading order and line joins (19 Dec 2026)
 - Fixed: columns that sit between full-width bands (title above, caption below) were read line by line across; each column section is now read one column after the other. Words broken at a line end ("consoli-" / "dation") are joined, keeping compound hyphens ("self-" / "contained"). Constructed tests: tests/reading_order_checks.py.
 - Held-out sets scored once before and once after (not tuned against): set 3 95/140 -> 95/140, set 4 397/560 -> 402/560, set 5 252/414 -> 244/414. The set 5 drop is eight facts that were written as raw line text ending in a hyphen ("...combi-"); the output now has the whole word, so those facts no longer match literally. No gains on set 5.
