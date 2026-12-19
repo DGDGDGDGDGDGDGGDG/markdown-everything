@@ -26,7 +26,7 @@ To build a one-file Windows program that needs no Python, see [the guide](docs/g
 
 ## How accurate it is
 
-On held-out real pages with known answers (English only), the headline is born-digital pages only (scans excluded): 690 of 754 facts (91.5%) on main after PR 28, measured with OCR off; with the OCR extra installed it reads more chart and diagram labels, so say which was used. Before PR 27 the same measure was 669/754 (88.7%) with OCR off. All sets (3, 4, 5) were used for fixes, so this is not an estimate for new documents; a fresh set is needed for that. The stricter line-end hyphen scoring (next paragraph in `status.md`) costs one fact. Weakest: formulas and fractions, forms, charts and degraded scans. Details in `status.md` and `ROADMAP.md`.
+On held-out real pages with known answers (English only), the headline is born-digital pages only (scans excluded): 690 of 754 facts (91.5%) on main after PR 28, measured with OCR off; with the OCR extra installed it reads more chart and diagram labels, so say which was used. Before PR 27 the same measure was 669/754 (88.7%) with OCR off. All sets (3, 4, 5) were used for fixes, so this is not an estimate for new documents; a fresh set is needed for that. The stricter line-end hyphen scoring (next paragraph in `status.md`) costs one fact. Weakest: formulas and fractions, forms, charts and degraded scans. Details in `status.md` and `ROADMAP.md`. For formulas alone there is a quick set (dev and fresh parts, under a minute with OCR off) described in `ROADMAP.md`.
 
 ## Use
 
