@@ -1,8 +1,12 @@
 markitdown[all]==0.1.10
-pymupdf==2.2
-pymupdf4llm==2.2
+pypdfium2==5.15.2
+pdfplumber==0.11.11
+pdfminer.six==20260107
 rapidocr-onnxruntime==1.2.3
 openpyxl  # tests only: builds sample workbooks
 python-pptx  # tests only: builds sample decks
+pymupdf==2.2  # tests only: builds sample PDFs
 Pillow
 beautifulsoup4
+olefile
+xlrd

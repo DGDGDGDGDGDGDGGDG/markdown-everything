@@ -10,7 +10,7 @@ Converts documents to Markdown on your own computer and flags what may have been
 
 ## Install
 
-Needs Python 3.11 to 3.14 (tested on 3.13, on Windows). [LibreOffice](https://www.libreoffice.org) is needed for Office review copies and for `.doc`, `.xls`, `.odt` and `.rtf` files.
+Needs Python 3.11 to 3.14 (tested on 3.13, on Windows). [LibreOffice](https://www.libreoffice.org) is optional: it makes Office review copies, reads old `.doc`, `.ppt` and `.xls` files most fully (without it they are [read with less detail](docs/guide.md#old-office-files-without-libreoffice)) and is required for `.odt` and `.rtf`.
 
 ~~~powershell
 git clone https://github.com/DGDGDGDGDGDGDGGDG/markdown-everything.git
@@ -19,6 +19,8 @@ python -m venv .venv
 .\.venv\Scripts\python -m pip install .
 .\.venv\Scripts\Activate.ps1
 ~~~
+
+To build a one-file Windows program that needs no Python, see [the guide](docs/guide.md#standalone-windows-program).
 
 ## Use
 

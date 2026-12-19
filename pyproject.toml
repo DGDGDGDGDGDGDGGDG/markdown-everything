@@ -10,20 +10,23 @@ readme = "README.md"
 requires-python = ">=3.11,<3.15"
 dependencies = [
   "markitdown[all]==0.1.10",
-  "pymupdf==2.2",
-  "pymupdf4llm==2.2",
+  "pypdfium2==5.15.2",
+  "pdfplumber==0.11.11",
+  "pdfminer.six==20260107",
   "rapidocr-onnxruntime==1.2.3",
   "Pillow",
   "beautifulsoup4",
+  "olefile",
+  "xlrd",
 ]
 
 [project.optional-dependencies]
-# Only the tests use these, to build sample files; the converter reads Office files itself.
-test = ["openpyxl", "python-pptx"]
+# Only the tests use these, to build sample files; the converter reads Office files and PDFs itself.
+test = ["openpyxl", "python-pptx", "pymupdf==2.2"]
 
 [project.scripts]
 markdown-converter = "markdown_converter.cli:main"
 
 [tool.setuptools]
 packages = ["markdown_converter"]
-py-modules = ["convert", "pdf_pipeline", "pages", "office", "docx_reader", "pptx_reader", "inbox", "sheets", "xlsx_reader", "structure", "decorations", "vlm", "ollama_signin", "merge", "conversion_metadata", "cross_check"]
+py-modules = ["convert", "pdf_pipeline", "pages", "office", "docx_reader", "pptx_reader", "inbox", "sheets", "xlsx_reader", "structure", "decorations", "vlm", "ollama_signin", "merge", "conversion_metadata", "cross_check", "ocr_guard", "legacy_office", "pdfengine", "pdftext", "pdfgeometry"]

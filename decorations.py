@@ -3,7 +3,7 @@ from collections import defaultdict
 import hashlib
 import json
 
-import pymupdf
+import pdfengine
 
 
 def margin_image(bounds, page):
@@ -35,12 +35,12 @@ def discover(document):
             page.remove_rotation()
         images = page.get_image_info()
         placements.append(images)
-        words = [pymupdf.Rect(w[:4]) for w in page.get_text('words')]
+        words = [pdfengine.Rect(w[:4]) for w in page.get_text('words')]
         for index, info in enumerate(images):
-            bounds = pymupdf.Rect(info['bbox']) & page.rect
+            bounds = pdfengine.Rect(info['bbox']) & page.rect
             if not margin_image(bounds, page.rect) or any(bounds.intersects(w) for w in words):
                 continue
-            preview = page.get_pixmap(matrix=pymupdf.Matrix(2, 2), clip=bounds, alpha=False)
+            preview = page.get_pixmap(matrix=pdfengine.Matrix(2, 2), clip=bounds, alpha=False)
             position = [round((bounds.x0 - page.rect.x0) / page.rect.width, 5),
                         round((bounds.y0 - page.rect.y0) / page.rect.height, 5),
                         round(bounds.width / page.rect.width, 5), round(bounds.height / page.rect.height, 5)]
@@ -61,5 +61,5 @@ def save_previews(document, candidates, folder):
     for item in candidates:
         first = item['occurrences'][0]
         page = document[first['page'] - 1]
-        page.get_pixmap(matrix=pymupdf.Matrix(2, 2), clip=pymupdf.Rect(first['bbox']),
+        page.get_pixmap(matrix=pdfengine.Matrix(2, 2), clip=pdfengine.Rect(first['bbox']),
                         alpha=False).save(str(folder / item['preview']))

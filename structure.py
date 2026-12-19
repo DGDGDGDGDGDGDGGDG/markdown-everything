@@ -11,7 +11,7 @@ from pathlib import Path
 from html import escape, unescape
 from statistics import median
 
-import pymupdf
+import pdfengine
 
 JUNK = re.compile(r'[�-\x00-\x08\x0c\x0e-\x1f]')
 OCR_MINIMUM = .7
@@ -143,6 +143,27 @@ def indented_source_blocks(page):
     return result
 
 
+def accent_spans(spans):
+    """A bar, hat or tilde TeX drew over the letter after it (its own character, at the end of the span before)
+    is joined to that letter."""
+    result = []
+    for span in spans:
+        mark = result[-1] if result else None
+        if (mark and mark['text'][-1:] in ACCENTS and span['text'][:1].isalpha()
+                and abs(mark['origin'][1] - span['origin'][1]) < .45 * span['size']
+                and mark['bbox'][0] - 1 <= (span['bbox'][0] + span['bbox'][2]) / 2 <= mark['bbox'][2] + 1
+                and span['bbox'][0] < mark['bbox'][2] - .2 * span['size']):
+            accent = mark['text'][-1]
+            if mark['text'][:-1].strip():
+                result[-1] = {**mark, 'text': mark['text'][:-1]}
+                result.append({**span, 'text': unicodedata.normalize('NFC', span['text'][:1] + ACCENTS[accent] + span['text'][1:])})
+            else:
+                result[-1] = {**span, 'text': unicodedata.normalize('NFC', span['text'][:1] + ACCENTS[accent] + span['text'][1:])}
+        else:
+            result.append(span)
+    return result
+
+
 def joined_lines(page):
     """Horizontal text lines, with fragments of one printed line put back together.
 
@@ -157,9 +178,9 @@ def joined_lines(page):
             direction = line.get('dir', (1, 0))
             if abs(direction[0] - 1) > .01 or abs(direction[1]) > .01 or not line['spans']:
                 continue
-            line = {**line, 'spans': [{**span, 'text': large_symbol_text(span)} if large_symbol_font(span['font']) else span
-                                      for span in line['spans']]}
-            box = pymupdf.Rect(line['bbox'])
+            line = {**line, 'spans': accent_spans([{**span, 'text': large_symbol_text(span)} if large_symbol_font(span['font']) else span
+                                                   for span in line['spans']])}
+            box = pdfengine.Rect(line['bbox'])
             for other in reversed(lines[-12:]):
                 size = max(s['size'] for s in other['spans'] + line['spans'])
                 shared = min(box.y1, other['box'].y1) - max(box.y0, other['box'].y0)
@@ -169,6 +190,28 @@ def joined_lines(page):
                     first, *rest = line['spans']
                     other['spans'] += [{**first, 'joined': True}, *rest]
                     other['box'] |= box
+                    break
+                # A subscript under a raised power on the same base (x with 2 above and t-1 below) is a
+                # separate line that starts under the power; it goes in front of the power.
+                *front, last = other['spans']
+                first, *rest = line['spans']
+                biggest = max(s['size'] for s in other['spans'])
+                lead = [first]
+                while rest and rest[0]['size'] <= biggest * .85 and abs(rest[0]['origin'][1] - first['origin'][1]) < .1 * biggest:
+                    lead.append(rest.pop(0))
+                base = next((s for s in reversed(front) if s['size'] > biggest * .85 and s['text'].strip()), None)
+                # The base must be a letter, digit or closing bracket that the small text touches; a stacked
+                # inline fraction (1 over m) after a dot, an operator or a space has no bar and no base.
+                if base and not (base['text'][-1:].isalnum() or base['text'][-1:] in ")]}|'\u2032" or unicodedata.category(base['text'][-1:] or ' ') == 'Mn'):
+                    base = None
+                if (base and front and last['size'] <= biggest * .85 and first['size'] <= biggest * .85 and last['text'].strip()
+                        and last['origin'][1] < base['origin'][1] - .2 * biggest
+                        and .1 * biggest <= first['origin'][1] - base['origin'][1] <= .5 * biggest
+                        and abs(first['bbox'][0] - last['bbox'][0]) <= .3 * biggest and len(''.join(l['text'] for l in lead).strip()) <= 8
+                        and not other.get('stacked') and shared >= .3 * min(box.height, other['box'].height)):
+                    other['spans'] = [*front, {**first, 'joined': True, 'stacked': True}, *lead[1:], {**last, 'after_stacked': True}, *rest]
+                    other['box'] |= box
+                    other['stacked'] = True
                     break
             else:
                 lines.append({'spans': list(line['spans']), 'box': box})
@@ -291,7 +334,7 @@ def superscript_lines(page):
                 rect = item[1]
                 bars.append((rect.x0, rect.x1, (rect.y0 + rect.y1) / 2))
     for spans in joined_lines(page):
-        spans = [s for s in spans if pymupdf.Rect(s['bbox']).intersects(page.rect)]  # off-page glyphs are not on the page
+        spans = [s for s in spans if pdfengine.Rect(s['bbox']).intersects(page.rect)]  # off-page glyphs are not on the page
         if not spans:
             continue
         # Underlined text is conservatively omitted too. A partial source
@@ -301,7 +344,7 @@ def superscript_lines(page):
                for span in spans if span['text'].strip()
                for left, right, y in bars):
             continue
-        pieces, base, previous, shift, has_number = [], None, None, None, False
+        pieces, base, previous, shift, has_number, nested = [], None, None, None, False, None
         for span in spans:
             value = span['text']
             if not value.strip():
@@ -309,15 +352,32 @@ def superscript_lines(page):
                 # font size; don't let them become the next run's base.
                 pieces.append(escape(value))
                 continue
+            edge = base['bbox'][2] if base and span.get('after_stacked') else previous['bbox'][2] if previous else 0  # a power set over its subscript starts at the base
             small = bool(
                 base and previous and span['size'] <= base['size'] * .85
-                and -.2 * base['size'] <= span['bbox'][0] - previous['bbox'][2] <= base['size'] * .5
+                and -.2 * base['size'] <= span['bbox'][0] - edge <= base['size'] * .5
             )
+            # A script of a script (the lowered i of e^{s·u_i}) opens inside the open one instead of replacing it.
+            inside = (shift and previous and not span.get('after_stacked') and span['size'] <= previous['size'] * .8
+                      and -.2 * previous['size'] <= span['bbox'][0] - previous['bbox'][2] <= previous['size'] * .5
+                      and abs(previous['origin'][1] - span['origin'][1]) >= .1 * previous['size'])
+            if inside:
+                tag = 'sup' if previous['origin'][1] - span['origin'][1] > 0 else 'sub'
+                if tag != nested:
+                    pieces.append((f'</{nested}>' if nested else '') + f'<{tag}>')
+                nested = tag
+                pieces.append(escape(value))
+                has_number = has_number or bool(tag == 'sub' and re.fullmatch(r'[A-Za-z]{1,3}[,\d]*', value.strip()) or re.search(r'\d', value))
+                previous = span
+                continue
+            if nested:
+                pieces.append(f'</{nested}>')
+                nested = None
             rise = (base['origin'][1] - span['origin'][1]) / base['size'] if small else 0
-            # MuPDF cannot set its superscript flag on a run it cut off from its base.
+            # A run cut off from its base carries no superscript flag.
             split = bool(span.get('joined') and re.fullmatch(r'[-\u2212+]?\w{1,3}', value.strip())
                          and base and re.search(r'[\w)\]]$', base['text']))
-            tag = ('sup' if rise >= .15 and (split or span['flags'] & pymupdf.TEXT_FONT_SUPERSCRIPT)
+            tag = ('sup' if rise >= .15 and (split or span['flags'] & pdfengine.TEXT_FONT_SUPERSCRIPT)
                    else 'sub' if rise <= -.12 else None)
             if tag != shift:
                 pieces.append((f'</{shift}>' if shift else '') + (f'<{tag}>' if tag else ''))
@@ -329,6 +389,8 @@ def superscript_lines(page):
             if not tag:
                 base = span
             previous = span
+        if nested:
+            pieces.append(f'</{nested}>')
         if shift:
             pieces.append(f'</{shift}>')
         line = ''.join(pieces).strip()
@@ -349,7 +411,7 @@ def math_chars(page):
                 radical = span['font'].upper().startswith(('CMSY', 'CMEX'))
                 for char in span.get('chars', []):
                     value = '√' if radical and char['c'] == 'p' else large_symbol(span['font'], char['c'])
-                    chars.append((pymupdf.Rect(char['bbox']), value, span['size'], char['origin']))
+                    chars.append((pdfengine.Rect(char['bbox']), value, span['size'], char['origin']))
     return chars
 
 
@@ -488,7 +550,8 @@ def loose_fractions(page):
 
 
 LATEX = {'∩': r'\cap ', '∪': r'\cup ', '∣': '|', '−': '-', '×': r'\times ', '·': r'\cdot ', '÷': r'\div ', '%': r'\%'}
-SIDE = re.compile(r'[0-9A-Za-zα-ωΑ-Ωµ∩∪∣+\-−×·÷*=().,%!|\'′ ]+')
+SIDE = re.compile(r'[0-9A-Za-zα-ωΑ-Ωµ∩∪∣+\-−×·÷*=().,%!|\'′ √\u0300-\u036f\u1f00-\u1fff\u00c0-\u024f]+')
+ACCENTS = {'¯': '\u0304', 'ˉ': '\u0304', '‾': '\u0304', 'ˆ': '\u0302', '^': '\u0302', '˜': '\u0303', '~': '\u0303', '˙': '\u0307', '¨': '\u0308', 'ˇ': '\u030c'}
 
 
 def drawn_bars(page):
@@ -521,7 +584,7 @@ class Piece(str):
         return piece
 
 
-def fraction_side(chars, bar, above, words=False):
+def fraction_side(chars, bar, above, words=False, bars=()):
     """The one line of text just above or below a bar, as LaTeX, or None when unsure.
 
     words: allow ordinary words and a longer line ("number of outcomes in B"); the caller must then
@@ -550,24 +613,92 @@ def fraction_side(chars, bar, above, words=False):
     main = [c for c in near if c[3] > size * .85]
     base = (max if above else min)(c[2] for c in main)
     # Raised and lowered runs belong to the line although their baselines differ.
-    line = sorted(c for c in chars if left - 2 <= (c[0] + c[1]) / 2 <= right + 2
-                  and -.6 * size <= c[2] - base <= .35 * size and c[3] <= size * 1.15)
+    line = [c for c in chars if left - 2 <= (c[0] + c[1]) / 2 <= right + 2
+            and -.6 * size <= c[2] - base <= .35 * size and c[3] <= size * 1.15]
+    # A root sign is taller than the line and its baseline is off it; it belongs to this side when
+    # the radicand it covers starts right at its edge.
+    roots = {}
+    for c in chars:
+        if (c[4] == '√' and c not in line and left - 2 <= (c[0] + c[1]) / 2 <= right + 2 and c[3] <= size * 1.15
+                and c[5] - .3 * size <= base <= c[6] + 1.2 * size and c[5] < y < c[6] + .3 * size + 3 * (not above) and (c[2] > y) != above
+                and any(abs(d[0] - c[1]) <= 2.5 and -.6 * size <= d[2] - base <= .35 * size for d in line)):
+            line.append(c)
+            vinculum = [b for b in bars if abs(b[0] - c[1]) <= 3 and c[5] - 3 <= b[2] <= c[6]]
+            roots[c] = vinculum[0][1] if vinculum else None
+    line.sort()
     # A glyph in this space that is not part of the line (a large bracket, integral or
     # second row) would be silently lost, so the whole fraction is left alone.
     low, high = (base - .9 * size, y) if above else (y, base + .3 * size)
     if any(c not in line and left - 1 <= (c[0] + c[1]) / 2 <= right + 1
+           and not (c[4] == '√' and c[5] < y < c[6])  # the root sign of the other side, drawn across the bar
            and (low < (c[5] + c[6]) / 2 < high or c[2] - .6 * c[3] < high and c[2] > low + .1 * c[3])
            for c in chars):
         return None
     if any(not isinstance(c[4], Piece) and not SIDE.fullmatch(c[4]) for c in line):
         return None
     text, marked, checks, shift, previous = '', '', '', None, None
-    for x0, x1, baseline, small, value, _, _ in line:
+    covered = None  # right edge of the radicand while a root sign's bracket is open
+    inner, outer_base = None, None  # a script inside the open script (the i of e^{s u_i}), and the open script's baseline
+    for glyph in line:
+        x0, x1, baseline, small, value, _, _ = glyph
+        deeper = bool(shift and outer_base is not None and small <= size * .7 and previous is not None
+                      and abs(outer_base - baseline) / size >= .07 and glyph not in roots)
+        if inner and not deeper:
+            text += '}'
+            checks += '}'
+            marked += '</sup>' if inner == '^' else '</sub>'
+            inner = None
+        if covered is not None and x0 > covered - .5:
+            if shift:
+                text += '}'
+                checks += '}'
+                marked += '</sup>' if shift == '^' else '</sub>'
+                shift = None
+            text += '}'
+            checks += ')'
+            marked += ')'
+            covered = None
         rise = (base - baseline) / size
+        if glyph in roots:
+            if shift:
+                return None
+            rest = [d for d in line if d[0] >= x1 - 2.5 and d is not glyph]
+            ends = roots[glyph]
+            grouped = ends is not None and sum(1 for d in rest if d[1] <= ends + 1 and d[3] > size * .85) > 1
+            gap = 0 if previous is None else x0 - previous
+            if gap > size * .15:
+                text += ' '
+                checks += ' '
+                marked += ' '
+            text += '\\sqrt{' if grouped else '\\sqrt '
+            checks += '√(' if grouped else '√'
+            marked += '√(' if grouped else '√'
+            covered = ends if grouped else None
+            previous = x1
+            continue
+        if deeper:
+            tag2 = '^' if outer_base - baseline > 0 else '_'
+            if inner != tag2:
+                if inner:
+                    text += '}'
+                    checks += '}'
+                    marked += '</sup>' if inner == '^' else '</sub>'
+                text += tag2 + '{'
+                checks += tag2 + '{'
+                marked += '<sup>' if tag2 == '^' else '<sub>'
+                inner = tag2
+            if isinstance(value, Piece) or x0 - previous > size:
+                return None
+            text += value
+            checks += value
+            marked += value
+            previous = x1
+            continue
         if small > size * .85 and abs(rise) < .1:
             tag = None
         elif small <= size * .85 and previous is not None and abs(rise) >= .12:
             tag = '^' if rise > 0 else '_'
+            outer_base = baseline
         else:
             return None
         gap = 0 if previous is None else x0 - previous
@@ -595,13 +726,27 @@ def fraction_side(chars, bar, above, words=False):
             checks += value
         marked += value
         shift, previous = tag, x1
+    if inner:
+        text += '}'
+        checks += '}'
+        marked += '</sup>' if inner == '^' else '</sub>'
     if shift:
         text += '}'
         checks += '}'
         marked += '</sup>' if shift == '^' else '</sub>'
+    if covered is not None:
+        text += '}'
+        checks += ')'
+        marked += ')'
     text_for_checks = checks
     plain = re.sub(r'[\^_{}]', '', text_for_checks)
-    words_in = re.findall(r'[A-Za-z]{2,}', re.sub(r'[\^_]\{[^{}]*\}', ' ', text_for_checks))  # a raised letter is not part of a word
+    scripts_out = text_for_checks
+    while True:  # innermost groups first, so a script inside a script goes too
+        shorter = re.sub(r'[\^_]\{[^{}]*\}', ' ', scripts_out)
+        if shorter == scripts_out:
+            break
+        scripts_out = shorter
+    words_in = re.findall(r'[A-Za-z]{2,}', scripts_out)  # a raised letter is not part of a word
     if (len(plain) > (60 if words else 20) or plain.strip()[:1] in '+×÷*·=,' or plain.strip()[-1:] in '+-−×÷*·=(' or not SIDE.fullmatch(plain) or not any(c.isalnum() for c in plain)
             or not words and any(not re.fullmatch(r'd[rtxyz]', w) for w in words_in)):
         return None
@@ -620,7 +765,69 @@ def fraction_chars(page):
                 continue
             chars += [(c['bbox'][0], c['bbox'][2], c['origin'][1], s['size'], large_operator(s['font'], c['c']), c['bbox'][1], c['bbox'][3])
                       for s in line['spans'] for c in s['chars'] if c['c'].strip()]
-    return chars
+    return folded_operators(accented(chars))
+
+
+def folded_operators(chars):
+    """A sum or product sign with the limits printed under and over it, as one character of the line it stands in.
+
+    It takes the baseline and size of the character just after it, and is left as it was when there is none,
+    when a limit sits on two baselines, or when the limits are not centred on the sign.
+    """
+    result, gone = list(chars), set()
+    for op in chars:
+        if op[4] not in ('∑', '∏') or isinstance(op[4], Piece):
+            continue
+        size = op[3]
+        centred = lambda c: op[0] - .4 * size <= (c[0] + c[1]) / 2 <= op[1] + .4 * size
+        below = sorted((c for c in chars if c is not op and c[3] <= .85 * size and centred(c) and .15 * size <= c[2] - op[2] <= 1.8 * size), key=lambda c: c[0])
+        above = sorted((c for c in chars if c is not op and c[3] <= .85 * size and centred(c) and c[2] <= op[5] + .3 * size and op[5] - c[2] < 1.5 * size), key=lambda c: c[0])
+        neighbours = [c for c in chars if c is not op and c not in below and c not in above and c[3] > .85 * size
+                      and -2 <= c[0] - op[1] <= 2.5 * size and abs((c[5] + c[6]) / 2 - (op[5] + op[6]) / 2) <= 1.5 * size]
+        if not neighbours or any(max(c[2] for c in group) - min(c[2] for c in group) > .35 * size for group in (below, above) if group):
+            continue
+        near = min(neighbours, key=lambda c: c[0])
+        def written(group):
+            text = ''
+            for index, c in enumerate(group):
+                if index and c[0] - group[index - 1][1] > .3 * c[3]:
+                    text += ' '
+                text += c[4]
+            return text
+        low, high = written(below), written(above)
+        if (below or above) and not all(SIDE.fullmatch(c[4]) for c in below + above):
+            continue
+        marked = op[4] + (f'<sub>{low}</sub>' if low else '') + (f'<sup>{high}</sup>' if high else '')
+        latex = ('\\sum' if op[4] == '∑' else '\\prod') + (f'_{{{low}}}' if low else '') + (f'^{{{high}}}' if high else '') + ' '
+        group = [op, *below, *above]
+        gone.update(id(c) for c in group)
+        result.append((min(c[0] for c in group), max(c[1] for c in group), near[2], near[3], Piece(latex, marked), near[5], near[6]))
+    return [c for c in result if id(c) not in gone]
+
+
+def accented(chars):
+    """Accent marks (a bar, hat or tilde TeX draws as a separate character over a letter) joined to the letter."""
+    marks = [c for c in chars if c[4] in ACCENTS]
+    if not marks:
+        return chars
+    gone, result = set(), []
+    for mark in marks:
+        bases = [c for c in chars if c[4].isalpha() and c[4] not in gone and abs(c[2] - mark[2]) < .2 * c[3]
+                 and c[0] - 1 <= (mark[0] + mark[1]) / 2 <= c[1] + 1 and c is not mark]
+        if len(bases) == 1 and mark[3] >= bases[0][3] * .85:
+            gone.add(id(bases[0]))
+            result.append((bases[0], mark))
+    pairs = {id(b): m for b, m in result}
+    marked = {id(m) for _, m in result}
+    merged = []
+    for c in chars:
+        if id(c) in marked:
+            continue
+        if id(c) in pairs:
+            m = pairs[id(c)]
+            c = (min(c[0], m[0]), max(c[1], m[1]), c[2], c[3], unicodedata.normalize('NFC', c[4] + ACCENTS[m[4]]), min(c[5], m[5]), c[6])
+        merged.append(c)
+    return merged
 
 
 def cell_fraction(chars, bars, box):
@@ -634,8 +841,8 @@ def cell_fraction(chars, bars, box):
     if len(inside) != 1:
         return None
     bar = inside[0]
-    cell = [c for c in chars if box.contains(pymupdf.Point((c[0] + c[1]) / 2, (c[5] + c[6]) / 2))]
-    top, bottom = fraction_side(cell, bar, True), fraction_side(cell, bar, False)
+    cell = [c for c in chars if box.contains(pdfengine.Point((c[0] + c[1]) / 2, (c[5] + c[6]) / 2))]
+    top, bottom = fraction_side(cell, bar, True, bars=bars), fraction_side(cell, bar, False, bars=bars)
     if not top or not bottom:
         return None
     size, width, middle = max(top[4], bottom[4]), bar[1] - bar[0], (bar[0] + bar[1]) / 2
@@ -680,17 +887,19 @@ def strict_fractions(page, checked=None, bars_too=False):
     chars = fraction_chars(page)
     drawings = page.get_drawings()
     tables, result = None, []
+    roots = [c for c in chars if c[4] == '√']
+    vincula = {b for b in bars if any(abs(b[0] - c[1]) <= 3 and c[5] - 3 <= b[2] <= c[6] for c in roots)}  # the line over a radicand
 
     def judge(bar, chars, ignore=()):
         """(top, bottom) sides for a bar that passes every check, else None; bars in ignore are a known nested fraction."""
         nonlocal tables, checked
-        bars_here = [o for o in bars if o not in ignore]
+        bars_here = [o for o in bars if o not in ignore and o not in vincula]
         left, right, y = bar
-        top, bottom = fraction_side(chars, bar, True), fraction_side(chars, bar, False)
+        top, bottom = fraction_side(chars, bar, True, bars=bars), fraction_side(chars, bar, False, bars=bars)
         if not top or not bottom:
             # Words over words ("distance" over "time") are a fraction only when an equals or
             # other relation sign sits level with the bar right beside it.
-            top, bottom = fraction_side(chars, bar, True, words=True), fraction_side(chars, bar, False, words=True)
+            top, bottom = fraction_side(chars, bar, True, words=True, bars=bars), fraction_side(chars, bar, False, words=True, bars=bars)
             if not top or not bottom or not related(chars, bar, max(top[4], bottom[4])):
                 return None
         size = max(top[4], bottom[4])
@@ -700,17 +909,18 @@ def strict_fractions(page, checked=None, bars_too=False):
                 or width - max(top[2] - top[1], bottom[2] - bottom[1]) > size * 2.1):
             return None
         # Strikethrough or any glyph the bar runs through.
-        if any(c[1] > left and c[0] < right and c[2] - .55 * c[3] < y < c[2] - .1 * c[3] for c in chars):
+        if any(c[1] > left and c[0] < right and c[4] != '√' and c[2] - .55 * c[3] < y < c[2] - .1 * c[3] for c in chars):
             return None
         # A root sign beside the bar.
-        if any(c[4] == '√' and -size <= left - c[1] <= size * .5 and abs(c[2] - y) < size * 1.5 for c in chars):
+        # (a bar that starts under the sign's left edge, past the sign, is a fraction with a root in a side)
+        if any(c[4] == '√' and -2.5 <= left - c[1] <= size * .5 and abs(c[2] - y) < size * 1.5 for c in chars):
             return None
         # Rules of the same extent nearby are ruled lines, not fraction bars.
         if any(o != bar and abs(o[0] - left) < 3 and abs(o[1] - right) < 3 and abs(o[2] - y) < size * 3
                for o in bars_here):
             return None
         # Anything else drawn close by: a nested fraction, grid, axis or diagram.
-        area = pymupdf.Rect(left - 3, top[3] - size * .8, right + 3, bottom[3] + size * .3)
+        area = pdfengine.Rect(left - 3, top[3] - size * .8, right + 3, bottom[3] + size * .3)
         others = [o for o in bars_here if o != bar and o[1] >= area.x0 and o[0] <= area.x1 and area.y0 <= o[2] <= area.y1]
         if others or any(i[0] != 'l' or abs(i[1].y - i[2].y) >= .5
                          for d in drawings
@@ -756,7 +966,7 @@ def strict_fractions(page, checked=None, bars_too=False):
         stacked = False
         for side, sign in ((top, -1), (bottom, 1)):
             row = [c for c in chars if c[1] > left - size and c[0] < right + size
-                   and size * .6 < (c[2] - side[3]) * sign <= size * 1.7]
+                   and size * .6 < (c[2] - side[3]) * sign <= size * 1.7 and c[3] >= size * .85]  # a raised power of the next formula is no column sum
             if row and any(c[4].isdigit() for c in row) and min(c[0] for c in row) >= left - size \
                     and max(c[1] for c in row) <= right + size:
                 stacked = True
@@ -765,13 +975,13 @@ def strict_fractions(page, checked=None, bars_too=False):
         # Table detection is slow, so it runs only for a bar that passed everything else.
         if tables is None:
             try:
-                tables = [pymupdf.Rect(t.bbox) for t in page.find_tables().tables]
+                tables = [pdfengine.Rect(t.bbox) for t in page.find_tables().tables]
             except Exception:
                 raise LookupError
             if checked is None:
                 checked = checked_tables(page)[0]
-            tables += [pymupdf.Rect(t['bbox']) for t in checked]
-        if any(t.contains(pymupdf.Point((left + right) / 2, y)) for t in tables):
+            tables += [pdfengine.Rect(t['bbox']) for t in checked]
+        if any(t.contains(pdfengine.Point((left + right) / 2, y)) for t in tables):
             return None
         return top, bottom
 
@@ -929,14 +1139,14 @@ def operator_limits(page, checked=None):
             for span in line['spans']:
                 for c in span.get('chars', []):
                     if c['c'].strip():
-                        chars.append((pymupdf.Rect(c['bbox']), large_symbol(span['font'], c['c']), span['size'], c['origin'][1],
+                        chars.append((pdfengine.Rect(c['bbox']), large_symbol(span['font'], c['c']), span['size'], c['origin'][1],
                                       large_symbol_font(span['font'])))
     signs = [c for c in chars if c[1] in OPERATORS]
     for w in page.get_text('words', sort=False):
         if w[4] in LIMIT_WORDS:
-            inside = [c for c in chars if pymupdf.Rect(w[:4]).contains(centre(c[0]))]
+            inside = [c for c in chars if pdfengine.Rect(w[:4]).contains(centre(c[0]))]
             if inside and len(inside) == len(w[4]):
-                signs.append((pymupdf.Rect(w[:4]), w[4], max(c[2] for c in inside), inside[0][3], False))
+                signs.append((pdfengine.Rect(w[:4]), w[4], max(c[2] for c in inside), inside[0][3], False))
     if not signs:
         return []
     fractions = strict_fractions(page, checked, bars_too=True) if drawn_bars(page) else []
@@ -972,7 +1182,7 @@ def operator_limits(page, checked=None):
                     break
                 if bar not in done:
                     done.add(bar)
-                    body.append((pymupdf.Rect(bar[0], c[0].y0, bar[1], c[0].y1), f'({fraction[1]})/({fraction[2]})', size, baseline, False))
+                    body.append((pdfengine.Rect(bar[0], c[0].y0, bar[1], c[0].y1), f'({fraction[1]})/({fraction[2]})', size, baseline, False))
                 previous = max(previous, bar[1])
                 continue
             if c[1] in OPERATORS or any(c[0].intersects(o[0]) for o in signs if o is not op):
@@ -1048,7 +1258,7 @@ def prose_columns(page):
 
     def close():
         if len(run) >= 3 and all(sum(len(row[side]) for row in run) >= 4 * len(run) for side in (0, 1)):
-            box = pymupdf.Rect(min(w[0] for row in run for w in row[0]), min(w[1] for row in run for w in row[0]),
+            box = pdfengine.Rect(min(w[0] for row in run for w in row[0]), min(w[1] for row in run for w in row[0]),
                                max(w[2] for row in run for w in row[1]), max(w[3] for row in run for w in row[1]))
             if not any(box.intersects(rect + (-1, -1, 1, 1)) for rect in drawn):
                 runs.append(tuple([' '.join(w[4] for w in row[side]) for row in run] for side in (0, 1)))
@@ -1194,12 +1404,12 @@ def words(text):
 
 
 def centre(box):
-    return pymupdf.Point((box[0] + box[2]) / 2, (box[1] + box[3]) / 2)
+    return pdfengine.Point((box[0] + box[2]) / 2, (box[1] + box[3]) / 2)
 
 
 def placed_words(page):
     """Each word with its place in the drawing order, to tell which shapes lie above or below it."""
-    spans = [(pymupdf.Rect(s['bbox']), s['seqno']) for s in page.get_texttrace()]
+    spans = [(pdfengine.Rect(s['bbox']), s['seqno']) for s in page.get_texttrace()]
     return [(w, max((n for rect, n in spans if rect.contains(centre(w))), default=None))
             for w in page.get_text('words', sort=False)]
 
@@ -1251,8 +1461,8 @@ def cell_grids(page, drawings, placed):
     for grid in grids:
         if len(grid['rows']) < 2:
             continue
-        bbox = pymupdf.Rect(grid['edges'][0], grid['rows'][0][0], grid['edges'][-1], grid['bottom'])
-        boxes = [[pymupdf.Rect(left, top, right, bottom) for left, right in zip(grid['edges'], grid['edges'][1:])]
+        bbox = pdfengine.Rect(grid['edges'][0], grid['rows'][0][0], grid['edges'][-1], grid['bottom'])
+        boxes = [[pdfengine.Rect(left, top, right, bottom) for left, right in zip(grid['edges'], grid['edges'][1:])]
                  for top, bottom in grid['rows']]
         # A filled shape lying over the table and across its cells is a pop-up, not part of it.
         overlays = [(d['rect'], d.get('seqno', 0)) for d in drawings
@@ -1432,7 +1642,7 @@ def rule_tables(page, placed=None):
         left, right = min(b[0] for b in run), max(b[1] for b in run)
         top, bottom = run[0][2], run[-1][2]
         header_rule = run[1][2] if len(run) >= 3 else None
-        region = pymupdf.Rect(left - 3, top, right + 3, bottom)
+        region = pdfengine.Rect(left - 3, top, right + 3, bottom)
         if any(left - 3 <= x <= right + 3 and y0 < bottom and y1 > top for x, y0, y1 in uprights):
             continue  # ruled on the sides: a grid, which the other readers handle
         inside = [w for w in found if region.contains(centre(w)) and w[3] - w[1] > 2]
@@ -1472,9 +1682,9 @@ def ruling_across(rect, drawings):
     """
     flat, upright = [], []
     for d in drawings:
-        pieces = [i[1] for i in d['items'] if i[0] == 're'] + [pymupdf.Rect(*i[1], *i[2]).normalize() for i in d['items'] if i[0] == 'l']
+        pieces = [i[1] for i in d['items'] if i[0] == 're'] + [pdfengine.Rect(*i[1], *i[2]).normalize() for i in d['items'] if i[0] == 'l']
         for piece in pieces or [d['rect']]:
-            piece = pymupdf.Rect(piece)
+            piece = pdfengine.Rect(piece)
             if not (rect + (-3, -3, 3, 3)).contains(piece):
                 continue
             if piece.height <= 2 and piece.width > 0:
@@ -1516,7 +1726,7 @@ def refilled_rows(table, rows, used, inside, drawings, chars=None):
     max(4, 10% of the words), the grid has at least three rows, is mostly filled, and is ruled on at least three
     horizontal and two vertical lines across it. That keeps loose columns and formula blocks out.
     """
-    rect = pymupdf.Rect(table.bbox)
+    rect = pdfengine.Rect(table.bbox)
     before, after = words(' '.join(c for row in rows for c in row)), words(' '.join(w[4] for w in inside))
     if sum(((before - after) + (after - before)).values()) > max(4, .1 * sum(after.values())):
         return None
@@ -1534,7 +1744,7 @@ def refilled_rows(table, rows, used, inside, drawings, chars=None):
         line = []
         for index in used:
             box = row.cells[index] if index < len(row.cells) else None
-            ws = [w for w in inside if box and pymupdf.Rect(box).contains(centre(w))]
+            ws = [w for w in inside if box and pdfengine.Rect(box).contains(centre(w))]
             text = []
             for visual in visual_rows(ws):
                 part, tall = '', 0
@@ -1561,10 +1771,10 @@ def checked_tables(page):
         return good, 1
     for table in found:
         rows = [[clean(cell or '').replace('\n', ' ') for cell in row] for row in table.extract()]
-        rect = pymupdf.Rect(table.bbox)
-        overlapping = [t for t in good if rect.intersects(pymupdf.Rect(t['bbox']))]
+        rect = pdfengine.Rect(table.bbox)
+        overlapping = [t for t in good if rect.intersects(pdfengine.Rect(t['bbox']))]
         # A partial grid (say, only the shaded rows) is replaced by a detected table that contains it whole.
-        if any(not (rect + (-2, -2, 2, 2)).contains(pymupdf.Rect(t['bbox'])) for t in overlapping):
+        if any(not (rect + (-2, -2, 2, 2)).contains(pdfengine.Rect(t['bbox'])) for t in overlapping):
             continue
         # Without drawn borders or cell fills, aligned text is more likely columns than a table.
         if not any(rect.intersects(d['rect'] + (-1, -1, 1, 1)) and max(d['rect'].width, d['rect'].height) > 20
@@ -1576,7 +1786,7 @@ def checked_tables(page):
         cells = words(' '.join(c for row in rows for c in row))
         popup = any(opaque(d) and any(i[0] == 'c' for i in d['items']) and d['rect'].width > 40
                     and d['rect'].height > 20 and d['rect'].intersects(rect) for d in drawings)
-        stacked = any(number_stack([w for w in inside if pymupdf.Rect(cell).contains(centre(w))])
+        stacked = any(number_stack([w for w in inside if pdfengine.Rect(cell).contains(centre(w))])
                       for cell in table.cells if cell)
         refilled = False
         if len(rows) >= 2 and len(rows[0]) >= 2 and cells and not popup and not stacked \
@@ -1596,7 +1806,7 @@ def checked_tables(page):
             for r, row in enumerate(table.rows[:len(rows)]):
                 for k, index in enumerate(used):
                     box = row.cells[index] if index < len(row.cells) else None
-                    written_cell = box and cell_fraction(chars, bars, pymupdf.Rect(box))
+                    written_cell = box and cell_fraction(chars, bars, pdfengine.Rect(box))
                     if written_cell:
                         rows[r][k] = written_cell
                         fractions += 1
@@ -1605,10 +1815,10 @@ def checked_tables(page):
                      'words': {w[5:8] for w in inside}, 'covered': False, 'fractions': fractions, 'refilled': refilled})
     # Rule-bounded tables whose cells run over several lines: the other readers split each such row.
     for table in rule_tables(page, placed):
-        rect = pymupdf.Rect(table['bbox'])
-        overlapping = [t for t in good if rect.intersects(pymupdf.Rect(t['bbox']))]
+        rect = pdfengine.Rect(table['bbox'])
+        overlapping = [t for t in good if rect.intersects(pdfengine.Rect(t['bbox']))]
         # It replaces tables it contains, never a larger table that already passed the checks and holds it.
-        if all((rect + (-3, -3, 3, 3)).contains(pymupdf.Rect(t['bbox'])) for t in overlapping):
+        if all((rect + (-3, -3, 3, 3)).contains(pdfengine.Rect(t['bbox'])) for t in overlapping):
             good = [t for t in good if t not in overlapping]
             good.append(table)
     return good, rejected
@@ -1795,10 +2005,10 @@ def style_notes(page):
 
 def text_covered(page, scale, origin=(0, 0)):
     """Test whether an OCR box, in picture pixels, lies over words the file already holds."""
-    held = [pymupdf.Rect(w[:4]) for w in page.get_text('words')]
+    held = [pdfengine.Rect(w[:4]) for w in page.get_text('words')]
 
     def covered(x0, y0, x1, y1):
-        box = pymupdf.Rect(origin[0] + x0 / scale, origin[1] + y0 / scale,
+        box = pdfengine.Rect(origin[0] + x0 / scale, origin[1] + y0 / scale,
                            origin[0] + x1 / scale, origin[1] + y1 / scale)
         return abs(box) > 0 and sum(abs(box & w) for w in held) >= .5 * abs(box)
 
@@ -1947,16 +2157,143 @@ def ocr_table(result):
     Needs at least three columns and three rows of mostly full cells, where some cells run over lines
     and the labels are one line each, as for the table read from a drawn page. The first row is the header.
     """
-    items = []
-    doubtful = 0
+    items, low = [], set()
     for points, text, score in result or []:
         if float(score) >= TABLE_MINIMUM and text.strip():
             xs, ys = [q[0] for q in points], [q[1] for q in points]
             if max(ys) > min(ys):
                 items.append((min(xs), min(ys), max(xs), max(ys), text.strip()))
-                doubtful += float(score) < OCR_MINIMUM
+                if float(score) < OCR_MINIMUM:
+                    low.add(items[-1])
     if len(items) < 12:
         return None
+    found = grid_table(items, len(low)) or table_in_page(items, low)
+    if found and not rows_lost(found):
+        return found
+    # A grid that stacked several printed rows in one cell is not kept: the page is read line by line from its
+    # numbers, and left as plain OCR lines when that does not give a table either.
+    return body_table(items, low) if found else None
+
+
+NUMBER = re.compile(r'(?=[^\d]*\d)[\d.,%:;()$+\-\u2013\u2014*]+')
+
+
+def rows_lost(table):
+    """True when a cell holds three or more lines that are mostly numbers: several printed rows in one."""
+    for row in table['rows']:
+        for cell in row:
+            lines = cell.split('\n')
+            if len(lines) >= 3 and sum(all(NUMBER.fullmatch(w) for w in line.split()) for line in lines) * 10 >= len(lines) * 7:
+                return True
+    return False
+
+
+def body_table(items, low):
+    """A dense table of numbers, one row for each printed line, for pages whose headers span columns.
+
+    The rows are the longest stretch of lines holding two or more numbers (a single line of another kind, such
+    as a section label, may stand inside it) and the columns come from the gaps between the boxes of those
+    lines alone, so a heading that spans columns does not close a gap. A box of several numbers is shared out
+    along its width. None without six such lines and three columns.
+    """
+    height = median(i[3] - i[1] for i in items)
+    parts = []
+    for item in items:
+        x0, y0, x1, y1, text = item
+        words = text.split()
+        if len(words) > 1 and all(NUMBER.fullmatch(w) for w in words):
+            at, scale = 0, (x1 - x0) / len(text)
+            for word in words:
+                at = text.index(word, at)
+                part = (x0 + at * scale, y0, x0 + (at + len(word)) * scale, y1, word)
+                parts.append(part)
+                if item in low:
+                    low = low | {part}
+                at += len(word)
+        else:
+            parts.append(item)
+    lines = line_groups([(*i, (i[1] + i[3]) / 2) for i in parts], height * .5)
+    body = [sum(bool(NUMBER.fullmatch(i[4])) for i in line['items']) >= 2 for line in lines]
+    inside = body[:]
+    for k in range(1, len(lines) - 1):
+        inside[k] = body[k] or (body[k - 1] and body[k + 1])
+    best, start = (0, 0, 0), None
+    for k, flag in enumerate(inside + [False]):
+        if flag and start is None:
+            start = k
+        elif not flag and start is not None:
+            best = max(best, (sum(body[start:k]), start, k))
+            start = None
+    count, first, last = best
+    if count < 6:
+        return None
+    band = [line['items'] for line in lines[first:last]]
+    spans = []
+    for x0, x1 in sorted((i[0], i[2]) for k, line in enumerate(band) if body[first + k] for i in line):
+        if spans and x0 - spans[-1][1] <= height * .5:
+            spans[-1][1] = max(spans[-1][1], x1)
+        else:
+            spans.append([x0, x1])
+    if not 3 <= len(spans) <= 16:
+        return None
+    def column(box):
+        middle = (box[0] + box[2]) / 2
+        return min(range(len(spans)), key=lambda n: max(spans[n][0] - middle, middle - spans[n][1], 0))
+    def cells(line):
+        row = [[] for _ in spans]
+        for box in sorted(line, key=lambda b: b[0]):
+            row[column(box)].append(box[4])
+        return row
+    grid = [cells(line) for line in band]
+    # Two boxes of one line in one column mean two columns ran together; a few are noise, many are a wrong grid.
+    if sum(len(c) > 1 for row in grid for c in row) * 10 > sum(bool(c) for row in grid for c in row):
+        return None
+    text_of = lambda line: ' '.join(i[4] for i in sorted(line['items'], key=lambda i: i[0]))
+    header, lead = [''] * len(spans), lines[:first]
+    if lead:
+        above = cells(lead[-1]['items'])
+        if len(lead[-1]['items']) >= 2 and all(len(c) <= 1 for c in above):
+            header, lead = [' '.join(c) for c in above], lead[:-1]
+    return {'header': header, 'rows': [[clean(' '.join(c)) for c in row] for row in grid],
+            'lead': [text_of(line) for line in lead], 'trail': [text_of(line) for line in lines[last:]],
+            'bbox': [min(i[0] for i in items), min(i[1] for i in items), max(i[2] for i in items), max(i[3] for i in items)],
+            'words': set(), 'covered': False, 'fractions': 0, 'doubtful': sum(i[:5] in low for line in band for i in line),
+            'loose_headings': True}
+
+
+def table_in_page(items, low=frozenset()):
+    """A table read from the stretch of lines that holds one among a title, notes or prose, with the text
+    above and below kept in 'lead' and 'trail'; None when no stretch of at least four lines reads as a table."""
+    height = median(i[3] - i[1] for i in items)
+    lines = line_groups([(*i, (i[1] + i[3]) / 2) for i in items], height * .5)
+    multi = [len(line['items']) >= 2 for line in lines]
+    # A line with one box between two lines of several (a section label inside a table) stays in the stretch.
+    for k in range(1, len(lines) - 1):
+        if not multi[k] and multi[k - 1] and multi[k + 1] and len(lines[k]['items']) == 1:
+            multi[k] = True
+    best, start = None, None
+    for k, flag in enumerate(multi + [False]):
+        if flag and start is None:
+            start = k
+        elif not flag and start is not None:
+            if k - start >= 4 and (best is None or k - start > best[1] - best[0]):
+                best = (start, k)
+            start = None
+    if not best:
+        return None
+    take = lambda chunk: [i[:5] for line in chunk for i in line['items']]
+    block = take(lines[best[0]:best[1]])
+    found = grid_table(block, sum(i in low for i in block))
+    if not found:
+        return None
+    text = lambda chunk: [' '.join(i[4] for i in sorted(line['items'], key=lambda i: i[0])) for line in chunk]
+    found['lead'] = text(lines[:best[0]]) + found['lead']
+    found['trail'] = text(lines[best[1]:])
+    return found
+
+
+def grid_table(items, doubtful=0):
+    """The table that all of these OCR boxes make, or None (see ocr_table)."""
     height = median(i[3] - i[1] for i in items)
     runs = runs_of(items, height)
     found = column_grid(runs, min(i[0] for i in items), max(i[2] for i in items), height) or plain_grid(items, height)
@@ -1970,9 +2307,14 @@ def ocr_table(result):
     lead = []
     while rows and sum(bool(c) for c in rows[0]) < len(spans) - 1:
         lead.append(' '.join(c for c in rows.pop(0) if c))
+    # Likewise a note or source line (one filled cell) under the last full row is plain text after the table.
+    trail = []
+    # A lone short cell is kept: it can be a real last row with one value.
+    while rows and sum(bool(c) for c in rows[-1]) == 1 and len(' '.join(rows[-1]).split()) >= 3:
+        trail.insert(0, ' '.join(c for c in rows.pop() if c))
     if len(rows) < 3:
         return None
-    return {'header': rows[0], 'rows': rows[1:], 'lead': lead, 'bbox': [min(i[0] for i in items), min(i[1] for i in items),
+    return {'header': rows[0], 'rows': rows[1:], 'lead': lead, 'trail': trail, 'bbox': [min(i[0] for i in items), min(i[1] for i in items),
                                                           max(i[2] for i in items), max(i[3] for i in items)],
             'words': set(), 'covered': False, 'fractions': 0, 'doubtful': doubtful}
 
@@ -2362,8 +2704,8 @@ def chart_labels(page, tables=()):
     words = [w for w in page_words(page) if w[5:8] not in used]
     result = []
     for plot, bars in regions:
-        zone = pymupdf.Rect(plot[0] - 70, plot[1] - 34, plot[2] + 130, plot[3] + 44)
-        near = [w for w in words if zone.contains(pymupdf.Point((w[0] + w[2]) / 2, (w[1] + w[3]) / 2))]
+        zone = pdfengine.Rect(plot[0] - 70, plot[1] - 34, plot[2] + 130, plot[3] + 44)
+        near = [w for w in words if zone.contains(pdfengine.Point((w[0] + w[2]) / 2, (w[1] + w[3]) / 2))]
         roles = chart_roles(label_runs(near), plot, [(tuple(b), c) for b, c in swatches if zone.intersects(b)],
                             [(tuple(b), c) for b, c in bars])
         if roles:

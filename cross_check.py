@@ -1,6 +1,6 @@
 """Compare the two text readers of one PDF page and say which reading to keep.
 
-The first reader (MarkItDown) and the second (PyMuPDF's own text in reading order)
+The first reader (MarkItDown) and the second (the page's own text in reading order)
 sometimes disagree about a page. Each reading is scored on a few plain counts and
 the second replaces the first only when it is better on at least one count and not
 worse on any; when each is better somewhere, neither wins and the page is flagged.

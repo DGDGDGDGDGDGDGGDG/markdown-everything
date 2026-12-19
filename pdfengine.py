@@ -1,0 +1,895 @@
+"""The PDF functions the converter needs, built on permissively licensed libraries.
+
+PDFium (pypdfium2) reads page objects and text, renders and writes pages; pdfminer.six reads the
+document catalogue (annotations, form fields, links, layers); pdfplumber's line-based table finder
+finds tables. All positions are in page space: the page as displayed, origin top left, y downwards.
+"""
+import ctypes
+import math
+import unicodedata
+from pathlib import Path
+from types import SimpleNamespace
+
+import pypdfium2 as pdfium
+import pypdfium2.raw as raw
+from pdfminer.fontmetrics import FONT_METRICS
+from pdfminer.pdfdocument import PDFDocument as CatalogDocument
+from pdfminer.pdfparser import PDFParser
+from pdfminer.pdftypes import resolve1
+from pdfminer.psparser import PSLiteral
+from pdfminer.utils import decode_text
+from PIL import Image
+
+import pdftext
+from pdfgeometry import Matrix, Point, Rect
+
+TEXT_FONT_SUPERSCRIPT = 1
+TEXT_FONT_MONOSPACED = 8
+TEXT_FONT_BOLD = 16
+PDF_WIDGET_TYPE_BUTTON, PDF_WIDGET_TYPE_CHECKBOX, PDF_WIDGET_TYPE_COMBOBOX = 1, 2, 3
+PDF_WIDGET_TYPE_LISTBOX, PDF_WIDGET_TYPE_RADIOBUTTON, PDF_WIDGET_TYPE_SIGNATURE, PDF_WIDGET_TYPE_TEXT = 4, 5, 6, 7
+
+LIGATURES = {0xfb00: 'ff', 0xfb01: 'fi', 0xfb02: 'fl', 0xfb03: 'ffi', 0xfb04: 'ffl', 0xfb05: 'st', 0xfb06: 'st'}
+
+
+class FileDataError(RuntimeError):
+    pass
+
+
+class EmptyFileError(FileDataError):
+    pass
+
+
+# TeX's math fonts often carry no character map, so PDFium hands back the code in the font. These are the codes
+# below 32 of TeX's math italic (OML) and symbol (OMS) encodings.
+TEX_CODES = {
+    'CMMI': 'ΓΔΘΛΞΠΣΥΦΨΩαβγδϵζηθικλμνξπρστυφχ',
+    'CMSY': '−·×∗÷⋄±∓⊕⊖⊗⊘⊙○∘∙≍≡⊆⊇≤≥⪯⪰∼≈⊂⊃≪≫≺≻',
+}
+
+
+# Ascender and descender of the standard fonts a PDF may name without embedding them.
+STANDARD_METRICS = {
+    'Helvetica': (1.075, -.299), 'Helvetica-Bold': (1.07, -.307), 'Helvetica-Oblique': (1.07, -.284),
+    'Helvetica-BoldOblique': (1.073, -.309), 'Times-Roman': (1.053, -.281), 'Times-Bold': (1.044, -.341),
+    'Times-Italic': (.951, -.27), 'Times-BoldItalic': (.972, -.324), 'Courier': (.932, -.317),
+    'Courier-Bold': (1.007, -.393), 'Courier-Oblique': (.92, -.317), 'Courier-BoldOblique': (.997, -.393),
+    'Symbol': (1.01, -.293), 'ZapfDingbats': (.819, -.144),
+}
+
+
+def _standard_name(name):
+    """The standard font that stands in for a named one."""
+    if name in STANDARD_METRICS:
+        return name
+    low = name.casefold()
+    bold, slant = 'bold' in low, 'italic' in low or 'oblique' in low
+    if low.startswith(('arial', 'helvetica')):
+        style = ('Bold' if bold else '') + ('Oblique' if slant else '')
+        return f'Helvetica-{style}' if style else 'Helvetica'
+    if low.startswith('courier'):
+        style = ('Bold' if bold else '') + ('Oblique' if slant else '')
+        return f'Courier-{style}' if style else 'Courier'
+    style = ('Bold' if bold else '') + ('Italic' if slant else '')
+    return f'Times-{style}' if style else 'Times-Roman'
+
+
+def open(source=None, *args, stream=None, **kwargs):  # noqa: A001 - callers write pdfengine.open(path)
+    if source == 'pdf' and args:
+        stream = args[0]
+        source = None
+    return Document(source, stream)
+
+
+def _text(value):
+    value = resolve1(value)
+    if isinstance(value, bytes):
+        return decode_text(value)
+    if isinstance(value, PSLiteral):
+        return str(value.name)
+    return '' if value is None else str(value)
+
+
+class Document:
+    def __init__(self, source=None, stream=None):
+        self.needs_pass = False
+        self.is_repaired = False
+        self._catalog = None
+        self._pages = {}
+        self._path = None
+        self._data = None
+        if stream is not None:
+            self._data = bytes(stream)
+        elif source is not None:
+            self._path = Path(source)
+            if not self._path.exists():
+                raise FileNotFoundError(f"no such file: '{source}'")
+            if not self._path.is_file():
+                raise FileDataError(f"'{source}' is not a file")
+            self._data = self._path.read_bytes()
+        if self._data is None:
+            self.pdf = pdfium.PdfDocument.new()
+            return
+        if not self._data:
+            raise EmptyFileError('cannot open empty file')
+        try:
+            self.pdf = pdfium.PdfDocument(self._data)
+        except pdfium.PdfiumError as exc:
+            if 'password' in str(exc).lower():
+                self.needs_pass, self.pdf = True, None
+                return
+            raise FileDataError(f'cannot open document: {exc}') from None
+        self.is_repaired = self._damaged()
+        if not self.is_repaired and self.pdf.get_formtype():
+            self.pdf.init_forms()
+
+    def _damaged(self):
+        """True when the cross-reference table cannot be read as written."""
+        import io
+        try:
+            CatalogDocument(PDFParser(io.BytesIO(self._data)), fallback=False)
+        except Exception as exc:
+            return 'Encrypt' not in type(exc).__name__ and 'Password' not in type(exc).__name__
+        return False
+
+    # -- catalogue ---------------------------------------------------------------------------------------
+    @property
+    def catalog(self):
+        if self._catalog is None:
+            import io
+            self._catalog = False
+            if self._data is not None:
+                try:
+                    document = CatalogDocument(PDFParser(io.BytesIO(self._data)))
+                    from pdfminer.pdfpage import PDFPage
+                    self._catalog = (document, list(PDFPage.create_pages(document)))
+                except Exception as exc:  # reported by the caller that needed it
+                    self._catalog = exc
+        return self._catalog
+
+    def _require_catalog(self):
+        found = self.catalog
+        if isinstance(found, Exception):
+            raise RuntimeError(f'document structure unreadable: {found}')
+        return found
+
+    def get_ocgs(self):
+        if not self.catalog or isinstance(self.catalog, Exception):
+            return {}
+        properties = resolve1(self.catalog[0].catalog.get('OCProperties'))
+        if not properties:
+            return {}
+        off = {getattr(ref, 'objid', None) for ref in resolve1(resolve1(properties.get('D', {})).get('OFF')) or []}
+        result = {}
+        for ref in resolve1(properties.get('OCGs')) or []:
+            group = resolve1(ref)
+            number = getattr(ref, 'objid', len(result) + 1)
+            result[number] = {'name': _text(group.get('Name')), 'on': number not in off}
+        return result
+
+    def hidden_layers(self):
+        return {v['name'] for v in self.get_ocgs().values() if not v['on']}
+
+    def embfile_count(self):
+        return raw.FPDFDoc_GetAttachmentCount(self.pdf)
+
+    def embfile_info(self, index):
+        attachment = raw.FPDFDoc_GetAttachment(self.pdf, index)
+        length = raw.FPDFAttachment_GetName(attachment, None, 0)
+        buffer = ctypes.create_string_buffer(length or 2)
+        raw.FPDFAttachment_GetName(attachment, ctypes.cast(buffer, ctypes.POINTER(raw.FPDF_WCHAR)), length)
+        name = buffer.raw[:max(length - 2, 0)].decode('utf-16-le', 'replace')
+        size = ctypes.c_ulong()
+        raw.FPDFAttachment_GetFile(attachment, None, 0, size)
+        return {'name': name, 'filename': name, 'ufilename': name, 'desc': '', 'size': size.value}
+
+    # -- pages -------------------------------------------------------------------------------------------
+    @property
+    def page_count(self):
+        return 0 if self.pdf is None else len(self.pdf)
+
+    def __len__(self):
+        return self.page_count
+
+    def __getitem__(self, index):
+        if index < 0:
+            index += self.page_count
+        if not 0 <= index < self.page_count:
+            raise IndexError(f'page {index} not in document')
+        if index not in self._pages:
+            self._pages[index] = Page(self, index)
+        return self._pages[index]
+
+    def __iter__(self):
+        return (self[i] for i in range(self.page_count))
+
+    def insert_pdf(self, source, from_page=0, to_page=-1):
+        last = source.page_count - 1 if to_page < 0 else to_page
+        for index in range(from_page, last + 1):
+            at = len(self.pdf)
+            self.pdf.import_pages(source.pdf, [index])
+            original = source._pages.get(index)
+            if original is not None and original._flattened:
+                _flatten(self.pdf, at, original)
+
+    def new_page(self, width=595, height=842):
+        self.pdf.new_page(width, height).close()
+        return self[len(self.pdf) - 1]
+
+    def save(self, target):
+        self.pdf.save(str(target))
+
+    def close(self):
+        for page in self._pages.values():
+            page._close()
+        self._pages = {}
+        if self.pdf is not None:
+            self.pdf.close()
+            self.pdf = None
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+
+
+def _flatten(pdf, index, original):
+    """Turn a copied page so that it needs no /Rotate and looks the same."""
+    page = pdf[index]
+    width, height = original.rect.width, original.rect.height
+    a, b, c, d, e, f = original._to_page
+    matrix = raw.FS_MATRIX(a, -b, c, -d, e, height - f)
+    clip = raw.FS_RECTF(0, height, width, 0)
+    raw.FPDFPage_TransFormWithClip(page, matrix, clip)
+    raw.FPDFPage_SetMediaBox(page, 0, 0, width, height)
+    raw.FPDFPage_SetCropBox(page, 0, 0, width, height)
+    raw.FPDFPage_SetRotation(page, 0)
+    page.close()
+
+
+class _Pixmap:
+    def __init__(self, image):
+        self.image = image
+        self.width, self.height = image.size
+
+    @property
+    def samples(self):
+        return self.image.tobytes()
+
+    def save(self, target):
+        self.image.save(str(target))
+
+
+class _Annotation:
+    def __init__(self, kind, content):
+        self.type = (0, kind)
+        self.info = {'content': content}
+
+
+class _Widget:
+    def __init__(self, kind, name, value):
+        self.field_type, self.field_name, self.field_value = kind, name, value
+
+
+class _Table:
+    def __init__(self, table):
+        self.bbox = table.bbox
+        self.cells = table.cells
+        self.rows = table.rows
+        self.row_count = len(table.rows)
+        self._table = table
+
+    def extract(self):
+        return self._table.extract()
+
+
+class Page:
+    def __init__(self, document, index):
+        self.parent, self.number = document, index
+        self.page = document.pdf[index]
+        self.rotation = self.page.get_rotation()
+        self._turn = self.rotation
+        self._flattened = False
+        self._canvas = None
+        self._reset()
+
+    def _reset(self):
+        """Work out the page box and the mapping from PDF user space to page space."""
+        box = self.page.get_mediabox()
+        crop = self.page.get_cropbox() or box
+        x0, y0 = max(min(crop[0], crop[2]), min(box[0], box[2])), max(min(crop[1], crop[3]), min(box[1], box[3]))
+        x1, y1 = min(max(crop[0], crop[2]), max(box[0], box[2])), min(max(crop[1], crop[3]), max(box[1], box[3]))
+        if x1 <= x0 or y1 <= y0:
+            x0, y0, x1, y1 = box
+        width, height = x1 - x0, y1 - y0
+        turn = self._turn % 360
+        self._to_page = {0: Matrix(1, 0, 0, -1, -x0, y1), 90: Matrix(0, 1, 1, 0, -y0, -x0),
+                         180: Matrix(-1, 0, 0, 1, x1, -y0), 270: Matrix(0, -1, -1, 0, y1, x1)}[turn]
+        self.rect = Rect(0, 0, height, width) if turn in (90, 270) else Rect(0, 0, width, height)
+        self._objects = self._textchars = self._blocks = None
+
+    def _close(self):
+        if self._textchars is not None:
+            self._textchars = None
+        self.page.close()
+
+    def set_rotation(self, degrees):
+        self.page.set_rotation(degrees % 360)
+        self.rotation = self._turn = degrees % 360
+        self._reset()
+
+    def remove_rotation(self):
+        """Keep the displayed appearance but report no rotation; positions are already in page space."""
+        self.rotation = 0
+        self._flattened = self._flattened or bool(self._turn)
+
+    # -- page objects ------------------------------------------------------------------------------------
+    def _walk(self):
+        """(kind, object, matrix to user space, sequence number) for every object that shows, forms opened."""
+        if self._objects is not None:
+            return self._objects
+        hidden = self.parent.hidden_layers()
+        found, sequence = [], 0
+
+        def walk(count, get, outer, depth):
+            nonlocal sequence
+            for i in range(count):
+                obj = get(i)
+                if not obj or (hidden and _layer(obj) in hidden):
+                    continue
+                kind = raw.FPDFPageObj_GetType(obj)
+                matrix = raw.FS_MATRIX()
+                raw.FPDFPageObj_GetMatrix(obj, matrix)
+                own = Matrix(matrix.a, matrix.b, matrix.c, matrix.d, matrix.e, matrix.f)
+                if kind == raw.FPDF_PAGEOBJ_FORM:
+                    if depth < 12:
+                        walk(raw.FPDFFormObj_CountObjects(obj), lambda j, o=obj: raw.FPDFFormObj_GetObject(o, j),
+                             _compose(own, outer), depth + 1)
+                    continue
+                found.append((kind, obj, _compose(own, outer), sequence))
+                sequence += 1
+                if kind == raw.FPDF_PAGEOBJ_PATH:  # a path that is filled and stroked paints twice
+                    fill, stroke = ctypes.c_int(), raw.FPDF_BOOL()
+                    raw.FPDFPath_GetDrawMode(obj, fill, stroke)
+                    if fill.value and stroke.value:
+                        sequence += 1
+
+        walk(raw.FPDFPage_CountObjects(self.page), lambda i: raw.FPDFPage_GetObject(self.page, i), Matrix(), 0)
+        self._objects = found
+        return found
+
+    # -- text --------------------------------------------------------------------------------------------
+    def _chars(self):
+        """Every character in drawing order as (Char, render mode, sequence number)."""
+        if self._textchars is not None:
+            return self._textchars
+        textpage = self.page.get_textpage()
+        order = {ctypes.addressof(obj.contents): sequence
+                 for kind, obj, _, sequence in self._walk() if kind == raw.FPDF_PAGEOBJ_TEXT}
+        result, seen = self._read(textpage, order)
+        # PDFium reports only one of two identical texts drawn on the same spot. When one of them is hidden,
+        # the other must not be lost with it: read the page again without the text already read.
+        if any(mode in (3, 7) for _, mode, _ in result) and len(seen) < len(order):
+            result += self._covered_text({order[a] for a in seen if a in order})
+        # PDFium reorders text by position; go back to the order the page draws it in.
+        result.sort(key=lambda item: item[2])
+        self._textchars = result
+        return result
+
+    def _covered_text(self, seen):
+        """The text objects (by drawing order) that PDFium left out, read from a second copy of the page."""
+        copy = Document(stream=self.parent._data) if self.parent._data is not None else None
+        if copy is None:
+            return []
+        page = copy[self.number]
+        if page._turn != self._turn:
+            page.set_rotation(self._turn)
+        order = {}
+        for kind, obj, _, sequence in page._walk():
+            if kind == raw.FPDF_PAGEOBJ_TEXT:
+                if sequence in seen:
+                    raw.FPDFPage_RemoveObject(page.page, obj)
+                else:
+                    order[ctypes.addressof(obj.contents)] = sequence
+        textpage = page.page.get_textpage()
+        result, _ = page._read(textpage, order)
+        textpage.close()
+        copy.close()
+        return [item for item in result if item[2] >= 0]
+
+    def _read(self, textpage, order):
+        """(characters, addresses of the text objects they came from) of one text page."""
+        hidden = self.parent.hidden_layers()
+        fonts, objects, result = {}, {}, []
+        x, y = ctypes.c_double(), ctypes.c_double()
+        matrix, loose = raw.FS_MATRIX(), raw.FS_RECTF()
+        pending = 0
+        drift = {}  # per text object: how far PDFium's widths for a standard font have pushed it off
+        shared = None  # (text object, origin, first index) of letters PDFium split out of one glyph
+        for i in range(textpage.count_chars()):
+            if raw.FPDFText_IsGenerated(textpage, i) == 1:
+                continue
+            code = raw.FPDFText_GetUnicode(textpage, i)
+            if pending and 0xdc00 <= code <= 0xdfff:
+                code, pending = 0x10000 + ((pending - 0xd800) << 10) + (code - 0xdc00), 0
+            elif 0xd800 <= code <= 0xdbff:
+                pending = code
+                continue
+            obj = raw.FPDFText_GetTextObject(textpage, i)
+            if not obj:
+                continue
+            address = ctypes.addressof(obj.contents)
+            if address not in objects:
+                objects[address] = self._describe(obj, fonts, hidden)
+            info = objects[address]
+            if info is None:
+                continue
+            font, size_unit, color, mode = info
+            if raw.FPDFText_IsHyphen(textpage, i) == 1 and code < 0x20:
+                code = ord('-')
+            tex = TEX_CODES.get(font[0][:4])
+            if code < 0x20 and tex:
+                value = tex[code]
+            elif code == 0 and font[0].startswith('CMEX'):
+                value = '\0'  # a big bracket, known by its code alone
+            else:
+                value = LIGATURES.get(code) or (chr(code) if code not in (0, 0xfffe, 0xffff) and code <= 0x10ffff else '\ufffd')
+            raw.FPDFText_GetCharOrigin(textpage, i, x, y)
+            raw.FPDFText_GetMatrix(textpage, i, matrix)
+            scale_x, scale_y = math.hypot(matrix.a, matrix.b), math.hypot(matrix.c, matrix.d)
+            size = size_unit * scale_y
+            origin = self._to_page.point(x.value, y.value)
+            dx, dy = self._to_page.vector(matrix.a, matrix.b)
+            length = math.hypot(dx, dy) or 1
+            direction = (dx / length, dy / length)
+            name, flags, ascender, descender, handle, wmode = font
+            width = ctypes.c_float()
+            advance = 0
+            # (The width lookup goes by character, which is not the glyph of a shaped right-to-left letter.)
+            shaped = value[:1] and unicodedata.bidirectional(value[0]) in ('R', 'AL')
+            if handle and code >= 0x20 and not shaped and raw.FPDFFont_GetGlyphWidth(handle, code, 1000, width) and width.value > 0:
+                advance = width.value / 1000 * size_unit * scale_x
+            late = drift.get(address, 0)
+            if late:
+                origin = (origin[0] - direction[0] * late, origin[1] - direction[1] * late)
+            true = advance and name in STANDARD_METRICS and not raw.FPDFFont_GetIsEmbedded(handle) and FONT_METRICS.get(name) \
+                and name not in ('Symbol', 'ZapfDingbats') and FONT_METRICS[name][1].get(chr(code))
+            if true and abs(true - width.value) > 1:
+                # Without the font or its widths, PDFium guesses some; the standard font's own are known.
+                drift[address] = late + (width.value - true) / 1000 * size_unit * scale_x
+                advance = true / 1000 * size_unit * scale_x
+            if not advance:
+                raw.FPDFText_GetLooseCharBox(textpage, i, loose)
+                box = self._to_page.rect((loose.left, loose.bottom, loose.right, loose.top))
+                advance = box.width if abs(direction[0]) >= abs(direction[1]) else box.height
+            if wmode:
+                advance = size
+            here = (address, round(origin[0], 2), round(origin[1], 2))
+            if shared and shared[0] == here and len(result) > shared[1]:
+                # A ligature arrives as several letters on one origin: share out its width between them.
+                group = [item[0] for item in result[shared[1]:]]
+                raw.FPDFText_GetLooseCharBox(textpage, i, loose)
+                box = self._to_page.rect((loose.left, loose.bottom, loose.right, loose.top))
+                whole = box.width if abs(direction[0]) >= abs(direction[1]) else box.height
+                widths = [c.advance for c in group] + [advance]
+                scale = (whole or sum(widths)) / sum(widths)
+                at, redone = origin, []
+                for letter, wide in zip([c.c for c in group] + [value], widths):
+                    wide *= scale
+                    redone.append(pdftext.Char(letter, at, wide, size, name, flags, color, direction, ascender,
+                                               descender, wmode))
+                    at = (at[0] + direction[0] * wide, at[1] + direction[1] * wide)
+                result[shared[1]:] = [(c, mode, order.get(address, -1)) for c in redone]
+                continue
+            shared = (here, len(result))
+            step = advance / len(value)
+            for n, letter in enumerate(value):
+                start = (origin[0] + direction[0] * step * n, origin[1] + direction[1] * step * n)
+                char = pdftext.Char(letter, start, step, size, name, flags, color, direction, ascender, descender,
+                                    wmode)
+                char.object = order.get(address, -1)
+                result.append((char, mode, char.object))
+        return result, set(objects)
+
+    def _describe(self, obj, fonts, hidden):
+        if hidden and _layer(obj) in hidden:
+            return None
+        handle = raw.FPDFTextObj_GetFont(obj)
+        address = ctypes.addressof(handle.contents) if handle else 0
+        if address not in fonts:
+            fonts[address] = _font(handle)
+            name = fonts[address][0]
+            if handle and name not in STANDARD_METRICS and not raw.FPDFFont_GetIsEmbedded(handle) \
+                    and not raw.FPDFFont_GetFlags(handle):
+                # Its glyph widths are the stand-in's too.
+                stand_in = raw.FPDFText_LoadStandardFont(self.parent.pdf.raw, _standard_name(name).encode())
+                if stand_in:
+                    fonts[address] = fonts[address][:4] + (stand_in,) + fonts[address][5:]
+        size = ctypes.c_float(1)
+        raw.FPDFTextObj_GetFontSize(obj, size)
+        mode = raw.FPDFTextObj_GetTextRenderMode(obj)
+        r, g, b, a = (ctypes.c_uint() for _ in range(4))
+        get = raw.FPDFPageObj_GetStrokeColor if mode in (1, 5) else raw.FPDFPageObj_GetFillColor
+        color = (r.value << 16 | g.value << 8 | b.value) if get(obj, r, g, b, a) else 0
+        return fonts[address], size.value, color, mode
+
+    def _text_blocks(self):
+        if self._blocks is None:
+            self._blocks = pdftext.blocks_of(pdftext.clip([c for c, _, _ in self._chars()], self.rect))
+        return self._blocks
+
+    def get_text(self, kind='text', sort=False, **kwargs):
+        blocks = self._text_blocks()
+        if kind == 'words':
+            words = pdftext.as_words(blocks)
+            return pdftext.sort_words(words) if sort else words
+        if kind in ('dict', 'rawdict'):
+            return pdftext.as_dict(blocks, kind == 'rawdict')
+        return pdftext.sorted_text(blocks) if sort else pdftext.as_text(blocks)
+
+    def get_texttrace(self):
+        spans, last = [], None
+        for char, mode, sequence in self._chars():
+            if sequence != last or not spans:
+                last = sequence
+                spans.append({'type': 3 if mode in (3, 7) else 0, 'seqno': sequence, 'chars': []})
+            spans[-1]['chars'].append((ord(char.c), 0, char.origin, char.bbox))
+        for span in spans:
+            boxes = [c[3] for c in span['chars']]
+            span['bbox'] = (min(b[0] for b in boxes), min(b[1] for b in boxes),
+                            max(b[2] for b in boxes), max(b[3] for b in boxes))
+        return spans
+
+    def get_fonts(self):
+        names = dict.fromkeys(char.font for char, _, _ in self._chars())
+        return [(0, '', '', name, '', '') for name in names]
+
+    # -- pictures and drawings ---------------------------------------------------------------------------
+    def get_image_info(self):
+        result = []
+        for kind, obj, matrix, _ in self._walk():
+            if kind == raw.FPDF_PAGEOBJ_IMAGE:
+                box = self._to_page.rect(matrix.rect((0, 0, 1, 1)))
+                result.append({'number': len(result), 'bbox': tuple(box)})
+        return result
+
+    def get_drawings(self):
+        result = []
+        for kind, obj, matrix, sequence in self._walk():
+            if kind == raw.FPDF_PAGEOBJ_PATH:
+                drawing = self._drawing(obj, _compose(matrix, self._to_page), sequence)
+                if drawing:
+                    result.append(drawing)
+        return result
+
+    def _drawing(self, obj, matrix, sequence):
+        fill_mode, stroke = ctypes.c_int(), raw.FPDF_BOOL()
+        raw.FPDFPath_GetDrawMode(obj, fill_mode, stroke)
+        if not fill_mode.value and not stroke.value:
+            return None
+        items, points = [], []
+        subpath, controls, closed, start, current = [], [], False, None, None
+        x, y = ctypes.c_float(), ctypes.c_float()
+
+        def finish():
+            nonlocal subpath, closed
+            corners = [subpath[0][1]] + [s[2] for s in subpath] if subpath and all(s[0] == 'l' for s in subpath) else []
+            if len(corners) == 5 and abs(corners[0].x - corners[4].x) < .01 and abs(corners[0].y - corners[4].y) < .01:
+                corners, closed = corners[:4], True
+            square = (len(corners) == 4 and (closed or fill_mode.value) and all(
+                abs(a.x - b.x) < .01 or abs(a.y - b.y) < .01 for a, b in zip(corners, corners[1:] + corners[:1])))
+            if square:
+                box = Rect(min(p.x for p in corners), min(p.y for p in corners),
+                           max(p.x for p in corners), max(p.y for p in corners))
+                items.append(('re', box, 1))
+            else:
+                items.extend(subpath)
+                if closed and fill_mode.value == 0 and subpath and current != start:
+                    items.append(('l', current, start))
+            subpath, closed = [], False
+
+        for i in range(raw.FPDFPath_CountSegments(obj)):
+            segment = raw.FPDFPath_GetPathSegment(obj, i)
+            raw.FPDFPathSegment_GetPoint(segment, x, y)
+            point = Point(*matrix.point(x.value, y.value))
+            points.append(point)
+            kind = raw.FPDFPathSegment_GetType(segment)
+            if kind == raw.FPDF_SEGMENT_MOVETO:
+                if subpath:
+                    finish()
+                start = current = point
+            elif kind == raw.FPDF_SEGMENT_LINETO:
+                subpath.append(('l', current, point))
+                current = point
+            elif kind == raw.FPDF_SEGMENT_BEZIERTO:
+                controls.append(point)
+                if len(controls) == 3:
+                    subpath.append(('c', current, *controls))
+                    current, controls = controls[2], []
+            if raw.FPDFPathSegment_GetClose(segment):
+                closed = True
+                finish()
+                current = start
+        if subpath:
+            finish()
+        if not items:
+            return None
+
+        def colour(get):
+            r, g, b, a = (ctypes.c_uint() for _ in range(4))
+            if not get(obj, r, g, b, a):
+                return (0.0, 0.0, 0.0), 1.0
+            return (r.value / 255, g.value / 255, b.value / 255), a.value / 255
+
+        fill, fill_opacity = colour(raw.FPDFPageObj_GetFillColor) if fill_mode.value else (None, None)
+        color = colour(raw.FPDFPageObj_GetStrokeColor)[0] if stroke.value else None
+        rect = Rect(min(p.x for p in points), min(p.y for p in points),
+                    max(p.x for p in points), max(p.y for p in points))
+        return {'type': ('f' if fill is not None else '') + ('s' if color is not None else ''), 'items': items,
+                'rect': rect, 'fill': fill, 'fill_opacity': fill_opacity, 'color': color, 'seqno': sequence}
+
+    def find_tables(self):
+        from pdfplumber.table import TableFinder
+        from pdfplumber.utils import obj_to_edges
+        edges = []
+
+        def edge(x0, top, x1, bottom, kind):
+            return {'x0': x0, 'x1': x1, 'top': top, 'bottom': bottom, 'doctop': top, 'y0': -bottom, 'y1': -top, 'width': x1 - x0,
+                    'height': bottom - top, 'object_type': kind}
+
+        for drawing in self.get_drawings():
+            box = drawing['rect']
+            if (not box.is_empty and (box & self.rect).get_area() >= .95 * self.rect.get_area()) or (
+                    box.x1 < 0 or box.y1 < 0 or box.x0 > self.rect.width or box.y0 > self.rect.height):
+                continue  # the page background, and anything drawn off the page
+            for item in drawing['items']:
+                if item[0] == 'l':
+                    a, b = item[1], item[2]
+                    if abs(a.y - b.y) < .5:
+                        edges.append({**edge(min(a.x, b.x), a.y, max(a.x, b.x), a.y, 'line'), 'orientation': 'h'})
+                    elif abs(a.x - b.x) < .5:
+                        edges.append({**edge(a.x, min(a.y, b.y), a.x, max(a.y, b.y), 'line'), 'orientation': 'v'})
+                elif item[0] == 're':
+                    r = item[1]
+                    if r.height <= 1.5 < r.width:
+                        y = (r.y0 + r.y1) / 2
+                        edges.append({**edge(r.x0, y, r.x1, y, 'line'), 'orientation': 'h'})
+                    elif r.width <= 1.5 < r.height:
+                        x = (r.x0 + r.x1) / 2
+                        edges.append({**edge(x, r.y0, x, r.y1, 'line'), 'orientation': 'v'})
+                    else:
+                        edges += obj_to_edges(edge(r.x0, r.y0, r.x1, r.y1, 'rect'))
+        if not edges:
+            return SimpleNamespace(tables=[])
+        edges += _implied_sides(edges)
+        chars = []
+        for line in (line for lines in self._text_blocks() for line in lines):
+            previous = None
+            for c in line:
+                # A space between words counts at the height of the word before it, so it parts a raised figure too.
+                box = previous if previous is not None and c.c == ' ' else c
+                chars.append({'text': c.c, 'x0': c.x0, 'x1': c.x1, 'top': box.y0, 'bottom': box.y1, 'doctop': box.y0,
+                              'size': c.size, 'width': c.x1 - c.x0, 'height': box.y1 - box.y0,
+                              'upright': abs(c.dir[0]) > .9, 'fontname': c.font, 'object_type': 'char'})
+                previous = c
+        stand_in = SimpleNamespace(edges=edges, chars=chars, bbox=tuple(self.rect), width=self.rect.width,
+                                   height=self.rect.height)
+        tables = [_Table(t) for t in TableFinder(stand_in).tables]
+        return SimpleNamespace(tables=[t for t in tables if t.row_count >= 2 and len(t.rows[0].cells) >= 2])
+
+    # -- annotations -------------------------------------------------------------------------------------
+    def _annotation_dicts(self):
+        if not self.parent.catalog:
+            return []
+        _, pages = self.parent._require_catalog()
+        return [resolve1(ref) or {} for ref in resolve1(pages[self.number].annots) or []]
+
+    def annots(self):
+        return [_Annotation(_text(a.get('Subtype')), _text(a.get('Contents'))) for a in self._annotation_dicts()
+                if _text(a.get('Subtype')) not in ('Link', 'Widget', 'Popup')]
+
+    def widgets(self):
+        result = []
+        for annotation in self._annotation_dicts():
+            if _text(annotation.get('Subtype')) != 'Widget':
+                continue
+            chain, node = [], annotation
+            while node and len(chain) < 16:
+                chain.append(node)
+                node = resolve1(node.get('Parent'))
+
+            def inherited(key):
+                return next((resolve1(n[key]) for n in chain if key in n), None)
+
+            field, flags = _text(inherited('FT')), inherited('Ff') or 0
+            if field == 'Btn':
+                kind = (PDF_WIDGET_TYPE_BUTTON if flags & 1 << 16 else
+                        PDF_WIDGET_TYPE_RADIOBUTTON if flags & 1 << 15 else PDF_WIDGET_TYPE_CHECKBOX)
+            else:
+                kind = {'Tx': PDF_WIDGET_TYPE_TEXT, 'Sig': PDF_WIDGET_TYPE_SIGNATURE,
+                        'Ch': PDF_WIDGET_TYPE_COMBOBOX if flags & 1 << 17 else PDF_WIDGET_TYPE_LISTBOX}.get(field, 0)
+            name = '.'.join(_text(n['T']) for n in reversed(chain) if 'T' in n)
+            value = inherited('V')
+            if isinstance(value, list):
+                value = [_text(v) for v in value]
+            elif value is not None:
+                value = _text(value)
+            elif kind == PDF_WIDGET_TYPE_CHECKBOX:
+                value = 'Off'
+            elif kind != PDF_WIDGET_TYPE_SIGNATURE:
+                value = ''
+            result.append(_Widget(kind, name, value))
+        return result
+
+    def get_links(self):
+        links = []
+        for annotation in self._annotation_dicts():
+            if _text(annotation.get('Subtype')) != 'Link':
+                continue
+            action = resolve1(annotation.get('A')) or {}
+            link = {}
+            if 'URI' in action:
+                link['uri'] = _text(action['URI'])
+            links.append(link)
+        return links
+
+    # -- rendering and drawing on a new page -------------------------------------------------------------
+    def get_pixmap(self, matrix=None, clip=None, alpha=False):
+        zoom = matrix.a if matrix is not None else 1
+        if self._canvas is not None:
+            return _Pixmap(self._canvas.image(zoom))
+        box = self.rect if clip is None else Rect(clip) & self.rect
+        if box.is_empty:
+            raise ValueError('nothing to render')
+        width, height = math.ceil(self.rect.width * zoom - .001), math.ceil(self.rect.height * zoom - .001)
+        left, top = max(int(box.x0 * zoom + .001), 0), max(int(box.y0 * zoom + .001), 0)
+        right, bottom = min(math.ceil(box.x1 * zoom - .001), width), min(math.ceil(box.y1 * zoom - .001), height)
+        crop = (left / zoom, (height - bottom) / zoom, (width - right) / zoom, top / zoom)
+        image = self.page.render(scale=zoom, crop=crop, may_draw_forms=True, draw_annots=True).to_pil().convert('RGB')
+        if image.size != (right - left, bottom - top):
+            image = image.resize((max(right - left, 1), max(bottom - top, 1)))
+        return _Pixmap(image)
+
+    def _canvas_page(self):
+        if self._canvas is None:
+            self._canvas = _Canvas(self.rect.width, self.rect.height)
+        return self._canvas
+
+    def draw_rect(self, rect, color=None, fill=None, **kwargs):
+        self._canvas_page().steps.append(('rect', Rect(rect), color, fill))
+
+    def insert_text(self, point, text, fontsize=11, **kwargs):
+        self._canvas_page().steps.append(('text', tuple(point), text, fontsize))
+
+    def show_pdf_page(self, rect, source, index=0, clip=None, **kwargs):
+        self._canvas_page().steps.append(('page', Rect(rect), source, index, Rect(clip) if clip else None))
+
+
+class _Canvas:
+    """A picture assembled from boxes, labels and cut-outs of other pages."""
+
+    def __init__(self, width, height):
+        self.width, self.height, self.steps = width, height, []
+
+    def image(self, zoom):
+        from PIL import ImageDraw, ImageFont
+        image = Image.new('RGB', (math.ceil(self.width * zoom - .001), math.ceil(self.height * zoom - .001)), 'white')
+        draw = ImageDraw.Draw(image)
+        for step in self.steps:
+            if step[0] == 'rect':
+                _, rect, color, fill = step
+                paint = lambda c: None if c is None else tuple(round(v * 255) for v in c)
+                draw.rectangle([v * zoom for v in rect], outline=paint(color), fill=paint(fill))
+            elif step[0] == 'text':
+                _, (x, y), text, size = step
+                draw.text((x * zoom, y * zoom), text, fill='black', font=ImageFont.load_default(size * zoom), anchor='ls')
+            else:
+                _, rect, source, index, clip = step
+                cut = source[index].get_pixmap(matrix=Matrix(zoom, zoom), clip=clip).image
+                image.paste(cut, (round(rect.x0 * zoom), round(rect.y0 * zoom)))
+        return image
+
+
+def _implied_sides(edges):
+    """Upright lines a table shows without drawing: where its rules are broken, and at its open sides."""
+    from pdfplumber.table import merge_edges
+
+    def upright(x, top, bottom):
+        return {'x0': x, 'x1': x, 'top': top, 'bottom': bottom, 'doctop': top, 'y0': -bottom, 'y1': -top, 'width': 0,
+                'height': bottom - top, 'object_type': 'line', 'orientation': 'v'}
+
+    flat = [e for e in edges if e['orientation'] == 'h' and e['object_type'] == 'line']
+    added = []
+    # A column boundary: three or more rules stop at one x and carry on from it.
+    starts = {(round(e['x0']), round(e['top'])) for e in flat}
+    joints = {}
+    for e in flat:
+        x, y = round(e['x1']), round(e['top'])
+        if any((x + step, y) in starts for step in (-1, 0, 1)):
+            joints.setdefault(x, set()).add(e['top'])
+    for x, rows in joints.items():
+        if len(rows) >= 3:
+            added.append(upright(x, min(rows), max(rows)))
+    # Open sides: a table ruled above and below and divided inside, with no line down either edge.
+    merged = merge_edges(edges + added, 3, 3, 3, 3)
+    inner = [e for e in merged if e['orientation'] == 'v']
+    groups = []
+    for rule in sorted((e for e in merged if e['orientation'] == 'h'), key=lambda e: e['top']):
+        for group in groups:
+            if abs(group[0]['x0'] - rule['x0']) <= 3 and abs(group[0]['x1'] - rule['x1']) <= 3:
+                group.append(rule)
+                break
+        else:
+            groups.append([rule])
+    for group in groups:
+        left, right = group[0]['x0'], group[0]['x1']
+        # Only the rules that the inner lines reach belong to the table; a title rule further off does not.
+        within = [v for v in inner if left + 3 < v['x0'] < right - 3]
+        if not within:
+            continue
+        first, last = min(v['top'] for v in within), max(v['bottom'] for v in within)
+        rules = [r for r in group if first - 3 <= r['top'] <= last + 3]
+        if len(rules) < 3:
+            continue
+        top, bottom = rules[0]['top'], rules[-1]['top']
+        for x in (left, right):
+            if not any(abs(v['x0'] - x) <= 3 and v['top'] <= top + 3 and v['bottom'] >= bottom - 3 for v in inner):
+                added.append(upright(x, top, bottom))
+    return added
+
+
+def _compose(first, then):
+    """The matrix that applies `first` and then `then`."""
+    a, b = then.vector(first.a, first.b)
+    c, d = then.vector(first.c, first.d)
+    e, f = then.point(first.e, first.f)
+    return Matrix(a, b, c, d, e, f)
+
+
+def _layer(obj):
+    """The name of the optional-content group a page object belongs to, or None."""
+    for i in range(raw.FPDFPageObj_CountMarks(obj)):
+        mark = raw.FPDFPageObj_GetMark(obj, i)
+        if _wide(lambda b, n, out: raw.FPDFPageObjMark_GetName(mark, b, n, out)) == 'OC':
+            name = _wide(lambda b, n, out: raw.FPDFPageObjMark_GetParamStringValue(mark, b'Name', b, n, out))
+            if name:
+                return name
+    return None
+
+
+def _wide(call):
+    """Read one of PDFium's UTF-16 strings."""
+    length = ctypes.c_ulong()
+    if not call(None, 0, length) or length.value < 2:
+        return ''
+    buffer = ctypes.create_string_buffer(length.value)
+    call(ctypes.cast(buffer, ctypes.POINTER(raw.FPDF_WCHAR)), length.value, length)
+    return buffer.raw[:length.value - 2].decode('utf-16-le', 'replace')
+
+
+def _font(handle):
+    """(name without subset prefix, style flags, ascender, descender, handle, vertical)."""
+    if not handle:
+        return '', 0, .8, -.2, None, 0
+    buffer = ctypes.create_string_buffer(256)
+    raw.FPDFFont_GetBaseFontName(handle, buffer, 256)
+    name = buffer.value.decode('utf-8', 'replace')
+    if len(name) > 7 and name[6] == '+' and name[:6].isupper():
+        name = name[7:]
+    described = max(raw.FPDFFont_GetFlags(handle), 0)
+    lower = name.lower()
+    flags = ((2 if described & 1 << 6 or 'italic' in lower or 'oblique' in lower else 0)
+             | (4 if described & 2 else 0)
+             | (8 if described & 1 or 'courier' in lower or 'mono' in lower else 0)
+             | (16 if described & 1 << 18 or 'bold' in lower or raw.FPDFFont_GetWeight(handle) >= 600 else 0))
+    ascender, descender = ctypes.c_float(), ctypes.c_float()
+    raw.FPDFFont_GetAscent(handle, 1000, ascender)
+    raw.FPDFFont_GetDescent(handle, 1000, descender)
+    up, down = ascender.value / 1000, descender.value / 1000
+    # A font the file neither embeds nor describes is drawn as a standard font, so it takes that font's size.
+    if not raw.FPDFFont_GetIsEmbedded(handle) and (name in STANDARD_METRICS or not raw.FPDFFont_GetFlags(handle)):
+        up, down = STANDARD_METRICS[_standard_name(name)]
+    if not 0 < up - down <= 3:
+        up, down = .8, -.2
+    return name, flags, up, down, handle, 1 if name.endswith('-V') else 0

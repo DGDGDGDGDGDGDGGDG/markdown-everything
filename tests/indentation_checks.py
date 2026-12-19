@@ -8,6 +8,8 @@ from pathlib import Path
 import pymupdf
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # for engine_pages
+import engine_pages  # noqa: E402,F401
 import structure
 
 

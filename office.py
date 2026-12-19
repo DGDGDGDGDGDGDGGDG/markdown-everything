@@ -104,7 +104,8 @@ def ocr_words(data, name):
     try:
         if _engine is None:
             from rapidocr_onnxruntime import RapidOCR
-            _engine = RapidOCR()
+            from ocr_guard import bounded_ocr
+            _engine = bounded_ocr(RapidOCR())
         result, _ = _engine(data)
         return ' / '.join(item[1] for item in (result or []))
     except Exception:
@@ -343,7 +344,7 @@ def render(source, folder):
     if not soffice:
         return None
     target = 'pdf'
-    if source.suffix.casefold() == '.pptx':  # keep hidden slides, so page N is slide N
+    if source.suffix.casefold() in ('.pptx', '.ppt'):  # keep hidden slides, so page N is slide N
         target = 'pdf:impress_pdf_Export:{"ExportHiddenSlides":{"type":"boolean","value":"true"}}'
     try:
         with tempfile.TemporaryDirectory() as tmp:
@@ -355,19 +356,28 @@ def render(source, folder):
     return rendered.name if rendered.exists() else None
 
 
-def to_docx(source, folder):
-    """Copy an old Word, OpenDocument or RTF file into .docx form with LibreOffice."""
+def to_newer(source, folder, suffix, target):
+    """Copy an old Office, OpenDocument or RTF file into a newer format with LibreOffice."""
     soffice = find_libreoffice()
     if not soffice:
-        raise RuntimeError(f'LibreOffice is needed to read {source.suffix} files, and it was not found')
+        raise RuntimeError(f'LibreOffice is needed to read {source.suffix} files, and it was not found. '
+                           f'Install it, or open the file and save a {suffix} copy.')
     with tempfile.TemporaryDirectory() as tmp:
         subprocess.run([str(soffice), f'-env:UserInstallation={(Path(tmp) / "profile").as_uri()}', '--headless',
-                        '--convert-to', 'docx:MS Word 2007 XML', '--outdir', str(folder), str(source)],
+                        '--convert-to', target, '--outdir', str(folder), str(source)],
                        check=True, capture_output=True, timeout=300)
-    copy = folder / f'{source.stem}.docx'
+    copy = folder / f'{source.stem}{suffix}'
     if not copy.exists():
-        raise RuntimeError(f'LibreOffice could not turn this {source.suffix} file into .docx')
+        raise RuntimeError(f'LibreOffice could not turn this {source.suffix} file into {suffix}')
     return copy
+
+
+def to_docx(source, folder):
+    return to_newer(source, folder, '.docx', 'docx:MS Word 2007 XML')
+
+
+def to_pptx(source, folder):
+    return to_newer(source, folder, '.pptx', 'pptx:Impress MS PowerPoint 2007 XML')
 
 
 def word_table_grid(html, flags):
@@ -474,7 +484,7 @@ def convert(source, folder):
 def slide_records(source, out, flags):
     """One record per slide, read from the file itself."""
     import pptx_reader
-    import structure  # needs PyMuPDF, which converting to Markdown does not
+    import structure  # needs the PDF reader, which converting to Markdown does not
     records = []
 
     def walk(shapes, place=lambda x, y: (x, y)):

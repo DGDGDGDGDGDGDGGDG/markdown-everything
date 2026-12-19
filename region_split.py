@@ -11,7 +11,8 @@ import re
 import sys
 from pathlib import Path
 
-import pymupdf
+sys.path.insert(0, str(Path(__file__).parent))  # bundled Python does not add this
+import pdfengine
 
 MATH = re.compile(r'[∀-⋿⟀-⟯⨀-⫿̸±×÷√∞≤≥≠→←↔⇒]|\b[A-Za-z]\w*\s*(?:=|<|>)\s*[-+\dA-Za-z(]')
 UNREADABLE = re.compile(r'�|\(cid:\d+\)|[-]', re.IGNORECASE)
@@ -25,7 +26,7 @@ def text_lines(page):
         for line in block.get('lines', []):
             spans = [s for s in line['spans'] if s['text'].strip()]
             if spans:
-                lines.append({'rect': pymupdf.Rect(line['bbox']), 'spans': spans, 'dir': line['dir'],
+                lines.append({'rect': pdfengine.Rect(line['bbox']), 'spans': spans, 'dir': line['dir'],
                               'text': ''.join(s['text'] for s in line['spans']).strip()})
     return lines
 
@@ -61,7 +62,7 @@ def hard_line(line, others):
 
 
 def hard_boxes(page, lines):
-    boxes = [pymupdf.Rect(info['bbox']) + (-PAD, -PAD, PAD, PAD) for info in page.get_image_info()]
+    boxes = [pdfengine.Rect(info['bbox']) + (-PAD, -PAD, PAD, PAD) for info in page.get_image_info()]
     page_area = abs(page.rect)
     small = []
     for d in page.get_drawings():
@@ -90,7 +91,7 @@ def hard_boxes(page, lines):
                for j, b in enumerate(small[:300]) if i != j):
             boxes.append(a + (-PAD, -PAD, PAD, PAD))
     try:
-        boxes += [pymupdf.Rect(t.bbox) + (-PAD, -PAD, PAD, PAD) for t in page.find_tables().tables]
+        boxes += [pdfengine.Rect(t.bbox) + (-PAD, -PAD, PAD, PAD) for t in page.find_tables().tables]
     except Exception:
         return None
     boxes += [line['rect'] + (-2, -3, 2, 3) for line in lines if hard_line(line, lines)]
@@ -169,19 +170,19 @@ def split_page(document, index, folder):
     if not regions:
         return '\n\n'.join(parts), None
     gap, label = 4, 14
-    sheet = pymupdf.open()
+    sheet = pdfengine.open()
     height = sum(y1 - y0 + label + gap for y0, y1 in regions)
     canvas = sheet.new_page(width=page.rect.width, height=height)
     top = 0
     for number, (y0, y1) in enumerate(regions):
-        canvas.draw_rect(pymupdf.Rect(0, top, page.rect.width, top + label - 2), color=None, fill=(1, .85, .2))
+        canvas.draw_rect(pdfengine.Rect(0, top, page.rect.width, top + label - 2), color=None, fill=(1, .85, .2))
         canvas.insert_text((4, top + label - 4), f'Region {chr(65 + number) if number < 26 else number}', fontsize=9)
         top += label
-        canvas.show_pdf_page(pymupdf.Rect(0, top, page.rect.width, top + y1 - y0), document, index,
-                             clip=pymupdf.Rect(page.rect.x0, y0, page.rect.x1, y1))
+        canvas.show_pdf_page(pdfengine.Rect(0, top, page.rect.width, top + y1 - y0), document, index,
+                             clip=pdfengine.Rect(page.rect.x0, y0, page.rect.x1, y1))
         top += y1 - y0 + gap
     name = f'page-{index + 1}-crops.png'
-    canvas.get_pixmap(matrix=pymupdf.Matrix(1.5, 1.5), alpha=False).save(str(folder / name))
+    canvas.get_pixmap(matrix=pdfengine.Matrix(1.5, 1.5), alpha=False).save(str(folder / name))
     return '\n\n'.join(parts), name
 
 
@@ -189,7 +190,7 @@ def main():
     source, folder = Path(sys.argv[1]), Path(sys.argv[2])
     records = json.loads((folder / 'report.json').read_text(encoding='utf-8'))['pages']
     results, markdown = [], []
-    with pymupdf.open(source) as document:
+    with pdfengine.open(source) as document:
         for record in records:
             if not record['reasons']:
                 continue

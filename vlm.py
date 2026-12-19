@@ -105,17 +105,17 @@ def page_pdf(folder, meta):
 
 
 def render_page(pdf, number, target, clip=None, zoom=1.5):
-    import pymupdf
+    import pdfengine
     target.parent.mkdir(exist_ok=True)
-    with pymupdf.open(pdf) as document:
+    with pdfengine.open(pdf) as document:
         if not 1 <= number <= document.page_count:
             raise ReviewError(f'{pdf.name} has no page {number}')
         page = document[number - 1]
         if page.rotation:
             page.remove_rotation()  # the converter measured positions this way up
         if clip is not None:
-            clip = pymupdf.Rect(clip) & page.rect
-        page.get_pixmap(matrix=pymupdf.Matrix(zoom, zoom), clip=clip, alpha=False).save(str(target))
+            clip = pdfengine.Rect(clip) & page.rect
+        page.get_pixmap(matrix=pdfengine.Matrix(zoom, zoom), clip=clip, alpha=False).save(str(target))
     return target
 
 
@@ -129,15 +129,15 @@ def padded(bbox, width, height, share=.15, minimum=36):
 
 def picture_boxes(pdf, number, ignored=()):
     """Embedded-picture boxes on a page, for pages where conversion recorded no regions."""
-    import pymupdf
-    with pymupdf.open(pdf) as document:
+    import pdfengine
+    with pdfengine.open(pdf) as document:
         page = document[number - 1]
         if page.rotation:
             page.remove_rotation()
         area = page.rect.width * page.rect.height
         boxes = []
         for index, info in enumerate(page.get_image_info()):
-            rect = pymupdf.Rect(info['bbox']) & page.rect
+            rect = pdfengine.Rect(info['bbox']) & page.rect
             if index in ignored or rect.is_empty or rect.width * rect.height < area * .01:
                 continue
             boxes.append(tuple(rect))
@@ -179,8 +179,8 @@ def page_tasks(folder, meta, inputs, pages=(), remembered=()):
             task['mode'] = 'crop'
             for k, region in enumerate(regions, 1):
                 if pdf is not None:
-                    import pymupdf
-                    with pymupdf.open(pdf) as document:
+                    import pdfengine
+                    with pdfengine.open(pdf) as document:
                         rect = document[n - 1].rect
                     image = render_page(pdf, n, inputs / f'page-{n}-region-{k}.png',
                                         padded(region['bbox'], rect.width, rect.height), zoom=2)
@@ -237,8 +237,8 @@ def flag_tasks(folder, meta, inputs, max_pages=MAX_PAGES, requested=(), remember
     rendered = folder / meta['rendered'] if meta.get('rendered') else None
     pages = None
     if rendered is not None and rendered.is_file():
-        import pymupdf
-        with pymupdf.open(rendered) as document:
+        import pdfengine
+        with pdfengine.open(rendered) as document:
             pages = document.page_count
     grouped = {}
     for item in meta['flags']:
@@ -285,8 +285,8 @@ def flag_tasks(folder, meta, inputs, max_pages=MAX_PAGES, requested=(), remember
     if requested or remembered:
         if rendered is None or not rendered.is_file():
             rendered = review_copy(folder, meta, inputs)
-        import pymupdf
-        with pymupdf.open(rendered) as document:
+        import pdfengine
+        with pdfengine.open(rendered) as document:
             count = document.page_count
         kind = 'Slide' if meta['source']['type'] == 'pptx' else 'Page'
         for n in sorted(chosen_pages(requested, count, remembered)):

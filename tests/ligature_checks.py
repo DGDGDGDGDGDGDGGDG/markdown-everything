@@ -5,6 +5,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import pymupdf  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # for engine_pages
+import engine_pages  # noqa: E402,F401
 import pdf_pipeline
 import structure  # noqa: E402
 

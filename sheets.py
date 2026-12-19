@@ -241,18 +241,29 @@ def read_csv(path, flags):
     return [table(rows) if rows else '(empty file)']
 
 
+def read_old_workbook(path, flags):
+    """.xls without LibreOffice: saved values and cell features, read by xlrd."""
+    import legacy_office
+    book = legacy_office.read_xls(path)
+    flags.append(flag('File', legacy_office.NOTICE.format(suffix='.xls') + ': cell values and formats only. '
+                      'Formulas show only their saved results; charts, pictures, text boxes, drop-down rules, '
+                      'conditional formatting, named ranges and macros are not read. Install LibreOffice for a '
+                      'fuller reading.'))
+    return [read_sheet(sheet, flags) for sheet in book.sheets]
+
+
 def convert(source, folder):
     flags = []
     suffix = source.suffix.casefold()
     if suffix in ('.csv', '.tsv'):
         parts = read_csv(source, flags)
+    elif suffix == '.xls' and not office.find_libreoffice():
+        parts = read_old_workbook(source, flags)
     else:
         with tempfile.TemporaryDirectory() as tmp:
             path = source
             if suffix == '.xls':
                 soffice = office.find_libreoffice()
-                if not soffice:
-                    raise RuntimeError('Old .xls files need LibreOffice')
                 subprocess.run([str(soffice), f'-env:UserInstallation={(Path(tmp) / "profile").as_uri()}', '--headless',
                                 '--convert-to', 'xlsx', '--outdir', tmp, str(source)], check=True, capture_output=True, timeout=300)
                 path = Path(tmp) / f'{source.stem}.xlsx'

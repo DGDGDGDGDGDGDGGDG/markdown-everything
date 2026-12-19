@@ -11,7 +11,7 @@ from pathlib import Path
 PIPELINE = Path(__file__).with_name('pdf_pipeline.py')
 sys.path.insert(0, str(PIPELINE.parent))  # bundled Python does not add this
 LEGACY_WORD = ('.doc', '.odt', '.rtf')  # read as .docx copies made by LibreOffice
-STRUCTURED = ('.docx', *LEGACY_WORD, '.pptx', '.xlsx', '.xlsm', '.xls', '.csv', '.tsv')
+STRUCTURED = ('.docx', *LEGACY_WORD, '.pptx', '.ppt', '.xlsx', '.xlsm', '.xls', '.csv', '.tsv')
 RASTER = ('.png', '.jpg', '.jpeg', '.gif', '.tif', '.tiff', '.bmp', '.webp')
 TEXT = ('.txt', '.md', '.markdown', '.json', '.xml', '.html', '.htm', '.xhtml', '.svg', '.ics')
 _image_engine = None
@@ -64,7 +64,7 @@ def convert_structured(source):
     import sheets
 
     suffix = source.suffix.casefold()
-    reader = office if suffix in ('.docx', '.pptx', *LEGACY_WORD) else sheets
+    reader = office if suffix in ('.docx', '.pptx', '.ppt', *LEGACY_WORD) else sheets
     folder = new_folder(source)
     if suffix == '.docx':
         import docx_reader
@@ -72,12 +72,30 @@ def convert_structured(source):
             copy = docx_reader.transitional_copy(source, tmp)  # Strict Open XML files only
             text, flags = office.convert(copy or source, folder)
         return text, folder, flags
-    if suffix not in LEGACY_WORD:
-        text, flags = reader.convert(source, folder)
+    if suffix in ('.doc', '.ppt') and not office.find_libreoffice():
+        import legacy_office
+        try:
+            text, flags = (legacy_office.read_doc if suffix == '.doc' else legacy_office.read_ppt)(source)
+        except Exception:
+            folder.rmdir()
+            raise
         return text, folder, flags
+    if suffix not in (*LEGACY_WORD, '.ppt'):
+        try:
+            text, flags = reader.convert(source, folder)
+        except Exception:
+            if not any(folder.iterdir()):
+                folder.rmdir()
+            raise
+        return text, folder, flags
+    newer = '.pptx' if suffix == '.ppt' else '.docx'
     try:
+        if suffix == '.ppt':  # LibreOffice would open any text file renamed .ppt
+            import legacy_office
+            legacy_office.open_ole(source).close()
         with tempfile.TemporaryDirectory() as tmp:
-            text, flags = office.convert(office.to_docx(source, Path(tmp)), folder)
+            copy = office.to_pptx(source, Path(tmp)) if suffix == '.ppt' else office.to_docx(source, Path(tmp))
+            text, flags = office.convert(copy, folder)
     except Exception:
         if not any(folder.iterdir()):
             folder.rmdir()
@@ -89,7 +107,7 @@ def convert_structured(source):
             if (item['view'] or '').startswith(f'{source.stem}.pdf'):
                 item['view'] = None
     flags.insert(0, {'where': 'File', 'view': view,
-                     'reason': f'read from a .docx copy that LibreOffice made of this {suffix} file; '
+                     'reason': f'read from a {newer} copy that LibreOffice made of this {suffix} file; '
                                'compare anything doubtful with the original'})
     return text, folder, flags
 
@@ -218,7 +236,8 @@ def image_ocr(image):
     global _image_engine
     if _image_engine is None:
         from rapidocr_onnxruntime import RapidOCR
-        _image_engine = RapidOCR()
+        from ocr_guard import bounded_ocr
+        _image_engine = bounded_ocr(RapidOCR())
     result, _ = _image_engine(image)
     return '\n'.join(item[1] for item in (result or []))
 
@@ -261,8 +280,6 @@ def convert_other(source):
     from markitdown import MarkItDown, StreamInfo  # not needed for Office/browser
 
     suffix = source.suffix.casefold()
-    if suffix == '.ppt':
-        raise ValueError('Legacy .ppt files are not supported; save a .pptx copy first.')
     if suffix == '.epub':
         if not zipfile.is_zipfile(source):
             raise ValueError('The EPUB is not a valid ZIP container.')
@@ -346,6 +363,9 @@ def main(argv=None):
             output, folder, flags = convert_file(source, args.ocr_pages, keep_folder=bool(args.vlm_pages))
             places = ', '.join(dict.fromkeys(f['where'] for f in flags)) or 'nothing'
             print(f'Converted: {source.name}\nSaved: {output}\nTo check later: {places}')
+            for item in flags:
+                if item['reason'].startswith('LibreOffice was not found'):
+                    print(f"Note: {item['reason']}")
         except Exception as exc:
             failed += 1
             print(f'Could not convert {source.name}: {exc}')

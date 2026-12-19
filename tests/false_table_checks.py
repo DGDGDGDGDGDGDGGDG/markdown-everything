@@ -9,6 +9,8 @@ import pymupdf
 
 repo = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(repo))
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # for engine_pages
+import engine_pages  # noqa: E402,F401
 import structure
 
 with tempfile.TemporaryDirectory() as directory:

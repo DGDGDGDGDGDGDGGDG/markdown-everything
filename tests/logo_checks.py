@@ -17,6 +17,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import pymupdf
 from PIL import Image, ImageDraw
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # for engine_pages
+import engine_pages  # noqa: E402,F401
 import decorations
 import pdf_pipeline
 import pages

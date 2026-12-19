@@ -10,11 +10,11 @@ import unicodedata
 from html import escape
 from pathlib import Path
 
-import pymupdf
 from markitdown import MarkItDown
 
 sys.path.insert(0, str(Path(__file__).parent))  # bundled Python does not add this
 import cross_check
+import pdfengine
 import structure
 import decorations
 import conversion_metadata
@@ -29,6 +29,11 @@ def native_table_markdown(table):
     return structure.table_markdown(table)
 
 
+def ocr_trail(table):
+    """Notes and source lines read below a scanned table, as plain text after it."""
+    return ''.join('\n\n' + line for line in table.get('trail', []) if line)
+
+
 def ocr_lead(table):
     """Title or caption lines read above a scanned table, as plain text before it."""
     return ''.join(line + '\n\n' for line in table.get('lead', []) if line)
@@ -41,9 +46,9 @@ def on_page(char, page_rect):
     box once the layout library has been imported; an empty box never
     intersects anything, so test its origin point instead of dropping the letter.
     """
-    box = pymupdf.Rect(char['bbox'])
+    box = pdfengine.Rect(char['bbox'])
     if box.is_empty:
-        return page_rect.contains(pymupdf.Point(char['origin']))
+        return page_rect.contains(pdfengine.Point(char['origin']))
     return box.intersects(page_rect)
 
 
@@ -57,11 +62,11 @@ def visible_native_text(page):
     def key(codepoint, origin):
         return codepoint, round(origin[0], 2), round(origin[1], 2)
     visible = {key(c[0], c[2]) for s in traces if s['type'] != 3
-               for c in s['chars'] if pymupdf.Rect(c[3]).intersects(page.rect)}
+               for c in s['chars'] if pdfengine.Rect(c[3]).intersects(page.rect)}
     blocked, extras = set(), []
     for span in traces:
         hidden = span['type'] == 3
-        outside = not pymupdf.Rect(span['bbox']).intersects(page.rect)
+        outside = not pdfengine.Rect(span['bbox']).intersects(page.rect)
         if not hidden and not outside:
             continue
         label = 'Non-painted PDF source text (render mode 3)' if hidden else 'Off-page PDF source text'
@@ -181,7 +186,7 @@ def scan_layer(page, ocr_result):
     wrong number cannot ride in on matching words; the layer is used at all only when its kept lines hold most of
     the OCR's words, so a stray or planted layer falls back to OCR.
     """
-    covered = any((pymupdf.Rect(i['bbox']) & page.rect).get_area() >= .9 * page.rect.get_area() for i in page.get_image_info())
+    covered = any((pdfengine.Rect(i['bbox']) & page.rect).get_area() >= .9 * page.rect.get_area() for i in page.get_image_info())
     if not covered:
         return ''
     rows = ocr_rows(ocr_result)
@@ -336,7 +341,8 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=()):
         if ocr_engine is None and ocr_error is None:
             try:
                 from rapidocr_onnxruntime import RapidOCR
-                ocr_engine = FlipCounting(RapidOCR())
+                from ocr_guard import bounded_ocr
+                ocr_engine = FlipCounting(bounded_ocr(RapidOCR()))
             except Exception as exc:
                 ocr_error = str(exc)
         if ocr_engine is None:
@@ -344,7 +350,7 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=()):
         return ocr_engine
 
     records, markdown, structured = [], [], []
-    with pymupdf.open(source) as document, tempfile.TemporaryDirectory() as tmp:
+    with pdfengine.open(source) as document, tempfile.TemporaryDirectory() as tmp:
         if document.needs_pass:
             raise ValueError('PDF is password protected; supply an unlocked copy.')
         if document.is_repaired:
@@ -395,7 +401,7 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=()):
                     page.set_rotation(90 if direction == (0, -1) else 270)
                     page.remove_rotation()
                     normalized_orientation = True
-            single = pymupdf.open()
+            single = pdfengine.open()
             single.insert_pdf(document, from_page=index, to_page=index)
             page_pdf = Path(tmp) / f'page-{n}.pdf'
             single.save(page_pdf)
@@ -467,7 +473,7 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=()):
                 for widget in widgets:
                     if widget.field_value is not None:
                         state = ''
-                        if widget.field_type == pymupdf.PDF_WIDGET_TYPE_CHECKBOX:
+                        if widget.field_type == pdfengine.PDF_WIDGET_TYPE_CHECKBOX:
                             state = ' [ ] (unchecked)' if str(widget.field_value).casefold() in ('off', 'false', '0', '') else ' [x] (checked)'
                         metadata.append(f'Form field {widget.field_name}: {widget.field_value}{state}')
             except Exception as exc:
@@ -618,8 +624,8 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=()):
             reading_order_alternative = None
             if (table_found or order_disagreement) and not layers and not nonvisible_metadata:
                 try:
-                    import pymupdf4llm
-                    alternative = pymupdf4llm.to_markdown(str(page_pdf), use_ocr=False)
+                    # The page from its own words, with the checked tables set as Markdown.
+                    alternative = structure.page_text(page, [{**t, 'rule': True} for t in tables], markdown=True)[0]
                     if alternative.strip():
                         alternative_name = f'page-{n}-layout-alternative.md'
                         (output / alternative_name).write_text(alternative, encoding='utf-8')
@@ -668,7 +674,7 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=()):
             whole_page_ocr_attempted = False
             if reasons:
                 image_name = f'page-{n}.png'
-                page.get_pixmap(matrix=pymupdf.Matrix(1.5, 1.5), alpha=False).save(str(output / image_name))
+                page.get_pixmap(matrix=pdfengine.Matrix(1.5, 1.5), alpha=False).save(str(output / image_name))
                 if (len(text.split()) < 20 or '\ufffd' in text) and not (vertical_native and not images):
                     whole_page_ocr_attempted = True
                     try:
@@ -681,9 +687,11 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=()):
                             reasons.append("scan's hidden text layer used where it agrees with local OCR; verify against page")
                         ocr_text = '\n'.join(novel_ocr([item[1] for item in (result or [])], content))
                         if found_table and ocr_text.strip():
-                            content += '\n\n[Local OCR, read as a table by columns and rows; verify against page]\n\n' + ocr_lead(found_table) + native_table_markdown(found_table)
+                            content += '\n\n[Local OCR, read as a table by columns and rows; verify against page]\n\n' + ocr_lead(found_table) + native_table_markdown(found_table) + ocr_trail(found_table)
                             reasons.append('scanned table read from OCR boxes by columns and rows; verify headers, merged cells and values'
-                                           + (f'; {found_table["doubtful"]} cells were read with low confidence' if found_table.get('doubtful') else ''))
+                                           + (f'; {found_table["doubtful"]} cells were read with low confidence' if found_table.get('doubtful') else '')
+                                           + ('; headings that span columns are listed above the table, check which column each value is in'
+                                              if found_table.get('loose_headings') else ''))
                         elif ocr_text.strip():
                             chart = ocr_chart_block(result, 'the page', content)
                             if chart:
@@ -698,11 +706,11 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=()):
                 elif images:
                     try:
                         for image_index, info in enumerate(images, 1):
-                            bounds = pymupdf.Rect(info['bbox']) & page.rect
+                            bounds = pdfengine.Rect(info['bbox']) & page.rect
                             if bounds.is_empty or bounds.is_infinite:
                                 continue
                             region = output / f'page-{n}-image-{image_index}.png'
-                            page.get_pixmap(matrix=pymupdf.Matrix(2, 2), clip=bounds, alpha=False).save(str(region))
+                            page.get_pixmap(matrix=pdfengine.Matrix(2, 2), clip=bounds, alpha=False).save(str(region))
                             regions.append({'image': region.name, 'bbox': list(bounds)})
                             result, _ = get_ocr()(str(region))
                             ocr_found += structure.ocr_entries(result, held_text(page, text, 2, (bounds.x0, bounds.y0)))
@@ -719,7 +727,7 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=()):
             if n in forced_ocr and not whole_page_ocr_attempted:
                 if not image_name:
                     image_name = f'page-{n}.png'
-                    page.get_pixmap(matrix=pymupdf.Matrix(1.5, 1.5), alpha=False).save(str(output / image_name))
+                    page.get_pixmap(matrix=pdfengine.Matrix(1.5, 1.5), alpha=False).save(str(output / image_name))
                 try:
                     result, turned = structure.upright_ocr(get_ocr(), str(output / image_name))
                     found_table = structure.ocr_table(result)
@@ -731,7 +739,7 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=()):
                     ocr_text = '\n'.join(novel_ocr([item[1] for item in (result or [])], content))
                     if ocr_text.strip():
                         if found_table:
-                            content += '\n\n[Local OCR of the whole page, on request, read as a table by columns and rows; verify against page]\n\n' + ocr_lead(found_table) + native_table_markdown(found_table)
+                            content += '\n\n[Local OCR of the whole page, on request, read as a table by columns and rows; verify against page]\n\n' + ocr_lead(found_table) + native_table_markdown(found_table) + ocr_trail(found_table)
                         else:
                             content += '\n\n[Local OCR of the whole page, on request; verify against page]\n' + ocr_text
                         reasons.append('Requested OCR read text that the extraction does not have; verify against page')
@@ -786,7 +794,7 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=()):
                 reasons.append('table detected; verify structure and values')
                 if not image_name:
                     image_name = f'page-{n}.png'
-                    page.get_pixmap(matrix=pymupdf.Matrix(1.5, 1.5), alpha=False).save(str(output / image_name))
+                    page.get_pixmap(matrix=pdfengine.Matrix(1.5, 1.5), alpha=False).save(str(output / image_name))
             words_only, columns = structure.page_text(page, tables)
             if nonvisible_metadata or layers:
                 words_only = text
@@ -840,7 +848,7 @@ def main(argv=None):
     vlm.check_options(parser, args)
     try:
         extract_pdf(args.pdf, args.output, ignore_decoration=args.ignore_decoration, ocr_pages=args.ocr_pages)
-    except (ValueError, RuntimeError, pymupdf.FileDataError, pymupdf.EmptyFileError) as exc:
+    except (ValueError, RuntimeError, pdfengine.FileDataError, pdfengine.EmptyFileError) as exc:
         if str(exc).startswith(('unknown decoration ID(s) for this PDF:', 'Invalid page or range')):
             parser.error(str(exc))
         print(f'Could not extract PDF: {exc}', file=sys.stderr)
