@@ -2317,10 +2317,62 @@ def ocr_table(result):
         return found
     # A grid that stacked several printed rows in one cell is not kept: the page is read line by line from its
     # numbers, and left as plain OCR lines when that does not give a table either.
-    return body_table(items, low) if found else None
+    if found:
+        return body_table(items, low)
+    # Boxes that ran a long label and the number beside it together are cut apart and tried once more.
+    cut, low = split_label_numbers(items, low)
+    if cut is None:
+        return None
+    found = grid_table(cut, len(low)) or table_in_page(cut, low)
+    if found and not rows_lost(found):
+        return found
+    return body_table(cut, low)
 
 
 NUMBER = re.compile(r'(?=[^\d]*\d)[\d.,%:;()$+\-\u2013\u2014*]+')
+
+
+def split_label_numbers(items, low):
+    """The boxes with each label-then-numbers box cut in two, and the doubtful set to match; (None, low)
+    when no box is of that kind.
+
+    OCR sometimes reads a long label and the figure in the next column as one box when the gap between them
+    is small. The numbers at the end of a box that begins with words are cut off at their share of its width,
+    so each lands in its own column. The cut result still has to read as a table.
+    """
+    out, new_low, cut = [], set(low), False
+    widths = [(i[2] - i[0]) / len(i[4]) for i in items if NUMBER.fullmatch(i[4]) and len(i[4]) >= 3]
+    digit = median(widths) if widths else None
+    for item in items:
+        x0, y0, x1, y1, text = item
+        # A figure that OCR glued to the last letters of the label ("area2,235") is parted from it.
+        text = re.sub(r'(?<=[A-Za-z]{2})(?=\d[\d.,]*\d$)', ' ', text)
+        words = text.split()
+        tail = len(words)
+        while tail > 1 and NUMBER.fullmatch(words[tail - 1]):
+            tail -= 1
+        if 0 < tail < len(words) and not NUMBER.fullmatch(words[0]):
+            head = ' '.join(words[:tail])
+            numbers = ' '.join(words[tail:])
+            scale = digit or (x1 - x0) / len(text)
+            # The figures keep the width that figures have elsewhere on the page and sit against the right edge;
+            # the label ends clear of them, so a column's stretch does not run into the next.
+            start = max(x0 + 1, x1 - len(numbers) * scale)
+            parts, at = [], 0
+            for word in words[tail:]:
+                at = numbers.index(word, at)
+                width = (x1 - start) / len(numbers)
+                parts.append((start + at * width, y0, start + (at + len(word)) * width, y1, word))
+                at += len(word)
+            parts.insert(0, (x0, y0, max(x0 + 1, min(x1 - len(numbers) * scale, start) - (y1 - y0) * .6), y1, head))
+            out.extend(parts)
+            if item in low:
+                new_low.discard(item)
+                new_low.update(parts)
+            cut = True
+        else:
+            out.append(item)
+    return (out if cut else None), new_low
 
 
 def rows_lost(table):
