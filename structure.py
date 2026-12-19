@@ -1835,7 +1835,7 @@ KEEP_AFTER_HYPHEN = {'based', 'making', 'driven', 'specific', 'dependent', 'inde
 
 
 # Prefixes that make one word with the second half, so "in-" / "dependent" is "independent", not a compound.
-PLAIN_PREFIXES = {'in', 'un', 'im', 'il', 'ir', 'dis', 'mis', 're', 'de', 'over', 'under', 'inter', 'sub', 'super', 'trans'}
+PLAIN_PREFIXES = {'cor', 'ac', 'ap', 'in', 'un', 'im', 'il', 'ir', 'dis', 'mis', 're', 'de', 'over', 'under', 'inter', 'sub', 'super', 'trans'}
 
 
 def join_hyphenated(text):
@@ -1846,12 +1846,15 @@ def join_hyphenated(text):
     """
     out = []
     for line in text.split('\n'):
-        if out and line[:1].islower() and out[-1][-1:] == '-' and not out[-1].lstrip().startswith(('|', '#', '-', '*', '>', '<')):
-            tail = re.search(r'([A-Za-z]{2,})-$', out[-1])
+        at = len(out) - 2 if len(out) > 1 and not out[-1].strip() else len(out) - 1  # a blank line may separate them
+        if at >= 0 and line[:1].islower() and out[at][-1:] == '-' and not out[at].lstrip().startswith(('|', '#', '-', '*', '>', '<')):
+            tail = re.search(r'([A-Za-z]{2,})-$', out[at])
             word = line.split(' ', 1)[0]
-            if tail and tail.group(1).casefold() not in KEEP_HYPHEN and '-' not in word \
-                    and (tail.group(1).casefold() in PLAIN_PREFIXES or word.rstrip('.,;:)!?') not in KEEP_AFTER_HYPHEN) and re.fullmatch(r'[a-z]+[.,;:)!?]*', word):
-                out[-1] = out[-1][:-1] + line
+            core = re.match(r'[a-z]+', word).group()
+            if tail and tail.group(1).casefold() not in KEEP_HYPHEN and '-' not in word and re.fullmatch(r'[a-z][A-Za-z0-9]*(?:=\S*|[.,;:)!?]*)', word) \
+                    and (tail.group(1).casefold() in PLAIN_PREFIXES or core not in KEEP_AFTER_HYPHEN):
+                out[at] = out[at][:-1] + line
+                del out[at + 1:]
                 continue
         out.append(line)
     return '\n'.join(out)
