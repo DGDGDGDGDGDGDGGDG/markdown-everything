@@ -9,6 +9,8 @@ from pathlib import Path
 
 import numpy as np
 
+from structure import ocr_weight
+
 OCR_ZOOM = 3.0                 # 216 dpi for a page drawn at 72 points to the inch
 OCR_MAX_PIXELS = 12_000_000    # keeps memory modest on large sheets
 WEAK_READING = 0.9             # mean confidence per letter below which a second reading is tried
@@ -73,6 +75,25 @@ def scaled(result, factor):
     return [([[x * factor, y * factor] for x, y in points], text, score) for points, text, score in result or []]
 
 
+def stronger_reading(result, turned, reader, path):
+    """(result, turned) of the prepared picture at `path`, read again with the medium model when it is installed.
+
+    The medium model reads degraded print better (more facts on weak scans in the project's measurements) but
+    takes several times as long, so it runs only when its model files are present (see ocr_guard.medium_ready).
+    The reading with more confident text wins. Both readings are in the picture's pixels.
+    """
+    import ocr_guard
+    if not ocr_guard.medium_ready():
+        return result, turned
+    try:
+        better, better_turned = reader(ocr_guard.medium_engine(), path)
+    except Exception:  # noqa: BLE001 - the medium model is a bonus: keep the first reading if it cannot run
+        return result, turned
+    if better and ocr_weight(better) > ocr_weight(result):
+        return better, better_turned
+    return result, turned
+
+
 def read_page(engine, page, path, reader, pdfengine):
     """(result, turned) of a whole page, in the coordinates of the review image at `path` (drawn at zoom 1.5).
 
@@ -80,7 +101,6 @@ def read_page(engine, page, path, reader, pdfengine):
     that reading is weak the page as drawn is read too and the one with more confident text wins.
     """
     from PIL import Image
-    from structure import ocr_weight
     zoom = zoom_for(page)
     try:
         import cv2  # noqa: F401
@@ -97,6 +117,7 @@ def read_page(engine, page, path, reader, pdfengine):
         Image.fromarray(prepare(gray)).save(big)
         del gray
         result, turned = reader(engine, big)
+        result, turned = stronger_reading(result, turned, reader, big)
         result = scaled(result, 1.5 / zoom)
         letters = sum(len(t.strip()) for _, t, _ in result)
         if not letters or ocr_weight(result) / letters >= WEAK_READING:  # a blank page is not read twice

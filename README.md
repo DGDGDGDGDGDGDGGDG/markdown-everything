@@ -20,7 +20,7 @@ python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 ~~~
 
-`[ocr]` adds the OCR engine that reads scans and words in pictures (RapidOCR 3.10 with the PP-OCRv6 small models, about 31 MB, bundled in the package; Apache 2.0). A plain `pip install .` leaves it out: everything else still works, and each scan or picture that was not read is marked and flagged.
+`[ocr]` adds the OCR engine that reads scans and words in pictures (RapidOCR 3.10 with the PP-OCRv6 small models, about 31 MB, bundled in the package; Apache 2.0). A plain `pip install .` leaves it out: everything else still works, and each scan or picture that was not read is marked and flagged. For harder scans, an optional larger model (PP-OCRv6 medium, about 140 MB) re-reads each scanned page when its files are present; set `MARKDOWN_OCR_MEDIUM=1` once to download them (`0` turns it off). It is several times slower and, on 33 scanned test pages, found 13 more of 314 facts.
 
 To build a one-file Windows program that needs no Python, see [the guide](docs/guide.md#standalone-windows-program).
 

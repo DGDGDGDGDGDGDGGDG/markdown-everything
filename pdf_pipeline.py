@@ -378,6 +378,7 @@ def sharper_reading(engine, page, path):
     try:
         page.get_pixmap(matrix=pdfengine.Matrix(scale, scale), alpha=False).save(big)
         result, turned = structure.upright_ocr(engine, big)
+        result, turned = ocr_prepare.stronger_reading(result, turned, structure.upright_ocr, big)
     finally:
         Path(big).unlink(missing_ok=True)
     return ocr_prepare.scaled(result, 1.5 / scale), turned
