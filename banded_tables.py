@@ -62,10 +62,33 @@ def joined_uprights(upright):
     return lines
 
 
+def cut_at_edges(w, edges):
+    """A word that two cells share, cut where the column rule falls ("5122}{2:1," -> "5122}", "{2:1,").
+
+    The text is cut in proportion to the box; the cut moves to a nearby bracket or comma, where one cell ends and
+    the next begins. A rule that clips a word's end (less than a character in) cuts nothing.
+    """
+    text, width = w[4], w[2] - w[0]
+    if width <= 0 or len(text) < 3:
+        return [w]
+    for e in edges:
+        if w[0] + width * .15 < e < w[2] - width * .15:
+            at = round(len(text) * (e - w[0]) / width)
+            near = [i for i in range(max(1, at - 3), min(len(text), at + 4))
+                    if text[i - 1] in '}]),;' or text[i] in '{[(']
+            at = min(near, key=lambda i: abs(i - at)) if near else at
+            if 0 < at < len(text):
+                left, right = text[:at], text[at:]
+                return cut_at_edges((w[0], w[1], e, w[3], left, *w[5:]), edges) + \
+                    cut_at_edges((e, w[1], w[2], w[3], right, *w[5:]), edges)
+    return [w]
+
+
 def cells_of(items, edges, height):
-    """One row of cells from the words of a line: a run wider than one column is repeated over its columns."""
+    """One row of cells from the words of a line: a word on a column rule is cut there."""
     row = [[] for _ in range(len(edges) + 1)]
-    for w in sorted(items, key=lambda w: w[0]):
+    pieces_ = [part for w in items for part in cut_at_edges(w, edges)]
+    for w in sorted(pieces_, key=lambda w: w[0]):
         row[sum(w[0] + (w[2] - w[0]) / 2 > e for e in edges)].append(w)
     return [structure.clean(' '.join(w[4] for w in cell)) for cell in row]
 
@@ -149,14 +172,23 @@ def ruled_columns(page, placed, upright, flat):
         rows = []
         for group in grouped:
             parts = [one_row(l) for l in group]
-            if len(cuts) > 1 and len(parts) > 1 and sum(bool(p[0]) for p in parts) == 1:
+            if len(cuts) > 1 and len(parts) > 1 and sum(bool(p[0]) for p in parts) == 1 and one_row_each([p for p in parts if any(p[1:])]):
+                label = next(p[0] for p in parts if p[0])
+                rows += [[label, *p[1:]] for p in parts if any(p[1:])]  # a label over several figure rows: one row per line, label repeated
+            elif len(cuts) > 1 and len(parts) > 1 and sum(bool(p[0]) for p in parts) == 1:
                 rows.append([structure.clean(' '.join(p[i] for p in parts if p[i])) for i in range(len(parts[0]))])
             else:
                 rows += parts
         # a line with nothing in the first column continues the cell above it
         merged = []
         for row in rows:
-            if merged and not row[0] and any(row[1:]):
+            before = merged[-1] if merged else None
+            if before and not row[0] and before[0] and sum(bool(c) for c in row[1:]) >= 2 \
+                    and sum(bool(c) for c in row[1:]) == sum(bool(c) for c in before[1:]) \
+                    and all(re.search(r'\d', c) for c in row[1:] if c):
+                # a second printed line that fills the same columns with figures is another row under the same label
+                merged.append([before[0], *row[1:]])
+            elif merged and not row[0] and any(row[1:]):
                 merged[-1] = [structure.clean(' '.join(p for p in (a, b) if p)) for a, b in zip(merged[-1], row)]
             else:
                 merged.append(row)
@@ -172,6 +204,12 @@ def ruled_columns(page, placed, upright, flat):
         found.append({'header': header, 'rows': rows, 'bbox': list(region), 'words': {w[5:8] for w in inside},
                       'covered': False, 'fractions': 0, 'rule': True})
     return found
+
+
+def one_row_each(parts):
+    """True when every printed line fills the same columns beyond the first, each cell with a figure: separate rows, not one wrapped cell."""
+    filled = [sum(bool(c) for c in p[1:]) for p in parts]
+    return len(parts) > 1 and filled[0] >= 2 and len(set(filled)) == 1 and all(re.search(r'\d', c) for p in parts for c in p[1:] if c)
 
 
 def zebra_tables(page, placed, fills, drawings):

@@ -1,6 +1,10 @@
 # Project status
 
-Updated: 19 December 2026, whole-line equation fixes (PR 30 figures corrected, caption and Adam leftovers).
+Updated: 19 December 2026, table output quality and current OCR-off figures.
+
+## Table output quality beyond the score (19 December 2026)
+
+Review of PRs 36 and 37 found that the table scorer only checks that cells sit in order on a row. New `tests/table_quality.py` (report only; scores are computed as before) counts per table: empty and sparse rows, words cut over two cells, cells with an unclosed brace, and cells holding two or more figures where the column has one. Fixes, none tied to a page: a heading of three or more printed lines in a grid whose body came back from one tall cell is read from its words into one heading row (`structure.rebuilt_heading`; a label over several columns is written in the columns it reaches, so some spanning labels cover only part of their columns); a word that two cells share is cut at the column rule at a bracket or comma (`banded_tables.cut_at_edges`); a label over two printed lines of figures gives two rows with the label repeated instead of one cell holding both; the review note "figure rows rebuilt" is added only when the page text actually changed. Check: `tests/table_fault_checks.py` (fails without the changes). OCR off, before to after: set 3 87/140 and set 4 483/560 and set 5 212/414 unchanged; set 6 380 to 381 of 612 (table 124 to 125). Table-quality counts: set 6 split words 3 to 0, merged cells 7 to 5, sparse rows 16 to 11; sets 3 to 5 unchanged (empty rows 4, sparse 28, merged 5). Born-digital headline 712/754, set 6 born-digital 320/371. Not fixed: a heading row that swallows the first body row (one set 6 translation table), sparse rows on set 4 slide and budget tables. The set 6 table counts are on a development set; heldout7 and eq-fresh were not run.
 
 ## Formula and fraction test set (19 December 2026)
 
