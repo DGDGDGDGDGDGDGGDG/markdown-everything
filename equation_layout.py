@@ -631,6 +631,57 @@ def unsure(text, line, pool, size, base, x0, x1, inline=False):
                and not c.text.isspace() for c in pool)
 
 
+BAD_GLYPH = re.compile(r'[\x00-\x1f\ufdd0-\ufdef\ufff0-\uffff\ue000-\uf8ff]')
+TRAILING = re.compile(r'[=<>≤≥≈≠∝≡←→⇒⇔∈∼~≃≅≪≫+×·±∓/⁄:]$')
+BIG = re.compile(r'[∑∏∫√‖]|/')
+
+
+def balanced(text):
+    """Round and square brackets pair up (half-open intervals such as [0,1) are allowed)."""
+    depth = 0
+    for c in text:
+        depth += c in '([' and 1 or c in ')]' and -1 or 0
+        if depth < 0:
+            return False
+    return depth == 0
+
+
+def unsafe_line(text, inline=False):
+    """True for a line that is certainly not a whole, correct formula: better to write nothing than a wrong line.
+
+    Replacement or unmapped glyphs, a line that ends on a relation or an operator (its right side was lost), brackets
+    that do not pair, a line that starts on a fragment (a closing bracket, a script, an operator; a displayed line may
+    start on a relation or a minus, it continues the line above), a lone root or other fragment with no relation,
+    and for a formula found inside prose: no left or right side, or a comma before the first relation (prose joined in).
+    """
+    t = text.strip()
+    if not t or BAD_GLYPH.search(t):
+        return True
+    if TRAILING.search(t) or inline and t[-1] in ',;' or re.search(r'(?<![\^_{])[−\-]$', t):
+        return True
+    if not balanced(re.sub(r'[_^]\{[^{}]*\}', lambda m: re.sub(r'[^()\[\]]', '', m.group(0)), t)):
+        return True
+    if re.match(r'[)\]}^_,;:+×·/⁄≠≈<>≤≥∈∝≡∼]', t) or (inline and re.match(r'[=−\-←→]', t)):
+        return True
+    has_relation = any(c in RELATIONS for c in t)
+    if not has_relation and not re.search(r'[∑∏∫‖/]|lim|max|min|\(|\[', t) and len(plain(t)) <= 6:
+        return True  # a lone root or a lone letter with scripts
+    if inline:
+        first = min((i for i, c in enumerate(t) if c in RELATIONS), default=None)
+        if first is None:
+            return not BIG.search(t)
+        depth, left = 0, t[:first]
+        if re.fullmatch(r'\w(?:_\{?\w+\}?)?(?:,\w(?:_\{?\w+\}?)?)+', left):
+            left = ''  # a list of variables with subscripts: β_1,β_2∈[0,1)
+        for c in left:
+            depth += c in '([{' and 1 or c in ')]}' and -1 or 0
+            if c in ',;' and depth == 0:
+                return True
+        if not t[:first].strip('_^{}') or not t[first + 1:].strip():
+            return True
+    return False
+
+
 def equation_text(page):
     """Whole lines of the page's displayed equations: [(top of the line, text)], in reading order of the page."""
     chars = page_chars(page)
@@ -694,7 +745,7 @@ def equation_text(page):
             if not any(c.piece for c in segment) and re.search(r'[A-Za-z]{4,}', re.sub('|'.join(sorted(FUNCTIONS, key=len, reverse=True)), ' ', text)):
                 continue  # no fraction, root or big sign in it, and words: running text, not a formula
             joined = joined_statements(text)
-            if unsure(re.sub(r' (?:and|or) ', ' ', joined) if joined != text else text, line, pool, size, base, x0, x1):
+            if unsure(re.sub(r' (?:and|or) ', ' ', joined) if joined != text else text, line, pool, size, base, x0, x1) or unsafe_line(joined):
                 continue
             result.append((base, joined))
     for base, run in inline:
@@ -710,7 +761,8 @@ def equation_text(page):
             continue  # a tall bracket round part of the formula was left out of the characters: the line would lose it
         if len(plain(text)) < 4 or re.match(r'[|‖]?[/=+\-−×·∈<>≤≥≈∼~→←≃≳≲≡≅≪≫∝]', text) or text[-1:] in '=+-×·,':
             continue
-        if sum(text.count(c) for c in '([') != sum(text.count(c) for c in ')]') or unsure(text, line, pool, size, base, run[0].x0, run[-1].x1, inline=True):
+        if sum(text.count(c) for c in '([') != sum(text.count(c) for c in ')]') or unsure(text, line, pool, size, base, run[0].x0, run[-1].x1, inline=True) \
+                or unsafe_line(text, inline=True):
             continue
         result.append((base, text))
     result.sort(key=lambda r: r[0])
