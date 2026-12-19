@@ -18,6 +18,7 @@ import figure_text
 import ocr_prepare
 import pdfengine
 import structure
+import vector_chart
 import decorations
 import conversion_metadata
 from pages import parse_pages
@@ -892,6 +893,15 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=()):
                     content += '\n\n[Chart labels on this page, sorted by kind; verify against the page]\n' + '\n'.join(chart)
                 if charts:
                     reasons.append(CHART_REASON)
+                try:
+                    drawn = vector_chart.read(page)
+                except Exception as exc:
+                    drawn = []
+                    reasons.append(f'Could not read chart values from the drawing: {exc}')
+                for block in drawn:
+                    content += '\n\n' + '\n'.join(block)
+                if drawn:
+                    reasons.append('chart values read from vector shapes and axis scale; verify against the page')
             if not (hidden_text or layers):
                 content = add_figure_text(page, n, output, content, tables, reasons, regions, get_ocr)
             for table in tables:
