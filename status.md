@@ -296,3 +296,8 @@ Before publication (18 December 2026): course codes, coursework file names, a lo
 - Full local run of tests/run_checks.py under an 8 GB cap: 45/45 scripts passed. Hosted tests are switched off in the workflow, so this is the only full run.
 - Installed: script and package copies now match these modules (backup under backups/legacy-office-20261219 in the install folder). The package copy had lagged behind earlier changes (PDF, structure and OCR-guard modules); it is now in step. Installed CLI converted a .doc, .ppt, .xls and .csv. README and ROADMAP reviewed: no further change.
 - ROADMAP reviewed: no further change for the install note.
+
+## Reading order and line joins (19 Dec 2026)
+- Fixed: columns that sit between full-width bands (title above, caption below) were read line by line across; each column section is now read one column after the other. Words broken at a line end ("consoli-" / "dation") are joined, keeping compound hyphens ("self-" / "contained"). Constructed tests: tests/reading_order_checks.py.
+- Held-out sets scored once before and once after (not tuned against): set 3 95/140 -> 95/140, set 4 397/560 -> 402/560, set 5 252/414 -> 244/414. The set 5 drop is eight facts that were written as raw line text ending in a hyphen ("...combi-"); the output now has the whole word, so those facts no longer match literally. No gains on set 5.
+- Open: right-to-left line splitting (English-only test pages for now), lists and headings are not marked up as Markdown.

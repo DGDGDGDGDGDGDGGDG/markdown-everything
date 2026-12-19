@@ -789,6 +789,7 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=()):
             positioned = [empty_set(line) for line in positioned]
             fractions = [empty_set(line) for line in fractions]
             operators = [empty_set(line) for line in operators]
+            content = structure.join_hyphenated(content)
             markdown.append(f'## Page {n}\n\n{content}')
             if tables and not table_found:
                 reasons.append('table detected; verify structure and values')

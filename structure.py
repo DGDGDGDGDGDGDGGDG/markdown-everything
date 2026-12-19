@@ -1385,14 +1385,47 @@ def reading_order(boxes):
             return [b for part in parts for b in order(part)]
         cuts = gaps(group, 1, 3, 1)
         if cuts:  # peel off the top band (such as a title), then look for columns again
-            top = [b for b in group if b[1] < cuts[0]]
-            return order_band(top) + order([b for b in group if b[1] >= cuts[0]])
+            bands = [[b for b in group if (cuts[i - 1] if i else -1e9) <= b[1] < (cuts[i] if i < len(cuts) else 1e9)]
+                     for i in range(len(cuts) + 1)]
+            bands = [band for band in bands if band]
+            top, used = bands[0], 1
+            if gaps(top, 0, 2, 10):
+                # Lines of one column section are separate bands; keep the whole section together so its
+                # columns are read one after the other and not line by line across.
+                while used < len(bands) and gaps([b for band in bands[:used + 1] for b in band], 0, 2, 10):
+                    used += 1
+                top = [b for band in bands[:used] for b in band]
+            rest = [b for band in bands[used:] for b in band]
+            return (order(top) if gaps(top, 0, 2, 10) else order_band(top)) + order(rest)
         return order_band(group)
 
     def order_band(group):
         return sorted(group, key=lambda b: (round(b[1] / 6), b[0]))
 
     return [b[4] for b in order(list(boxes))], columns
+
+
+KEEP_HYPHEN = {'self', 'non', 'semi', 'anti', 'multi', 'co', 'ex', 'pre', 'post', 'well', 'half', 'cross', 'all', 'high', 'low',
+               'long', 'short', 'large', 'small', 'real', 'time', 'data', 'single', 'double', 'open', 'closed', 'first', 'second',
+               'third', 'least', 'two', 'three', 'four', 'five', 'one'}
+
+
+def join_hyphenated(text):
+    """Join a word the page broke at the end of a line ("consoli-" / "dation") back into one word.
+
+    Only a lowercase continuation after letters and a hyphen is joined. A hyphen that belongs to a compound
+    ("self-" / "contained", "state-" / "of-the-art") is kept, and table rows, headings and list items are left alone.
+    """
+    out = []
+    for line in text.split('\n'):
+        if out and line[:1].islower() and out[-1][-1:] == '-' and not out[-1].lstrip().startswith(('|', '#', '-', '*', '>', '<')):
+            tail = re.search(r'([A-Za-z]{2,})-$', out[-1])
+            word = line.split(' ', 1)[0]
+            if tail and tail.group(1).casefold() not in KEEP_HYPHEN and '-' not in word and re.fullmatch(r'[a-z]+[.,;:)!?]*', word):
+                out[-1] = out[-1][:-1] + line
+                continue
+        out.append(line)
+    return '\n'.join(out)
 
 
 def clean(text):
