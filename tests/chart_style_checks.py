@@ -50,4 +50,31 @@ assert '10^3, 10^2, 10^1' in labels and 'Value labels' not in labels, labels
 assert drawn('noticks') == ''
 labels = '\n'.join('\n'.join(c) for c in structure.chart_labels(page('noticks')))
 assert 'A: 31' in labels and 'B: 57' in labels and 'C: 12' in labels, labels
+
+# A log-scale line chart gets its labels listed (no values), like a bar chart does.
+labels = '\n'.join('\n'.join(c) for c in structure.chart_labels(page('semilogy')))
+assert '10^3, 10^2, 10^1' in labels and '0, 1, 2, 3' in labels, labels
+
+# A table with only a heading row is not left in the body.
+body = 'Sales\n\n| A | B | C |\n| --- | --- | --- |\n\nafter\n\n| X | Y |\n| --- | --- |\n| 1 | 2 |'
+out = structure.drop_empty_tables(body)
+assert '| A | B | C |' not in out and '| X | Y |\n| --- | --- |\n| 1 | 2 |' in out and 'Sales' in out and 'after' in out, out
+
+# On a page with a pie block, OCR lines that pair a percentage with a name are dropped; other OCR lines stay.
+body = ('Title\n\n[Local OCR; verify against page]\n15% Rent\n45% Food\nNote about budgets\n\n[Pie chart read]\n'
+        '- Kind: pie chart\n- Rent: 45%\n- Food: 30%')
+out = structure.drop_pie_ocr_lines(body)
+assert '15% Rent' not in out and '45% Food' not in out and 'Note about budgets' in out and '- Rent: 45%' in out, out
+assert structure.drop_pie_ocr_lines('x\n\n[Local OCR; verify against page]\n15% Rent') == 'x\n\n[Local OCR; verify against page]\n15% Rent'
+# End to end: no heading-only table in the converted text of the no-tick bar chart and the log chart.
+import shutil, tempfile  # noqa: E402
+import convert  # noqa: E402
+with tempfile.TemporaryDirectory() as tmp:
+    for name in ('noticks', 'semilogy'):
+        source = Path(tmp) / f'chart_{name}.pdf'
+        shutil.copy(DATA / source.name, source)
+        output, _, _ = convert.convert_file(source)
+        text = output.read_text(encoding='utf-8')
+        assert '| --- |' not in text, (name, text)
+        assert 'Chart labels on this page' in text, (name, text)
 print('chart style checks passed')

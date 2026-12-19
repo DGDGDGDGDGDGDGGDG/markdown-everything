@@ -22,15 +22,15 @@ Do not make a model a default conversion step. OCR confidence measures text reco
 
 ## PDF accuracy (current focus)
 
-The held-out real-page scorer (`tests/heldout_score.py`, pages kept in ignored `tmp/`) is the measure. Score of main with PRs 12 to 17 together, OCR extra installed, one run per set (19 December 2026):
+The held-out real-page scorer (`tests/heldout_score.py`, pages kept in ignored `tmp/`) is the measure. Score of main with PRs 12 to 23 together, OCR extra installed, one run per set (19 December 2026):
 
 | Set | Facts found | Notes |
 | --- | --- | --- |
 | 1 | 184/222 (83%) | course pages; tuned; older run |
 | 2 | 250/271 (92%) | course pages; tuned; older run (untouched score before tuning was 89%) |
 | 3 | 111/140 (79%) | papers, a report, scans; tuned |
-| 4 | 460/560 (82%) | slides, papers, forms; tuned (PR 13 fixed a slide table from it) |
-| 5 | 329/414 (79%) | tuned |
+| 4 | 464/560 (83%) | slides, papers, forms; tuned (PR 13 fixed a slide table from it) |
+| 5 | 331/414 (80%) | tuned |
 | 6 | not scored | frozen: score once, never tune |
 
 Sets 3, 4 and 5 together: 906/1114 (81%; set 3 111/140, set 4 464/560, set 5 331/414), no miss on an unflagged page. Every scored set has been used for fixes, so none of these figures is an estimate for new documents. The figures for sets 1 and 2 are from earlier code. Without the OCR extra scans and pictures stay unread (the 83 missed table facts quoted for PR 13 were measured that way); with it, the three sets miss 0, 18 and 7 table facts.
@@ -45,7 +45,7 @@ Focus is born-digital pages (a text layer or vector drawing in the file); scan a
 2. **done** (PR 19, see status.md, 19 December 2026 text-layer repair) Text-layer quality checks: garbled or wrong-encoding layers (private-use glyphs, `(cid:N)` codes, mojibake) routed to a second reader or to OCR; ligatures, small caps and accented letters without a Unicode map.
 3. **open** Per-block consensus between the three text readers (pdfplumber, pdfminer, pypdfium2) instead of one reading per page; word and line merging.
 4. **partial** Vector-graphics analysis for tables, rules and chart axes so structure is found without OCR. Done: word tables between rules, spanning and multi-line headings, row groups, merged grid headings, chart values from ticks and shapes. Open: tables with vertical rules and one horizontal rule, zebra-only tables without any line, footnote rows of a table kept apart, charts without tick marks.
-5. **partial** Chart and figure panels. Done: bar, stacked, line and scatter values read from vector shapes and tick marks (`vector_chart.py`);  side-by-side panels are split, labels go to the nearest panel, same-size neighbours are not glued (checked on one real set 4 page and constructed pages). Open: pie charts, log scales, diverging bars and charts without tick marks are not read for values, panels without a drawn cluster of real weight (under 12 objects) are not split, stacked panels were not tried on a real page, and outlined figures cost one OCR pass plus turned passes when sideways text is suspected.
+5. **partial** Chart and figure panels. Done: bar, stacked, line and scatter values read from vector shapes and tick marks (`vector_chart.py`);  side-by-side panels are split, labels go to the nearest panel, same-size neighbours are not glued (checked on one real set 4 page and constructed pages); letters drawn as paths (square roots, delta) and value labels far from their category names are put back, hyphen-wrapped and cut OCR labels are repaired. Open: pie charts, log scales, diverging bars and charts without tick marks are not read for values, panels without a drawn cluster of real weight (under 12 objects) are not split, stacked panels were not tried on a real page, and outlined figures cost one OCR pass plus turned passes when sideways text is suspected.
 6. **partial** Formulas and fractions: the Higgs, LIGO and LoRA pages, batch-norm hats, fonts without Unicode maps (`(cid:N)` codes), long expressions, fractions in exponents, deeper nesting, big brackets, and fractions that are words or in scans.
 7. **partial** Weak-scan OCR (scans are not the current focus). Done (PR 16): a scan read weakly by the small model is read again with the medium model when its files are present; the medium model is opt-in (`MARKDOWN_OCR_MEDIUM=1` downloads it, `0` turns it off). Left: low-contrast, tilted or noisy scans, a lighter gate for the medium model, escalation in image-region OCR, deskew.
 8. **open** Degraded scans: upside-down or mixed-orientation scans read line by line, OCR noise, column headings not placed over their columns, sparse values landing in a neighbouring column.
@@ -100,4 +100,4 @@ Scope review decisions to the uploaded document and record them with its output.
 
 ## Portfolio presentation
 
-Describe implemented behavior and measured results separately. The current deliverable is an installable local Python CLI with structured extraction, review flags and explicit approval of repeated margin-image exclusions, plus optional local VLM review and Markdown merging. It is not a hosted service or an automatic semantic logo classifier. Do not claim quantified accuracy or token reductions until evaluation supports them; the held-out score above is the only independent figure and is a small, single-author measurement.
+Describe implemented behavior and measured results separately. The current deliverable is an installable local Python CLI with structured extraction, review flags and explicit approval of repeated margin-image exclusions, plus optional local VLM review and Markdown merging. It is not a hosted service or an automatic semantic logo classifier. Do not claim quantified accuracy or token reductions until evaluation supports them; the held-out scores above are all from sets that were used for fixes, so none is an independent estimate; set 6 is the frozen unscored set, and any measurement is small and single-author.

@@ -71,7 +71,7 @@ def fix_text(text):
         text = PRIVATE.sub(lambda m: symbol_char(ord(m.group())) or m.group(), text)
     if MOJIBAKE.search(text):
         text = MOJIBAKE.sub(lambda m: unmojibake(m.group()), text)
-    return text
+    return text.replace('\u223c=', '\u2245')  # LaTeX draws \\cong as a tilde and an equals sign
 
 
 def repair_chars(result):

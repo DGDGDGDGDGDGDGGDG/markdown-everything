@@ -258,7 +258,10 @@ def add_figure_text(page, n, output, content, tables, reasons, regions, get_ocr)
             result, _ = get_ocr()(str(region))
             lines = figure_text.ocr_labels(result)
             if figure_text.wants_turned_reads(result):
-                lines += figure_text.sideways_labels(get_ocr(), str(region), lines)
+                turned = figure_text.sideways_labels(get_ocr(), str(region), lines)
+                lines = [l for l in lines if not any(re.sub(r'\W', '', t).lower().startswith(re.sub(r'\W', '', l).lower())
+                                                     and len(re.sub(r'\W', '', l)) >= 6 and l != t for t in turned)]  # a cut title
+                lines += turned
             lines = novel_labels(lines, content)
             if len(lines) >= 2:
                 regions.append({'image': region.name, 'bbox': list(clip)})
@@ -928,6 +931,7 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=()):
                     reasons.append('chart values read from vector shapes and axis scale; verify against the page')
             if not (hidden_text or layers):
                 content = add_figure_text(page, n, output, content, tables, reasons, regions, get_ocr)
+            content = structure.drop_pie_ocr_lines(structure.drop_empty_tables(content))
             for table in tables:
                 native_table = native_table_markdown(table)
                 data_rows = native_table.splitlines()[2:]
@@ -947,7 +951,7 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=()):
             cases = [empty_set(line) for line in cases]
             equations = [empty_set(line) for line in equations]
             whole_equations = [empty_set(line) for line in whole_equations]
-            content = structure.join_hyphenated(content)
+            content = structure.join_hyphenated(textlayer.fix_text(content))
             markdown.append(f'## Page {n}\n\n{content}')
             if tables and not table_found:
                 reasons.append('table detected; verify structure and values')
