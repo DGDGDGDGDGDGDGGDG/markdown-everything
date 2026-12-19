@@ -1,6 +1,14 @@
 # Project status
 
-Updated: 19 December 2026, two-column pages read column by column.
+Updated: 19 December 2026, review fixes for charts and tables.
+
+## Review fixes for charts and tables, text-layer repair note, one score for PRs 19 to 21 (19 December 2026)
+
+PR 19 (`textlayer.py`): damaged text layers are repaired before reading: symbol-font codes, `(cid:N)` codes and mojibake mapped back to letters, doubled lines from overprinted text collapsed, and words that stay unreadable sent to a second reader or OCR. `tests/text_layer_checks.py` fails without it. ROADMAP item 2 is marked done.
+
+Fixes found in review of PRs 20 and 21, each with a constructed page that fails without the fix: (1) bar charts on a cut-off axis whose lowest tick is the axis line (ticks 50 to 80, bars 72, 81, 64) were written as lengths (22, 31, 14); the axis line now counts as a bar base. (2) `merged_header` no longer takes the first body row into the heading when the table has a blank top-left corner above row labels (Python, Java over Typing, Dynamic, Static). (3) Horizontal bar charts were written twice, the second copy dropping a bar; the second reader now skips a chart already read, a bar with no readable name makes the first reader step aside instead of writing "None", and the width test in `bars_across` had a bracket bug that made the result depend on page position. (4) Histogram values come out left to right on a numeric axis, and a printed axis multiplier such as 1e7 is noted beside the values (the values are not multiplied). CI: the test workflow now cancels a running test only for pull requests, so a merge to main no longer cancels main's own run.
+
+Score of main with PRs 19, 20 and 21 together, OCR extra installed, sets 3, 4 and 5 (all tuned; set 6 frozen, not run): set 3 111/140, set 4 464/560, set 5 331/414, 906/1114 (81%), no miss on an unflagged page. Classes: set 4 chart 48/51, table 133/149, formula 30/62; set 5 table 107/113, chart 14/19. The chart code reads values only on constructed pages in these sets; real-set gains come from table fixes. ROADMAP reviewed.
 
 ## Medium OCR model for weak scans, and doc fixes (19 December 2026)
 

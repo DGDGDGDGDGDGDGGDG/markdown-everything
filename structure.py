@@ -2407,6 +2407,8 @@ def merged_header(rows):
     first, second = rows[0], rows[1]
     if not any(c == '' for c in first) or len(first) != len(second):
         return rows
+    if first[0] == '' and second[0]:
+        return rows  # a blank top-left corner above row labels: the second row is data, not heading
     heading, parent = [], ''
     for top, low in zip(first, second):
         if top and low:

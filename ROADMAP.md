@@ -33,7 +33,7 @@ The held-out real-page scorer (`tests/heldout_score.py`, pages kept in ignored `
 | 5 | 329/414 (79%) | tuned |
 | 6 | not scored | frozen: score once, never tune |
 
-Sets 3, 4 and 5 together: 900/1114 (81%), no miss on an unflagged page. Every scored set has been used for fixes, so none of these figures is an estimate for new documents. The figures for sets 1 and 2 are from earlier code. Without the OCR extra scans and pictures stay unread (the 83 missed table facts quoted for PR 13 were measured that way); with it, the three sets miss 0, 18 and 7 table facts.
+Sets 3, 4 and 5 together: 906/1114 (81%; set 3 111/140, set 4 464/560, set 5 331/414), no miss on an unflagged page. Every scored set has been used for fixes, so none of these figures is an estimate for new documents. The figures for sets 1 and 2 are from earlier code. Without the OCR extra scans and pictures stay unread (the 83 missed table facts quoted for PR 13 were measured that way); with it, the three sets miss 0, 18 and 7 table facts.
 
 Weakest classes in the latest run: formulas and fractions (set 4 formula 30/62, fraction 1/7; set 5 formula 4/12; set 3 formula 14/20), set 5 forms (11/21) and charts (14/19), and prose text on scans (set 3 text 65/86, set 5 text 190/243).
 
@@ -42,7 +42,7 @@ Weakest classes in the latest run: formulas and fractions (set 4 formula 30/62, 
 Focus is born-digital pages (a text layer or vector drawing in the file); scan and OCR items are listed last.
 
 1. **partial** Reading order on born-digital pages. Done: two-column pages with a table, a figure or a centred page number are read column by column (gutter pairs read across: over 100 down to 3 on 14 pages of sets 3 to 5). Open: pages where a table or figure sits inside one column and its labels cross the gutter, three-column pages, side notes, footnotes mixed into columns.
-2. **open** Text-layer quality checks: garbled or wrong-encoding layers (private-use glyphs, `(cid:N)` codes, mojibake) routed to a second reader or to OCR; ligatures, small caps and accented letters without a Unicode map.
+2. **done** (PR 19, see status.md, 19 December 2026 text-layer repair) Text-layer quality checks: garbled or wrong-encoding layers (private-use glyphs, `(cid:N)` codes, mojibake) routed to a second reader or to OCR; ligatures, small caps and accented letters without a Unicode map.
 3. **open** Per-block consensus between the three text readers (pdfplumber, pdfminer, pypdfium2) instead of one reading per page; word and line merging.
 4. **partial** Vector-graphics analysis for tables, rules and chart axes so structure is found without OCR. Done: word tables between rules, spanning and multi-line headings, row groups, merged grid headings, chart values from ticks and shapes. Open: tables with vertical rules and one horizontal rule, zebra-only tables without any line, footnote rows of a table kept apart, charts without tick marks.
 5. **partial** Chart and figure panels. Done: bar, stacked, line and scatter values read from vector shapes and tick marks (`vector_chart.py`);  side-by-side panels are split, labels go to the nearest panel, same-size neighbours are not glued (checked on one real set 4 page and constructed pages). Open: pie charts, log scales, diverging bars and charts without tick marks are not read for values, panels without a drawn cluster of real weight (under 12 objects) are not split, stacked panels were not tried on a real page, and outlined figures cost one OCR pass plus turned passes when sideways text is suspected.
