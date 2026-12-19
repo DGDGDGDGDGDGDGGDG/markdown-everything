@@ -2475,6 +2475,60 @@ def merged_header(rows):
     return [heading] + rows[2:] if all(heading) else rows
 
 
+def first_data_row(rows):
+    """Index of the first row that is data: most cells filled, most of those numbers; None when there is none."""
+    for index, row in enumerate(rows):
+        filled = [c for c in row if c]
+        if len(row) >= 3 and len(filled) * 10 >= len(row) * 6 \
+                and sum(bool(re.fullmatch(r'[-+(]?\d[\d,.]*[%)]?', c)) for c in filled) * 10 >= len(filled) * 6:
+            return index
+    return None
+
+
+def rebuilt_heading(table, rows, used, inside):
+    """A heading of three or more lines, read from its words: one row, each cell holding its column's whole heading.
+
+    Cells cut from a grid split words at column edges ("sex and a" | "ge") and leave a stack of nearly empty rows,
+    one per printed line. Here the heading words are grouped into the phrases a reader sees (a gap wider than a space
+    ends one), and a phrase that spans several columns is written in each: "By sex and age" over "Men 20 years and
+    over". Returns the new rows, or None when the table is not of this kind.
+    """
+    first = first_data_row(rows)
+    if first is None or first < 3 or not rows[first][0]:
+        return None
+    labels = sorted((w for w in inside if w[4] == rows[first][0]), key=lambda w: w[1])
+    body = max(table.rows, key=lambda r: r.bbox[3] - r.bbox[1], default=None)
+    if not labels or body is None or any(index >= len(body.cells) or not body.cells[index] for index in used):
+        return None
+    limit = labels[0][1] - 1
+    columns = [(body.cells[index][0], body.cells[index][2]) for index in used]
+    heading = [w for w in inside if w[3] <= limit + 1 and w[1] < limit and any(
+        columns[0][0] - 3 <= w[0] and w[2] <= columns[-1][1] + 3 for _ in [0])]
+    phrases = []
+    for line in visual_rows(heading):
+        height = max(w[3] - w[1] for w in line)
+        group = [line[0]]
+        for w in line[1:]:
+            if w[0] - group[-1][2] > max(2.5, .7 * height):
+                phrases.append(group)
+                group = []
+            group.append(w)
+        phrases.append(group)
+    result = [''] * len(used)
+    for group in phrases:
+        left, right = min(w[0] for w in group), max(w[2] for w in group)
+        text = clean(' '.join(w[4] for w in group))
+        covered = [c for c, (x0, x1) in enumerate(columns)
+                   if min(right, x1) - max(left, x0) >= .2 * min(right - left, x1 - x0) > 0]
+        if not covered:
+            covered = [min(range(len(columns)), key=lambda c: abs((columns[c][0] + columns[c][1]) / 2 - (left + right) / 2))]
+        for c in covered:
+            result[c] = (result[c] + ' ' + text).strip()
+    if words(' '.join(w[4] for w in heading)) - words(' '.join(result)):
+        return None  # every heading word must be written (a phrase spread over several columns repeats its words)
+    return [result] + rows[first:]
+
+
 def checked_tables(page):
     """Tables whose cells hold exactly the words found inside them; returns (tables, rejected)."""
     drawings = page.get_drawings()
@@ -2531,7 +2585,7 @@ def checked_tables(page):
                         rows[r][k] = written_cell
                         fractions += 1
         good = [t for t in good if t not in overlapping]
-        rows = merged_header(rows)
+        rows = rebuilt_heading(table, rows, used, inside) or merged_header(rows)
         good.append({'header': rows[0], 'rows': rows[1:], 'bbox': list(table.bbox),
                      'words': {w[5:8] for w in inside}, 'covered': False, 'fractions': fractions, 'refilled': refilled,
                      **({'rule': True, 'unstacked': True} if unstacked else {})})

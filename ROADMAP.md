@@ -28,14 +28,16 @@ The held-out real-page scorer (`tests/heldout_score.py`, pages kept in ignored `
 | --- | --- | --- |
 | 1 | 184/222 (83%) | course pages; tuned; older run |
 | 2 | 250/271 (92%) | course pages; tuned; older run (untouched score before tuning was 89%) |
-| 3 | 111/140 (79%) | papers, a report, scans; tuned |
-| 4 | 464/560 (83%) | slides, papers, forms; tuned (PR 13 fixed a slide table from it) |
-| 5 | 331/414 (80%) | tuned |
-| 6 | not scored | frozen: score once, never tune |
+| 3 | 111/140 (79%) | papers, a report, scans; tuned; OCR installed (OCR off 87/140, 19 Dec) |
+| 4 | 464/560 (83%) | slides, papers, forms; tuned; OCR installed (OCR off 483/560, 19 Dec) |
+| 5 | 331/414 (80%) | tuned; OCR installed (OCR off 212/414, 19 Dec) |
+| 6 | 381/612 (62%), OCR off, 19 Dec | scored once at 345/612 (PR 28 era), now a development set; born-digital pages 320/371 (86%); scans unread without OCR |
 
 Sets 3, 4 and 5 together: 906/1114 (81%; set 3 111/140, set 4 464/560, set 5 331/414), no miss on an unflagged page. Every scored set has been used for fixes, so none of these figures is an estimate for new documents. The figures for sets 1 and 2 are from earlier code. Without the OCR extra scans and pictures stay unread (the 83 missed table facts quoted for PR 13 were measured that way); with it, the three sets miss 0, 18 and 7 table facts.
 
 Formula and fraction quick set (formulas are the weakest class): `tmp/heldout-eq/dev` (sets 3 to 5 formula and fraction pages, 102 facts, tuned) and `tmp/heldout-eq/fresh` (7 new arXiv pages, 102 facts, frozen, never tune). Each runs in under a minute with OCR off: `python tests/heldout_score.py tmp/heldout-eq/dev "eq-dev"`. On main, OCR off: dev 74/102 (formula 68/94, fraction 6/8), fresh 52/102 (formula 45/85, fraction 7/17). Fresh is the honest formula figure; the target is to raise it without tuning on it.
+
+Current figures, OCR off, 19 December 2026 (main after PR 37 plus the table-quality change): sets 3 to 5 87/140, 483/560, 212/414; born-digital headline 712/754 (94.4%, tuned sets); set 6 381/612 overall and 320/371 on its born-digital pages (a development set). The table-quality change did not move sets 3 to 5 and raised set 6 by one fact (380 to 381); what it changes is table output the score does not see, counted by `python tests/table_quality.py <set folder>` (report only): on set 6 words cut over two cells 3 to 0, merged cells 7 to 5, sparse rows 16 to 11; sets 3 to 5 unchanged (sparse rows 28, merged cells 5, empty rows 4, mostly one set 4 report with long tables). Open: a first body row read as part of the heading on one set 6 table (translation scores), a header band whose spanning label covers only some of its columns, sparse rows on set 4 slide and budget tables.
 
 Born-digital headline (scans excluded, 754 facts on sets 3 to 5): main after PR 27 scores 690/754 (91.5%) with OCR off; the commit before PR 27 (658be82) scored 669/754 (88.7%) with OCR off and 684/754 (90.7%) with the OCR extra installed. PR 25 joined more line-end hyphen breaks, PR 26 read drawn letters and bar values in figures, PR 27 read displayed equations as whole lines (PR 30 and its follow-up made it write nothing when unsure; figures labelled by OCR installed or not in status.md), and PR 28 made the scorer count a hyphen fact as found when the word was joined (a metric change, not a converter gain; now stricter, see status.md). The table above is older and was measured with OCR installed; it is not updated.
 
