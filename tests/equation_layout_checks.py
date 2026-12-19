@@ -8,7 +8,10 @@ import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import pymupdf  # noqa: E402
 import equation_layout  # noqa: E402
+import engine_pages  # noqa: E402
 import pdf_pipeline  # noqa: E402
 import pdfengine  # noqa: E402
 
@@ -70,6 +73,22 @@ class EquationLayoutChecks(unittest.TestCase):
             text = (Path(tmp) / 'extracted.md').read_text(encoding='utf-8')
         self.assertIn('Displayed equations read as whole lines', text)
         self.assertIn(squash('∏_{t=1}^Tq(x_t|x_{t−1})'), squash(text))
+
+    def built(self, top, bottom):
+        doc = pymupdf.open()
+        page = doc.new_page(width=300, height=200)
+        page.insert_text((100, 90), top, fontsize=11)
+        page.draw_line((96, 94), (96 + 6.2 * len(max(top, bottom, key=len)), 94), width=.6)
+        page.insert_text((100, 106), bottom, fontsize=11)
+        page.insert_text((60, 99), 'y =', fontsize=11)
+        return engine_pages.engine(page)
+
+    def test_a_drawn_fraction_of_letters_is_one_line(self):
+        self.assertEqual([squash(l) for l in equation_layout.equation_text(self.built('ab', 'cd'))], ['y=ab/cd'])
+
+    def test_a_rule_between_words_is_not_a_fraction(self):
+        # a citation or chart label over a rule, with another line under it
+        self.assertEqual(equation_layout.equation_text(self.built('Mauro1995 Summary', 'Guiso Sapienza')), [])
 
 
 if __name__ == '__main__':

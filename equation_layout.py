@@ -184,6 +184,14 @@ def strip_scripts(text):
     return out
 
 
+def wordy(text):
+    """True when a fraction side carries words rather than a formula."""
+    for name in sorted(FUNCTIONS, key=len, reverse=True):
+        text = text.replace(name, ' ')
+    runs = re.findall(r'[A-Za-z]{4,}', text)
+    return any(len(r) >= 6 for r in runs) or len(runs) >= 2
+
+
 def wrapped(text):
     """A fraction side or radicand, in brackets when it has an operator at its top level or several factors."""
     top = strip_scripts(text)
@@ -287,15 +295,17 @@ def read(chars, bars, size, depth=0):
             continue
         high, low = min(c.top for c in top), max(c.bottom for c in bottom)
         inside = [b for b in bars if b is not bar and bar[0] - 2 <= b[0] and b[1] <= bar[1] + 2 and high - .3 * size <= b[2] <= low + .3 * size]
+        upper = [b for b in inside if b[2] < bar[2]]
+        lower = [b for b in inside if b[2] > bar[2]]
+        up = group(read(top, upper, size, depth + 1), size)[1]
+        down = group(read(bottom, lower, size, depth + 1), size)[1]
+        if wordy(up) or wordy(down):
+            continue  # a rule over or under words (a citation, a chart label) is not a fraction
         for c in top + bottom:
             pool.remove(c)
         for b in inside:
             if b in bars:
                 bars.remove(b)
-        upper = [b for b in inside if b[2] < bar[2]]
-        lower = [b for b in inside if b[2] > bar[2]]
-        up = group(read(top, upper, size, depth + 1), size)[1]
-        down = group(read(bottom, lower, size, depth + 1), size)[1]
         axis = bar[2] + .25 * size
         pool.append(Ch(min(bar[0], t0, b0), max(bar[1], t1, b1), min(c.top for c in top), max(c.bottom for c in bottom), axis, size,
                        f'{wrapped(up)}/{wrapped(down)}', True))
@@ -484,7 +494,9 @@ def equation_text(page):
             if prose(line):
                 continue
             text = group(line, size)[1]
-            if len(plain(text)) < 4:
+            if len(plain(text)) < 4 or re.match(r'\d+:', text):
                 continue
+            if not any(c.piece for c in segment) and re.search(r'[A-Za-z]{4,}', re.sub('|'.join(sorted(FUNCTIONS, key=len, reverse=True)), ' ', text)):
+                continue  # no fraction, root or big sign in it, and words: running text, not a formula
             result.append((base, text))
     return [t for _, t in result]
