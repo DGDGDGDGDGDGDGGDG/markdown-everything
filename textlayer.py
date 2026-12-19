@@ -1,0 +1,177 @@
+"""Damaged text layers: private-use symbol codes, mojibake, doubled lines, and unreadable codes.
+
+Some PDFs carry text that extracts as the wrong characters even though the page looks right: a symbol font
+whose codes map to the private-use area (U+F0xx), UTF-8 read as Latin-1 ("cafÃ©"), or codes with no Unicode
+value at all ("(cid:12)", control characters). The functions here repair what a fixed table can repair and
+count what is left, so a page can be flagged. They work on plain strings and on the positioned characters.
+"""
+import re
+from difflib import SequenceMatcher
+
+# Adobe Symbol encoding, as the private-use codes U+F020..U+F0FF of Office documents point at it.
+_SYMBOL_LOW = (' !∀#∃%&∋()∗+,−./0123456789:;<=>?≅ΑΒΧΔΕΦΓΗΙϑΚΛΜΝΟΠΘΡΣΤΥςΩΞΨΖ[∴]⊥_‾αβχδεφγηιϕκλμνοπθρστυϖωξψζ{|}∼')
+_SYMBOL_HIGH = {
+    0xa0: '€', 0xa1: 'ϒ', 0xa2: '′', 0xa3: '≤', 0xa4: '⁄', 0xa5: '∞', 0xa6: 'ƒ', 0xa7: '♣', 0xa8: '♦', 0xa9: '♥',
+    0xaa: '♠', 0xab: '↔', 0xac: '←', 0xad: '↑', 0xae: '→', 0xaf: '↓', 0xb0: '°', 0xb1: '±', 0xb2: '″', 0xb3: '≥',
+    0xb4: '×', 0xb5: '∝', 0xb6: '∂', 0xb7: '•', 0xb8: '÷', 0xb9: '≠', 0xba: '≡', 0xbb: '≈', 0xbc: '…', 0xbf: '↵',
+    0xc0: 'ℵ', 0xc1: 'ℑ', 0xc2: 'ℜ', 0xc3: '℘', 0xc4: '⊗', 0xc5: '⊕', 0xc6: '∅', 0xc7: '∩', 0xc8: '∪', 0xc9: '⊃',
+    0xca: '⊇', 0xcb: '⊄', 0xcc: '⊂', 0xcd: '⊆', 0xce: '∈', 0xcf: '∉', 0xd0: '∠', 0xd1: '∇', 0xd2: '®', 0xd3: '©',
+    0xd4: '™', 0xd5: '∏', 0xd6: '√', 0xd7: '⋅', 0xd8: '¬', 0xd9: '∧', 0xda: '∨', 0xdb: '⇔', 0xdc: '⇐', 0xdd: '⇑',
+    0xde: '⇒', 0xdf: '⇓', 0xe0: '◊', 0xe1: '〈', 0xe5: '∑', 0xf1: '〉', 0xf2: '∫',
+}
+SYMBOL = {0xf000 + 0x20 + i: c for i, c in enumerate(_SYMBOL_LOW)}
+SYMBOL.update({0xf000 + k: v for k, v in _SYMBOL_HIGH.items()})
+WINGDINGS = {0xf0a7: '▪', 0xf0b7: '•', 0xf0d8: '➢', 0xf0fc: '✓', 0xf076: '❖', 0xf0a8: '◻', 0xf0e8: '→',
+             0xf0fb: '✗', 0xf0fe: '☑', 0xf06e: '■', 0xf071: '❑', 0xf0a1: '○', 0xf09f: '•'}
+# With no font to go by, a code both tables know is read as the bullet or tick it is almost always used for.
+_AMBIGUOUS = {code: WINGDINGS[code] for code in WINGDINGS if code in SYMBOL and code != 0xf0b7}
+
+PRIVATE = re.compile(r'[\uf020-\uf0ff]')
+CID = re.compile(r'\(cid:\d+\)', re.IGNORECASE)
+CONTROL = re.compile(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]')
+_CONT = ('\u0080-\u00bf\u0152\u0153\u0160\u0161\u0178\u017d\u017e\u0192\u02c6\u02dc\u2013\u2014\u2018-\u201a'
+         '\u201c-\u201e\u2020-\u2022\u2026\u2030\u2039\u203a\u20ac\u2122')
+MOJIBAKE = re.compile(rf'[\u00c2-\u00f4][{_CONT}]{{1,3}}')
+
+
+def symbol_char(code, font=''):
+    """The character a private-use code stands for in a symbol font, or None. The font's name picks the table."""
+    name = font.casefold()
+    if 'wingding' in name or 'webding' in name:
+        return WINGDINGS.get(code)
+    if 'symbol' in name:
+        return SYMBOL.get(code)
+    return _AMBIGUOUS.get(code) or SYMBOL.get(code)
+
+
+def _bytes(run):
+    try:
+        return b''.join(c.encode('cp1252') if ord(c) > 255 else bytes([ord(c)]) for c in run)
+    except UnicodeEncodeError:
+        return None
+
+
+def unmojibake(run):
+    """A run of UTF-8 bytes shown as Latin-1/cp1252 letters -> the text it was, or the run itself when it was not."""
+    data = _bytes(run)
+    if data is None:
+        return run
+    try:
+        fixed = data.decode('utf-8')
+    except UnicodeDecodeError:
+        return run
+    # Only text in Latin, Greek, Cyrillic or the punctuation and symbol blocks counts; anything else is chance.
+    plausible = all(ord(c) < 0x530 or 0x2000 <= ord(c) <= 0x2bff or 0xfb00 <= ord(c) <= 0xfb06 for c in fixed)
+    return fixed if plausible and len(fixed) < len(run) else run
+
+
+def fix_text(text):
+    """Private-use symbol codes and mojibake in a string, repaired where a table says what they are."""
+    if PRIVATE.search(text):
+        text = PRIVATE.sub(lambda m: symbol_char(ord(m.group())) or m.group(), text)
+    if MOJIBAKE.search(text):
+        text = MOJIBAKE.sub(lambda m: unmojibake(m.group()), text)
+    return text
+
+
+def repair_chars(result):
+    """Merge mojibake runs among positioned characters ((Char, mode, object) triples, in drawing order)."""
+    out, i = [], 0
+    while i < len(result):
+        char = result[i][0]
+        if '\u00c2' <= char.c <= '\u00f4' and len(char.c) == 1:
+            j = i + 1
+            while j < len(result) and j < i + 4 and len(result[j][0].c) == 1 and re.fullmatch(f'[{_CONT}]', result[j][0].c):
+                j += 1
+            for stop in range(j, i + 1, -1):
+                fixed = unmojibake(''.join(r[0].c for r in result[i:stop]))
+                if len(fixed) == 1:
+                    last = result[stop - 1][0]
+                    char.c, char.advance = fixed, char.advance + sum(r[0].advance for r in result[i + 1:stop])
+                    char.x1, char.y1 = max(char.x1, last.x1), max(char.y1, last.y1)
+                    out.append(result[i])
+                    i = stop
+                    break
+            else:
+                out.append(result[i])
+                i += 1
+            continue
+        out.append(result[i])
+        i += 1
+    return out
+
+
+def damage(text):
+    """Counts of what is still unreadable in a text."""
+    return {'cid': len(CID.findall(text)), 'private': len(PRIVATE.findall(text)) + len(re.findall('[\ue000-\uefff]', text)),
+            'control': len(CONTROL.findall(text)), 'replacement': text.count('\ufffd')}
+
+
+def _bad(token):
+    return bool(CID.search(token) or PRIVATE.search(token) or CONTROL.search(token) or '\ufffd' in token)
+
+
+def repair_lines(content, page_text):
+    """Fill damaged words of a reading from the page's own text, where the two agree on the surroundings.
+
+    A damaged word is replaced by the word the page text has in the same place: with its neighbours the same,
+    or, for a word that is part damage and part letters ("(cid:15)-greedy"), the only word of that shape.
+    Nothing is changed when more than one answer fits.
+    """
+    page = page_text.split()
+    lines, changed = content.split('\n'), False
+    for n, line in enumerate(lines):
+        tokens = line.split(' ')
+        if not any(_bad(t) for t in tokens) or line.lstrip().startswith('|'):
+            continue
+        for i, token in enumerate(tokens):
+            if not _bad(token):
+                continue
+            before = tokens[i - 1] if i and tokens[i - 1] and not _bad(tokens[i - 1]) else None
+            after = tokens[i + 1] if i + 1 < len(tokens) and tokens[i + 1] and not _bad(tokens[i + 1]) else None
+            parts = _split_damage(token)
+            shape = re.compile(''.join(r'\S{1,3}' if k % 2 else re.escape(part) for k, part in enumerate(parts)))
+            compound = any(parts[::2])
+            found = set()
+            for j, word in enumerate(page):
+                if _bad(word) or not shape.fullmatch(word):
+                    continue
+                if before is None and after is None and not compound:
+                    continue  # a bare damaged word needs a neighbour to say which word it was
+                if (before is None or (j and page[j - 1] == before)) and (after is None or (j + 1 < len(page) and page[j + 1] == after)):
+                    found.add(word)
+                elif compound and before is None and after is None:
+                    found.add(word)
+            if len(found) == 1:
+                tokens[i] = found.pop()
+                changed = True
+        lines[n] = ' '.join(tokens)
+    return '\n'.join(lines) if changed else content
+
+
+def _split_damage(token):
+    """The token cut at its damaged parts: letters, then a '' where the damage was, and so on."""
+    parts, last = [], 0
+    for m in re.finditer(r'\(cid:\d+\)|[\uf020-\uf0ff\ue000-\uefff\ufffd\x00-\x08\x0b\x0c\x0e-\x1f\x7f]', token, re.IGNORECASE):
+        parts += [token[last:m.start()], '']
+        last = m.end()
+    return parts + [token[last:]]
+
+
+def drop_doubled_lines(content, page_text):
+    """A line the reading repeats directly more often than the page text has it (text drawn twice for a bold look)."""
+    def squash(s):
+        return ' '.join(s.split())
+
+    held = {}
+    for line in page_text.splitlines():
+        held[squash(line)] = held.get(squash(line), 0) + 1
+    out, last, run = [], None, 0
+    for line in content.split('\n'):
+        key = squash(line)
+        run = run + 1 if key and key == last else 1
+        last = key
+        if run > max(held.get(key, 0), 1) and held.get(key, 0) >= 1 and len(key) >= 8 and not key.startswith('|'):
+            continue
+        out.append(line)
+    return '\n'.join(out)

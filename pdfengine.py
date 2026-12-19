@@ -21,6 +21,7 @@ from pdfminer.utils import decode_text
 from PIL import Image
 
 import pdftext
+import textlayer
 from pdfgeometry import Matrix, Point, Rect
 
 TEXT_FONT_SUPERSCRIPT = 1
@@ -441,6 +442,8 @@ class Page:
                 value = '\0'  # a big bracket, known by its code alone
             else:
                 value = LIGATURES.get(code) or (chr(code) if code not in (0, 0xfffe, 0xffff) and code <= 0x10ffff else '\ufffd')
+                if 0xf020 <= code <= 0xf0ff:  # a symbol font's code, shifted into the private-use area
+                    value = textlayer.symbol_char(code, font[0]) or value
             raw.FPDFText_GetCharOrigin(textpage, i, x, y)
             raw.FPDFText_GetMatrix(textpage, i, matrix)
             scale_x, scale_y = math.hypot(matrix.a, matrix.b), math.hypot(matrix.c, matrix.d)
@@ -496,7 +499,7 @@ class Page:
                                     wmode)
                 char.object = order.get(address, -1)
                 result.append((char, mode, char.object))
-        return result, set(objects)
+        return textlayer.repair_chars(result), set(objects)
 
     def _describe(self, obj, fonts, hidden):
         if hidden and _layer(obj) in hidden:
