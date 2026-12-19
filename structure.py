@@ -2492,7 +2492,35 @@ def checked_tables(page):
         if all((rect + (-3, -3, 3, 3)).contains(pdfengine.Rect(t['bbox'])) for t in overlapping):
             good = [t for t in good if t not in overlapping]
             good.append(table)
+    for table in good:
+        table_notes_out(table, placed)
+    # Tables marked only by vertical rules with one horizontal rule, or by shaded alternate rows.
+    from banded_tables import banded_tables
+    for table in banded_tables(page, placed, drawings):
+        rect = pdfengine.Rect(table['bbox'])
+        if not any(rect.intersects(pdfengine.Rect(t['bbox'])) for t in good):
+            good.append(table)
     return good, rejected
+
+
+def table_notes_out(table, placed):
+    """A last row holding only a sentence in its first cell is a note under the table, not a row: it goes back to the page text."""
+    rows = table['rows']
+    while len(rows) >= 3 and rows[-1] and rows[-1][0] and not any(rows[-1][1:]) \
+            and sum(bool(c) for c in rows[-2]) >= 2 and len(rows[-1][0].split()) >= 4:
+        note = words(rows[-1][0])
+        box = pdfengine.Rect(table['bbox'])
+        lines = {}
+        for w, _ in placed:
+            if box.contains(centre(w)):
+                lines.setdefault(w[5:7], []).append(w)
+        gone = [line for line in lines.values() if line and not words(' '.join(w[4] for w in line)) - note
+                and words(' '.join(w[4] for w in line))]
+        if not gone or sum(sum(words(' '.join(w[4] for w in line)).values()) for line in gone) != sum(note.values()):
+            break
+        rows.pop()
+        table['words'] = set(table['words']) - {w[5:8] for line in gone for w in line}
+        table['bbox'] = [*table['bbox'][:3], min(w[1] for line in gone for w in line) - 1]
 
 
 def highlighted_prose(page):
@@ -3616,12 +3644,31 @@ def chart_scale(group, lines, numbers):
     return labelled >= .8 * len(boxes)
 
 
+def powers_of_ten(page, labels):
+    """Axis labels such as 10 with a raised 3 (read as 103) written as 10^3, so a log scale is not read as 103."""
+    chars = None
+    out = []
+    for l in labels:
+        text = l[4]
+        if re.fullmatch(r'10\d{1,2}', text):
+            chars = math_chars(page) if chars is None else chars
+            box = pdfengine.Rect(l[0] - 1, l[1] - 1, l[2] + 1, l[3] + 1)
+            inside = sorted((c for c in chars if box.contains(centre(c[0])) and c[1].strip()), key=lambda c: c[0].x0)
+            if len(inside) == len(text) and inside[2][2] < .8 * inside[0][2] and inside[2][3][1] < inside[0][3][1] - .15 * inside[0][2]:
+                text = '10^' + text[2:]
+        out.append((*l[:4], text))
+    return out
+
+
 def chart_regions(page):
     """Plot areas on the page: (plot box, swatches, bars), found from vertical bars on a common base or an axis pair."""
-    fills, lines = [], []
+    fills, lines, offpage = [], [], []
     area = page.rect.width * page.rect.height
     for d in page.get_drawings():
         rect = d['rect']
+        if rect.height > 3 * page.rect.height and rect.width < page.rect.width and d.get('fill') is not None:
+            offpage += [(i[1], tuple(d['fill'])) for i in d['items'] if i[0] == 're']
+            continue
         if rect.width * rect.height > .5 * area:
             continue
         for item in d['items']:
@@ -3632,6 +3679,11 @@ def chart_regions(page):
             elif item[0] == 'l':
                 a, b = item[1], item[2]
                 lines.append((min(a.x, b.x), min(a.y, b.y), max(a.x, b.x), max(a.y, b.y)))
+    # A bar that runs far off the page (a bar on a log scale starts below the plot) ends on the axis line under its top.
+    for box, colour in offpage:
+        floors = [l[1] for l in lines if abs(l[1] - l[3]) <= .5 and l[0] <= box.x0 + 1 and l[2] >= box.x1 - 1 and l[1] > box.y0 + 1]
+        if floors:
+            fills.append((pdfengine.Rect(box.x0, box.y0, box.x1, min(floors)), colour))
     numbers = [w for w in page_words(page) if is_number(w[4])]
     bars, swatches = [], []
     for box, colour in fills:
@@ -3681,6 +3733,7 @@ def chart_labels(page, tables=()):
         roles = chart_roles(label_runs(near), plot, [(tuple(b), c) for b, c in swatches if zone.intersects(b)],
                             [(tuple(b), c) for b, c in bars])
         if roles:
+            roles['ticks'] = powers_of_ten(page, roles['ticks'])
             roles['legend'] = [x for x in roles['legend']]
             result.append(chart_lines(roles))
     return result

@@ -142,6 +142,12 @@ class Axis:
             labels = numeric  # stray words caught beside the ticks are dropped
         self.labels = labels  # [(position, text)]
         pairs = [(p, number(t)) for p, t in labels]
+        # 10 with a raised 1, 2, 3 extracts as 101, 102, 103 and fits a straight scale: it is a log axis
+        powers = [t for _, t in labels if re.fullmatch(r'10\d{1,2}', t.strip())]
+        if len(powers) >= 2 and len(powers) == len(labels):
+            digits = [int(t[2:]) for t in powers]
+            if all(b - a == digits[1] - digits[0] != 0 for a, b in zip(digits, digits[1:])):
+                pairs = [(p, None) for p, _ in labels]
         self.numeric = len(labels) >= 2 and all(v is not None for _, v in pairs)
         self.scale = scale(pairs) if self.numeric else None
         self.decimals = self.scale[2] if self.scale else 0
@@ -189,8 +195,10 @@ def bar_value(axis, p0, p1, low, high, line=None):
     lo_p, hi_p = (p0, p1) if p0 <= p1 else (p1, p0)
     base_pixels = [low, high] + ([line] if line is not None else [])
     zero = None if axis.scale[0] == 0 else -axis.scale[1] / axis.scale[0]
+    if zero is not None and min(axis.ticks) - 1.2 <= zero <= max(axis.ticks) + 1.2:
+        base_pixels = []  # zero is on the axis: a bar that reaches the edge of the plot is just a tall bar
     for end, far in ((p0, v1), (p1, v0)):
-        if (zero is not None and abs(end - zero) <= 1.2) or min(abs(end - b) for b in base_pixels) <= 2:
+        if (zero is not None and abs(end - zero) <= 1.2) or any(abs(end - b) <= 2 for b in base_pixels):
             return far
     return abs(v1 - v0)
 
@@ -253,7 +261,96 @@ def read(page):
             block = bars_across(rects, words, xaxis, xrun[1], result)
             if block:
                 result.append(block)
-    return result
+    return result + pie_charts(page, words)
+
+
+PIE_NOTE = ('[Pie chart read from the drawn slices and the labels printed beside them; a share marked "by angle" '
+            'is measured from the slice, not printed; verify against the page]')
+
+
+def wedges(page):
+    """Pie slices: (centre, radius, start angle, sweep in degrees, fill) for each filled slice bounded by an arc and two radii."""
+    found = []
+    for d in page.get_drawings():
+        items, fill = d['items'], d.get('fill')
+        curves = [i for i in items if i[0] == 'c']
+        flat = [i for i in items if i[0] == 'l']
+        if fill is None or len(flat) != 2 or not curves or len(items) != len(flat) + len(curves):
+            continue
+        a, b = flat
+        shared = [p for p in (a[1], a[2]) for q in (b[1], b[2]) if abs(p.x - q.x) < .5 and abs(p.y - q.y) < .5]
+        if not shared:
+            continue
+        cx, cy = shared[0].x, shared[0].y
+        angle = lambda p: math.degrees(math.atan2(p.y - cy, p.x - cx))
+        radius = math.hypot(curves[0][1].x - cx, curves[0][1].y - cy)
+        if radius < 20 or any(abs(math.hypot(i[4].x - cx, i[4].y - cy) - radius) > .02 * radius + .5 for i in curves):
+            continue
+        sweep = 0.0
+        for i in curves:
+            step = (angle(i[4]) - angle(i[1]) + 180) % 360 - 180
+            sweep += step
+        if abs(sweep) < 1:
+            continue
+        found.append(((cx, cy), radius, angle(curves[0][1]), sweep, tuple(fill)))
+    return found
+
+
+def pie_charts(page, words):
+    """One block for each complete pie: slices that share a centre and radius and together fill the circle."""
+    slices = wedges(page)
+    blocks = []
+    while slices:
+        first = slices[0]
+        same = [w for w in slices if math.hypot(w[0][0] - first[0][0], w[0][1] - first[0][1]) <= 1.5
+                and abs(w[1] - first[1]) <= .02 * first[1] + .5]
+        slices = [w for w in slices if w not in same]
+        if len(same) < 2 or len(same) > 14 or abs(sum(abs(w[3]) for w in same) - 360) > 3:
+            continue
+        # one direction for every slice
+        if len({w[3] > 0 for w in same}) != 1:
+            continue
+        (cx, cy), radius = first[0], first[1]
+        spans = []
+        for w in same:
+            mid = w[2] + w[3] / 2
+            spans.append((mid, abs(w[3]) / 2))
+        import structure  # label_runs joins the words of a line
+        labels = structure.label_runs(structure.page_words(page))
+        owned = defaultdict(list)
+        for x0, y0, x1, y1, text in labels:
+            mx, my = (x0 + x1) / 2, (y0 + y1) / 2
+            distance = math.hypot(mx - cx, my - cy)
+            if not .25 * radius <= distance <= 1.3 * radius:
+                continue
+            angle = math.degrees(math.atan2(my - cy, mx - cx))
+            hits = [i for i, (mid, half) in enumerate(spans) if abs((angle - mid + 180) % 360 - 180) <= half + 4]
+            inner = [i for i, (mid, half) in enumerate(spans) if abs((angle - mid + 180) % 360 - 180) <= half]
+            if len(inner) == 1:
+                hits = inner
+            if len(hits) == 1:
+                owned[hits[0]].append((distance, text))
+        legend_names = legend([(r[0], r[1], r[2], r[3], r[4]) for r in segments(page)[1]], [], [], words, [])
+        lines = []
+        for i, w in enumerate(same):
+            mine = sorted(owned.get(i, []))
+            values = [t for _, t in mine if number(t) is not None and NUMBER.fullmatch(t.strip())]
+            names = [t for _, t in mine if number(t) is None and len(t) <= 40]
+            name = names[0] if len(names) == 1 else (legend_names.get(colour_key(w[4])) if not names else None)
+            share = abs(w[3]) / 3.6
+            if len(values) > 1 or (not names and legend_names.get(colour_key(w[4])) is None and not values):
+                continue
+            if values:
+                printed = number(values[0])
+                text = values[0]
+                if values[0].strip().endswith('%') and abs(printed - share) > 3:
+                    text = values[0] + ' (printed; the slice looks different)'
+            else:
+                text = f'{share:.0f}% by angle'
+            lines.append(f'- {name or "Unnamed slice"}: {text}')
+        if len(lines) == len(same):
+            blocks.append([PIE_NOTE, '- Kind: pie chart', *lines])
+    return blocks
 
 
 def bars_across(rects, words, xaxis, xspan, done):
