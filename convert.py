@@ -285,11 +285,18 @@ def convert_image(source):
 def json_tables(data, path='$'):
     """Markdown tables for every list of two or more flat objects in parsed JSON, with its path."""
     found = []
-    cell = lambda v: ('' if v is None else str(v).lower() if isinstance(v, bool) else str(v)).replace('|', r'\|').replace('\n', ' ')
+    def cell(v):
+        if isinstance(v, (dict, list)):
+            v = json.dumps(v, ensure_ascii=False, separators=(',', ':'))
+        text = '' if v is None else str(v).lower() if isinstance(v, bool) else str(v)
+        for ch in '\\|[]`':
+            text = text.replace(ch, '\\' + ch)
+        text = text.replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;')
+        return ' '.join(text.split())
     if isinstance(data, list):
         if len(data) >= 2 and all(isinstance(r, dict) and r for r in data):
             keys = list(dict.fromkeys(k for r in data for k in r))
-            if all(not isinstance(v, (dict, list)) for r in data for v in r.values()):
+            if True:
                 lines = ['| ' + ' | '.join(cell(k) for k in keys) + ' |', '|' + ' --- |' * len(keys)]
                 lines += ['| ' + ' | '.join(cell(r.get(k)) for k in keys) + ' |' for r in data]
                 return [(path, '\n'.join(lines))]
@@ -297,7 +304,7 @@ def json_tables(data, path='$'):
             found += json_tables(item, f'{path}[{i}]')
     elif isinstance(data, dict):
         for key, item in data.items():
-            found += json_tables(item, f'{path}.{key}')
+            found += json_tables(item, f'{path}[{json.dumps(str(key), ensure_ascii=False).replace(chr(96), chr(92) + "u0060")}]')
     return found
 
 
