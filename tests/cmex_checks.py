@@ -25,6 +25,13 @@ class CmexChecks(unittest.TestCase):
         page = FakePage(['ABCDEF+CMR10'])
         self.assertEqual(structure.repair_cmex_codes(page, '(cid:88)'), '(cid:88)')
 
+    def test_wide_accents_read_as_accents(self):
+        # \widehat and \widetilde sit at 0x62-0x67 of the large-symbol font; they extract as the letters b to g.
+        self.assertEqual(structure.large_symbol('ABCDEF+CMEX10', 'b'), 'ˆ')
+        self.assertEqual(structure.large_symbol('ABCDEF+CMEX10', 'd'), 'ˆ')
+        self.assertEqual(structure.large_symbol('ABCDEF+CMEX10', 'e'), '˜')
+        self.assertEqual(structure.large_symbol('ABCDEF+CMR10', 'b'), 'b')
+
 
 if __name__ == '__main__':
     unittest.main()

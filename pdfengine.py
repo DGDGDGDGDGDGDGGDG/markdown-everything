@@ -284,6 +284,12 @@ class _Table:
         return self._table.extract()
 
 
+def rule_image(box):
+    """True for a picture that is a rule: under a point thick and at least two points long."""
+    width, height = box[2] - box[0], box[3] - box[1]
+    return min(width, height) <= 1 and max(width, height) >= 2
+
+
 class Page:
     def __init__(self, document, index):
         self.parent, self.number = document, index
@@ -551,7 +557,8 @@ class Page:
         for kind, obj, matrix, _ in self._walk():
             if kind == raw.FPDF_PAGEOBJ_IMAGE:
                 box = self._to_page.rect(matrix.rect((0, 0, 1, 1)))
-                result.append({'number': len(result), 'bbox': tuple(box)})
+                if not rule_image(box):
+                    result.append({'number': len(result), 'bbox': tuple(box)})
         return result
 
     def get_drawings(self):
@@ -561,6 +568,13 @@ class Page:
                 drawing = self._drawing(obj, _compose(matrix, self._to_page), sequence)
                 if drawing:
                     result.append(drawing)
+            elif kind == raw.FPDF_PAGEOBJ_IMAGE:
+                # Some typesetters draw their fraction bars and table rules as hair-thin pictures.
+                box = self._to_page.rect(matrix.rect((0, 0, 1, 1)))
+                if rule_image(box):
+                    rect = Rect(*tuple(box))
+                    result.append({'type': 'f', 'items': [('re', rect, 1)], 'rect': rect, 'fill': (0.0, 0.0, 0.0),
+                                   'fill_opacity': 1.0, 'color': None, 'seqno': sequence})
         return result
 
     def _drawing(self, obj, matrix, sequence):

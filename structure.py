@@ -25,6 +25,7 @@ CMEX = {
     **dict(zip(range(0x00, 0x10), '()[]⌊⌋⌈⌉{}⟨⟩|‖/\\')),
     **dict(zip(range(0x10, 0x30), '()()[]⌊⌋⌈⌉{}⟨⟩/\\()[]⌊⌋⌈⌉{}⟨⟩/\\/\\')),
     **dict(zip(range(0x44, 0x62), '⟨⟩⊔⊔∮∮⊙⊙⊕⊕⊗⊗∑∏∫⋃⋂⊎⋀⋁∑∏∫⋃⋂⊎⋀⋁∐∐')),
+    **dict(zip(range(0x62, 0x68), 'ˆˆˆ˜˜˜')),  # wide hats and tildes
     **dict(zip(range(0x70, 0x75), '√√√√√')),
 }
 
@@ -245,6 +246,29 @@ def mark_in_place(content, marked):
     return '\n'.join(lines)
 
 
+def mark_in_tables(content, marked):
+    """Put raised and lowered marks into the table cells whose whole text is a marked line.
+
+    Cells are matched by their exact text, so only a cell that reads the same apart from the marks changes, and a
+    text that two different marked lines share is left alone.
+    """
+    found = {}
+    for line in marked:
+        if not re.search(r'</?su[pb]>', line):
+            continue
+        plain = ' '.join(unescape(re.sub(r'</?su[pb]>', '', line)).split())
+        found.setdefault(plain, set()).add(unescape(line))
+    found = {plain: next(iter(lines)) for plain, lines in found.items() if len(lines) == 1}
+    out = []
+    for text in content.split('\n'):
+        if text.lstrip().startswith('|'):
+            cells = re.split(r'(?<!\\)\|', text)
+            cells = [(' ' + found[' '.join(c.replace('\\|', '|').split())] + ' ') if ' '.join(c.split()) in found else c for c in cells]
+            text = '|'.join(cells)
+        out.append(text)
+    return '\n'.join(out)
+
+
 def join_fractions(content, fractions):
     # Replace a fraction's scattered lines with "(top)/(bottom)" where that is certain.
     for fraction in fractions:
@@ -313,6 +337,41 @@ def raised_after_base(before):
     return (last.isalnum() or last in ")]}|!.'\u2032\u2033\u2019" or bool(unicodedata.combining(last)))
 
 
+def drawn_underscores(page):
+    """Pairs of words that a drawn underscore joins: TeX sets \\_ as a short rule on the baseline, which has no
+    character, so the two words extract with a space between (conv2 x for conv2_x)."""
+    words = page.get_text('words')
+    pairs = []
+    for drawing in page.get_drawings():
+        for item in drawing['items']:
+            if item[0] != 'l' or abs(item[1].y - item[2].y) > .3:
+                continue
+            left, right = sorted((item[1].x, item[2].x))
+            y = item[1].y
+            before = [w for w in words if abs(w[2] - left) <= 1 and w[1] - .5 <= y <= w[3] + 1.5 and y >= w[1] + .6 * (w[3] - w[1])]
+            after = [w for w in words if abs(w[0] - right) <= 1 and w[1] - .5 <= y <= w[3] + 1.5 and y >= w[1] + .6 * (w[3] - w[1])]
+            if len(before) == 1 and len(after) == 1 and 1 <= right - left <= 1.2 * (before[0][3] - before[0][1]):
+                pairs.append((before[0][4], after[0][4]))
+    return pairs
+
+
+def join_underscores(content, pairs):
+    """The words in these pairs written with an underscore between them, wherever they stand side by side."""
+    for left, right in set(pairs):
+        content = re.sub(r'(?<!\S)' + re.escape(left) + ' ' + re.escape(right) + r'(?!\S)', lambda m: left + '\\_' + right, content)
+    return content
+
+
+def under_other_text(spans, lines, left, right, y):
+    """True when a rule from left to right at height y also runs under another printed line on this baseline:
+    a table's rule, which is neither an underline nor a fraction bar."""
+    mine = {id(span) for span in spans}
+    baseline = max(span['origin'][1] for span in spans if span['text'].strip())
+    return any(id(other) not in mine and other['text'].strip() and left - 1 <= other['bbox'][0] and other['bbox'][2] <= right + 1
+               and abs(other['origin'][1] - baseline) <= 1.5
+               for line in lines for other in line)
+
+
 def superscript_lines(page):
     """Source lines with small raised or lowered runs marked <sup> or <sub>.
 
@@ -321,6 +380,9 @@ def superscript_lines(page):
     the same horizontal line; only lines with a digit in a shifted run, or a short lowered letter run, are kept.
     Subscripts carry no PDF font flag, so geometry alone decides them. Omit lines above fraction bars: their denominator
     may be a separate PDF line. This preserves placement, not inferred algebra.
+
+    A rule that also runs under other text on the same baseline is a table's rule, not an underline or a fraction
+    bar, so it does not exclude the line (a last-row cell such as 1.8×10<sup>9</sup> would otherwise read as 1.8×109).
     """
     result = []
     bars = []
@@ -333,14 +395,15 @@ def superscript_lines(page):
             elif item[0] == 're' and item[1].width >= 2 and item[1].height <= 1:
                 rect = item[1]
                 bars.append((rect.x0, rect.x1, (rect.y0 + rect.y1) / 2))
-    for spans in joined_lines(page):
-        spans = [s for s in spans if pdfengine.Rect(s['bbox']).intersects(page.rect)]  # off-page glyphs are not on the page
+    line_spans = [[s for s in spans if pdfengine.Rect(s['bbox']).intersects(page.rect)] for spans in joined_lines(page)]
+    for spans in line_spans:
         if not spans:
             continue
         # Underlined text is conservatively omitted too. A partial source
         # line must not present a fraction numerator as a complete formula.
         if any(left <= span['bbox'][0] + 1 and right >= span['bbox'][2] - 1
                and span['origin'][1] - .1 * span['size'] <= y <= span['origin'][1] + span['size']
+               and not under_other_text(spans, line_spans, left, right, y)
                for span in spans if span['text'].strip()
                for left, right, y in bars):
             continue
@@ -367,7 +430,7 @@ def superscript_lines(page):
                     pieces.append((f'</{nested}>' if nested else '') + f'<{tag}>')
                 nested = tag
                 pieces.append(escape(value))
-                has_number = has_number or bool(tag == 'sub' and re.fullmatch(r'[A-Za-z]{1,3}[,\d]*', value.strip()) or re.search(r'\d', value))
+                has_number = has_number or bool(tag == 'sub' and re.fullmatch(r'[A-Za-z]{1,5}[,\d]*', value.strip()) or re.search(r'\d', value))
                 previous = span
                 continue
             if nested:
@@ -384,7 +447,7 @@ def superscript_lines(page):
             shift = tag
             pieces.append(escape(value))
             # A lowered letter run (x_i, A_n) counts too, when it is short and sits against its base.
-            has_number = has_number or bool(tag == 'sub' and re.fullmatch(r'[A-Za-z]{1,3}[,\d]*', value.strip())
+            has_number = has_number or bool(tag == 'sub' and re.fullmatch(r'[A-Za-z]{1,5}[,\d]*', value.strip())
                                             or tag and re.search(r'\d', value))
             if not tag:
                 base = span
@@ -412,7 +475,25 @@ def math_chars(page):
                 for char in span.get('chars', []):
                     value = '√' if radical and char['c'] == 'p' else large_symbol(span['font'], char['c'])
                     chars.append((pdfengine.Rect(char['bbox']), value, span['size'], char['origin']))
-    return chars
+    return joined_accents(chars)
+
+
+def joined_accents(chars):
+    """A hat, tilde or bar that TeX drew over a letter (its own character) is joined to that letter."""
+    marks = [c for c in chars if c[1] in ACCENTS]
+    if not marks:
+        return chars
+    gone = set()
+    out = list(chars)
+    for mark in marks:
+        centre = (mark[0].x0 + mark[0].x1) / 2
+        below = [(k, c) for k, c in enumerate(out) if c[1].isalpha() and len(c[1]) == 1 and c[0].x0 - 1 <= centre <= c[0].x1 + 1
+                 and mark[3][1] < c[3][1] - .3 * c[2] and mark[0].y1 <= c[0].y0 + .7 * c[2] and k not in gone]
+        if below:
+            k, letter = min(below, key=lambda kc: kc[1][3][1] - mark[3][1])
+            out[k] = (letter[0], unicodedata.normalize('NFC', letter[1] + ACCENTS[mark[1]]), letter[2], letter[3])
+            gone.add(id(mark))
+    return [c for c in out if id(c) not in gone]
 
 
 def marked_words(words, chars):
@@ -2436,6 +2517,14 @@ def body_table(items, low):
             spans[-1][1] = max(spans[-1][1], x1)
         else:
             spans.append([x0, x1])
+    # Boxes of noise (dotted leaders and stains read as symbols) make columns that no other row has: when that
+    # leaves more columns than a table has, a column needs a share of the rows behind it, and a box outside every kept column is left out (and counted doubtful).
+    support = [sum(any(not (i[2] < x0 or i[0] > x1) for i in line) for k, line in enumerate(band) if body[first + k]) for x0, x1 in spans]
+    needed = max(3, .3 * sum(body[first:last]))
+    kept = [span for span, n in zip(spans, support) if n >= needed]
+    if len(spans) > 16 and len(kept) >= 3 and len(kept) < len(spans):
+        spans = kept
+        band = [[i for i in line if any(not (i[2] < x0 or i[0] > x1) for x0, x1 in spans)] for line in band]
     if not 3 <= len(spans) <= 16:
         return None
     def column(box):
