@@ -1,6 +1,10 @@
 # Project status
 
-Updated: 19 December 2026, drawn letters and value pairs in figure labels.
+Updated: 19 December 2026, stricter hyphen scoring and score labels.
+
+## Stricter hyphen scoring, paragraph-safe hyphen joins (19 December 2026)
+
+`tests/heldout_score.py`: a fact that ends in a line-end hyphen ("self-") is now counted as found only when the stem is followed by a lower-case letter and does not end in a compound prefix (self, non, semi, well, ...), so a wrong join such as "selfattention" no longer matches. `structure.join_hyphenated`: a join across a blank line also requires both lines to start at the same indentation. Scores with OCR off, sets 3, 4 and 5 (tuned): converter change alone moves nothing (82/140, 468/560, 210/414 before and after); the stricter scorer takes one fact off set 5 (211 to 210), sets 3 and 4 unchanged. So main with OCR off is 760/1114; the born-digital figure of 690/754 is about one fact lower (not recounted by category). Headline labels: 684/754 (90.7%) needed the OCR extra; with OCR off the commit before PR 27 scored 669/754 (88.7%) and main after PR 27 690/754 (91.5%). PRs 25 to 28: hyphen joins and congruence sign, figure letters and value pairs, whole-line equations, hyphen-fact scoring. Also removed the PR 26 section that was written twice. README and ROADMAP reviewed and updated. Set 6 not run.
 
 ## Drawn letters and value pairs in figure labels (19 December 2026)
 

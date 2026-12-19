@@ -13,6 +13,10 @@ class Hyphen(unittest.TestCase):
         self.assertEqual(structure.join_hyphenated('3.2 Batch-Normalized Convolutional Net-\n\nworks\n\nBatch'),
                          '3.2 Batch-Normalized Convolutional Networks\n\nBatch')
 
+    def test_no_join_across_blank_line_in_another_column(self):
+        text = 'first column ends with cor-\n\n    second column starts relating'
+        self.assertEqual(structure.join_hyphenated(text), text)
+
     def test_join_prefix_fragment_before_related(self):
         self.assertEqual(structure.join_hyphenated('to the cor-\nrelated sources'), 'to the correlated sources')
 
