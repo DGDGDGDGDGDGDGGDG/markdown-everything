@@ -1,6 +1,6 @@
 # Next work
 
-Last reviewed: 19 December 2026 (after the PDF reading layer replaced PyMuPDF, on top of the scanned-table rows and old Office reader changes), against `status.md`.
+Last reviewed: 19 December 2026 (after OCR became an optional extra and the PDF reading layer replaced PyMuPDF, on top of the scanned-table rows and old Office reader changes), against `status.md`.
 
 This file lists open work and its state. `status.md` is the record of what was done and verified; this file is the forward-looking list. Whenever a change finishes, adds, narrows or blocks an item here, update the item in the same change and record "ROADMAP reviewed" in `status.md`. Delete an item once it is done and verified, and say where in `status.md`. Do not leave finished work listed as open, and do not list ideas as planned unless someone intends to do them.
 

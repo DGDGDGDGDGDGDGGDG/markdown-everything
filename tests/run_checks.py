@@ -18,7 +18,7 @@ CHECKS = (
     'word_reader_checks.py', 'xlsx_reader_checks.py', 'pptx_reader_checks.py', 'legacy_office_checks.py',
     'web_checks.py',
     'pdf_adversarial_checks.py', 'sheet_adversarial_checks.py',
-    'surface_adversarial_checks.py', 'fallback_adversarial_checks.py', 'thin_image_ocr_checks.py', 'ocr_prepare_checks.py',
+    'surface_adversarial_checks.py', 'fallback_adversarial_checks.py', 'thin_image_ocr_checks.py', 'optional_ocr_checks.py', 'ocr_prepare_checks.py',
 )
 
 

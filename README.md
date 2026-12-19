@@ -4,9 +4,9 @@ Converts documents to Markdown on your own computer and flags what may have been
 
 ## What it reads
 
-- **PDF:** page by page, with local OCR for scans.
+- **PDF:** page by page, with optional local OCR for scans.
 - **Word, PowerPoint and spreadsheets:** text, tables, comments, notes, formulas and hidden content.
-- **Pictures:** local OCR (PNG, JPEG, GIF, TIFF, BMP, WebP).
+- **Pictures:** optional local OCR (PNG, JPEG, GIF, TIFF, BMP, WebP).
 
 ## Install
 
@@ -16,9 +16,11 @@ Needs Python 3.11 to 3.14 (tested on 3.13, on Windows). [LibreOffice](https://ww
 git clone https://github.com/DGDGDGDGDGDGDGGDG/markdown-everything.git
 cd markdown-everything
 python -m venv .venv
-.\.venv\Scripts\python -m pip install .
+.\.venv\Scripts\python -m pip install ".[ocr]"
 .\.venv\Scripts\Activate.ps1
 ~~~
+
+`[ocr]` adds the OCR engine that reads scans and words in pictures. A plain `pip install .` leaves it out: everything else still works, and each scan or picture that was not read is marked and flagged.
 
 To build a one-file Windows program that needs no Python, see [the guide](docs/guide.md#standalone-windows-program).
 

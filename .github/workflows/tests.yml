@@ -65,7 +65,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $wheels = @(Get-ChildItem -LiteralPath dist -Filter '*.whl')
           if ($wheels.Count -ne 1) { throw 'Expected exactly one built wheel' }
-          python -m pip install $wheels[0].FullName
+          python -m pip install "$($wheels[0].FullName)[ocr]"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m pip install pymupdf==2.2  # the checks build their sample PDFs with it
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

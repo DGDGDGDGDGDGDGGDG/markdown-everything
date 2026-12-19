@@ -13,7 +13,6 @@ dependencies = [
   "pypdfium2==5.15.2",
   "pdfplumber==0.11.11",
   "pdfminer.six==20260107",
-  "rapidocr-onnxruntime==1.2.3",
   "Pillow",
   "beautifulsoup4",
   "olefile",
@@ -21,6 +20,8 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+# Reads words in scans and pictures. Without it they are flagged as unread.
+ocr = ["rapidocr-onnxruntime==1.2.3"]
 # Only the tests use these, to build sample files; the converter reads Office files and PDFs itself.
 test = ["openpyxl", "python-pptx", "pymupdf==2.2"]
 

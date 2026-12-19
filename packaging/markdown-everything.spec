@@ -21,6 +21,8 @@ for package in ('rapidocr_onnxruntime', 'magika', 'pypdfium2', 'pypdfium2_raw', 
         metadata.distribution({'rapidocr_onnxruntime': 'rapidocr-onnxruntime', 'pypdfium2_raw': 'pypdfium2',
                                'pdfminer': 'pdfminer.six'}.get(package, package))
     except metadata.PackageNotFoundError:
+        if package == 'rapidocr_onnxruntime':
+            raise SystemExit('The standalone program must include OCR: pip install ".[ocr]" first.')
         continue  # not a dependency any more
     package_datas, package_binaries, package_hidden = collect_all(package)
     datas += package_datas

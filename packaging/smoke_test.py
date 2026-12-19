@@ -113,7 +113,7 @@ def main():
             report = checks.read_text(encoding='utf-8') if checks.exists() else ''
             missing = [word for word in words if word.lower() not in text.lower()]
             broken = [line for line in report.splitlines()
-                      if 'unavailable' in line.lower() or 'failed' in line.lower()]
+                      if any(word in line.lower() for word in ('unavailable', 'failed', 'not installed'))]
             if missing or broken:
                 failures.append(f'{name}: missing {missing} {broken}\n{output}\n{text}')
             for folder in samples.glob(f'{Path(name).stem} - PDF check*'):

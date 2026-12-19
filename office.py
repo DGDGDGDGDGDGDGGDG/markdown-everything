@@ -103,13 +103,21 @@ def ocr_words(data, name):
         return ''
     try:
         if _engine is None:
-            from rapidocr_onnxruntime import RapidOCR
-            from ocr_guard import bounded_ocr
-            _engine = bounded_ocr(RapidOCR())
+            from ocr_guard import load_engine
+            _engine = load_engine()
         result, _ = _engine(data)
         return ' / '.join(item[1] for item in (result or []))
     except Exception:
         return ''
+
+
+def unread_note(name):
+    """What to add to a picture's flag when its words were not read for want of the OCR package."""
+    try:
+        from ocr_guard import MISSING, installed
+    except ImportError:  # the browser page ships without it and already says pictures are not read
+        return ''
+    return '' if installed() or not name.lower().endswith(PICTURES) else f'; its words were not read, {MISSING}'
 
 
 def is_tiny(data):
@@ -139,8 +147,8 @@ class Pictures:
         if words:
             self.words.append(f'{where}, {target.name}: {words}')
         readable = name.lower().endswith(PICTURES)
-        self.flags.append(flag(where, 'picture: code cannot tell what it shows' if readable else
-                               'picture in a format code cannot read', target.name if readable else 'rendered'))
+        reason = 'picture: code cannot tell what it shows' if readable else 'picture in a format code cannot read'
+        self.flags.append(flag(where, reason + unread_note(name), target.name if readable else 'rendered'))
 
 
 def external_links(archive):
