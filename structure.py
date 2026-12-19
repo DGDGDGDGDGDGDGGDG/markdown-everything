@@ -2058,11 +2058,31 @@ def column_grid(runs, left, right, height):
     edges = [(a + b) / 2 for a, b in zip(centres, centres[1:])]
     grid = [[[] for _ in spans] for _ in centres]
     for r in runs:
-        grid[sum((r[1] + r[3]) / 2 > edge for edge in edges)][which(r)].append(r)
+        grid[sum((r[1] + r[3]) / 2 > edge + height * .15 for edge in edges)][which(r)].append(r)  # exactly on the edge: top-aligned, so the row above
     thin = sum(sum(bool(cell) for cell in row) < 2 for row in grid)
     if thin and thin * 2 > len(grid):
         return None
     return spans, which, grid
+
+
+def group_rows(row, height):
+    """One grid row as table rows: a row whose cells are one printed line each in its label column but several lines,
+    in step with each other, in the others is a group (a row label over several rows), written as one row per line with
+    the label repeated. Any other row, such as one with a wrapped cell beside one-line cells, is a single row."""
+    lines = [line_groups(cell, height * .45) for cell in row]
+    counts = [len(l) for l in lines]
+    many = [c for c in counts if c > 1]
+    if not many or len(many) < 2 or len(set(many)) != 1 or counts[0] != 1 or counts.count(1) != 1:
+        return [[cell_text(cell, height) for cell in row]]
+    k = many[0]
+    ys = [[l['y'] for l in group] for group, c in zip(lines, counts) if c == k]
+    if any(abs(a - b) > height * .5 for column in ys[1:] for a, b in zip(ys[0], column)):
+        return [[cell_text(cell, height) for cell in row]]
+    rows = []
+    for i in range(k):
+        rows.append([cell_text(row[j], height) if counts[j] == 1 else cell_text(lines[j][i]['items'], height)
+                     for j in range(len(row))])
+    return rows
 
 
 def rule_tables(page, placed=None):
@@ -2121,9 +2141,11 @@ def rule_tables(page, placed=None):
             continue
         spans, which, grid = found_grid
         header = [[] for _ in spans]
-        for r in runs_of(head, height):
-            header[which(r)].append(r)
-        rows = [[cell_text(cell, height) for cell in row] for row in grid]
+        for r in runs_of(head, height * .4):
+            # by overlap with the column, since a heading is wider than right-aligned figures under it
+            over = [max(0, min(r[2], b) - max(r[0], a)) for a, b in spans]
+            header[over.index(max(over)) if max(over) > 0 else which(r)].append(r)
+        rows = [part for row in grid for part in group_rows(row, height)]
         # A column of nothing but list markers ("1.", "2)", a bullet) makes a list, not a table.
         if len(rows) >= 2 and all(re.fullmatch(r'(\d{1,3}|[a-zA-Z])[.)]|[\u2022\u25cf\u25aa\u2013-]', row[0]) for row in rows):
             continue
@@ -2154,6 +2176,25 @@ def has_power(chars, region):
                for c in inside if c[1].isdigit() or c[1] in '-+\u2212' for f in figures)
 
 
+def word_rows(rows, columns):
+    """True when rows of words make a table: three rows or more, every cell short, and almost every cell filled.
+
+    Prose under a rule has lines that fill one wide column; a list of labels has one column. Here each row must
+    fill every column (the first may be a row label), no cell is longer than 40 characters or a sentence, and
+    the cells hold no sentence-ending full stop.
+    """
+    cells = [cell for row in rows for cell in row]
+    if len(rows) < 3 or any(len(cell) > 40 for cell in cells):
+        return False
+    filled = sum(bool(cell) for cell in cells)
+    if filled < .95 * len(cells):
+        return False
+    # Cells of a word table start like names and labels; broken lines of prose run on in lower case.
+    if sum(cell[:1].isupper() or cell[:1].isdigit() for cell in cells if cell) < .7 * filled:
+        return False
+    return not any(re.search(r'[a-z]{3,}[.!?]$', cell) and len(cell.split()) > 3 for cell in cells)
+
+
 def plain_rule_tables(rules, found, height, chars):
     """Tables of figures set between horizontal rules, one printed line to a row.
 
@@ -2178,7 +2219,7 @@ def plain_rule_tables(rules, found, height, chars):
     for band in bands + [(0, 0, [], False, 0)]:
         if band[3]:
             # A heading of a few lines may have its words close together; it still heads the table below it.
-            if not current and before and before[4] <= 3:
+            if not current and before and before[4] <= 6:
                 current.append(before)
             current.append(band)
         else:
@@ -2224,7 +2265,15 @@ def plain_rule_tables(rules, found, height, chars):
             return [clean(joined(cell)) for cell in row]
 
         rows = [cells(line) for line in lines]
-        heads = [cells(line) for line in line_groups(head, height * .45)]
+        def head_cells(line):  # a heading wider than one column (a spanning heading) is repeated over the columns it covers
+            row = [[] for _ in spans]
+            for r in runs_of(sorted(line['items'], key=lambda w: w[0]), height * .4):
+                covered = [i for i, (a, b) in enumerate(spans) if min(r[2], b) - max(r[0], a) > .5 * (b - a) and (b - a) > 0]
+                for i in (covered if len(covered) > 1 else [which(r)]):
+                    row[i].append(r[4])
+            return [clean(' '.join(cell)) for cell in row]
+
+        heads = [head_cells(line) for line in line_groups(head, height * .45)]
         # A column of nothing but bracketed figures, such as an error, belongs to the column before it.
         for i in range(len(spans) - 1, 1, -1):
             own = [row[i] for row in rows if row[i]]
@@ -2233,8 +2282,9 @@ def plain_rule_tables(rules, found, height, chars):
                     row[i - 1:i + 1] = [clean(' '.join(c for c in row[i - 1:i + 1] if c))]
         columns = len(rows[0]) if rows else 0
         figures = [cell for row in rows for cell in row[1:] if cell]
-        if columns < 3 or len(rows) < 2 or len(figures) < .7 * len(rows) * (columns - 1) \
-                or sum(any(c.isdigit() for c in cell) for cell in figures) < .7 * len(figures):
+        if columns < 3 or len(rows) < 2 or len(figures) < .7 * len(rows) * (columns - 1):
+            continue
+        if sum(any(c.isdigit() for c in cell) for cell in figures) < .7 * len(figures) and not word_rows(rows, columns):
             continue
         header = [clean(' '.join(row[i] for row in heads if row[i])) for i in range(columns)]
         result.append({'header': header, 'rows': rows,
@@ -2329,6 +2379,49 @@ def refilled_rows(table, rows, used, inside, drawings, chars=None):
     return filled
 
 
+def table_body_scrambled(content, tables):
+    """True when none of a page's table rows were written as a row in the first reading: their cells stand as loose lines.
+
+    A table is written as a row when its first body row appears as pipe-separated cells or on one line; here the
+    first reading has the table's words but not any row of it, so the page is rebuilt from the page's own words.
+    """
+    squashed = ' '.join(content.split())
+    for table in tables:
+        for row in table['rows'][:3]:
+            cells = [' '.join(c.split()) for c in row if c.strip()]
+            if len(cells) >= 2 and (' | '.join(cells) in squashed or ' '.join(cells) in squashed):
+                return False
+    return True
+
+
+def merged_header(rows):
+    """Rows with a two-line heading in which cells span rows or columns, joined into one heading row.
+
+    Ruled grids give the first line "Method | Score | (empty)" and the second "(empty) | Dev | Test": a cell that spans
+    two columns leaves an empty cell beside it, one that spans two rows an empty cell under it. When the second row
+    has no digits and the first has an empty cell, the two make one heading: a spanning cell is repeated over the
+    columns it covers, and the heading of the lower row follows it ("Score Dev", "Score Test").
+    """
+    if len(rows) < 3 or len(rows[0]) < 2 or any(c.isdigit() for c in ''.join(rows[1])) or not any(rows[1]):
+        return rows
+    first, second = rows[0], rows[1]
+    if not any(c == '' for c in first) or len(first) != len(second):
+        return rows
+    heading, parent = [], ''
+    for top, low in zip(first, second):
+        if top and low:
+            parent = top
+        elif top:
+            parent = ''  # spans the two rows: nothing hangs below it
+            heading.append(top)
+            continue
+        elif not low:
+            heading.append('')
+            continue
+        heading.append(' '.join(p for p in ((top or parent), low) if p))
+    return [heading] + rows[2:] if all(heading) else rows
+
+
 def checked_tables(page):
     """Tables whose cells hold exactly the words found inside them; returns (tables, rejected)."""
     drawings = page.get_drawings()
@@ -2380,6 +2473,7 @@ def checked_tables(page):
                         rows[r][k] = written_cell
                         fractions += 1
         good = [t for t in good if t not in overlapping]
+        rows = merged_header(rows)
         good.append({'header': rows[0], 'rows': rows[1:], 'bbox': list(table.bbox),
                      'words': {w[5:8] for w in inside}, 'covered': False, 'fractions': fractions, 'refilled': refilled})
     # Rule-bounded tables whose cells run over several lines: the other readers split each such row.
@@ -2387,6 +2481,10 @@ def checked_tables(page):
         rect = pdfengine.Rect(table['bbox'])
         overlapping = [t for t in good if rect.intersects(pdfengine.Rect(t['bbox']))]
         if table.get('plain') and overlapping:
+            # Same body, richer heading (a spanning heading repeated over its columns): keep the table found first, with that heading.
+            if len(overlapping) == 1 and overlapping[0]['rows'] == table['rows'] and len(overlapping[0]['header']) == len(table['header']) \
+                    and words(' '.join(overlapping[0]['header'])) - words(' '.join(table['header'])) == Counter():
+                overlapping[0]['header'] = table['header']
             continue
         # It replaces tables it contains, never a larger table that already passed the checks and holds it.
         if all((rect + (-3, -3, 3, 3)).contains(pdfengine.Rect(t['bbox'])) for t in overlapping):
