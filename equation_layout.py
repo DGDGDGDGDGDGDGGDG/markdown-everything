@@ -283,10 +283,10 @@ def read(chars, bars, size, depth=0):
         inner = [c for c in stack(pool, bar, False, size, bars) if c is not sign and c.x0 < bar[1] - .15 * size]  # not the comma after the radicand
         if not inner:
             continue
-        index = [c for c in pool if c.size < .85 * size and sign.x0 - 6 <= c.mid <= sign.x0 + 2 and sign.base - 1.3 * size < c.base < sign.base - .3 * size
+        index = [c for c in pool if c.size < .85 * min(size, sign.size) and sign.x0 - 6 <= c.mid <= sign.x0 + 2 and sign.base - 1.3 * size < c.base < sign.base - .3 * size
                  and c is not sign]
         if not index:  # a root sign tall enough to hold its index in the crook of the sign (a fourth root)
-            index = [c for c in pool if c.size < .85 * size and sign.x0 <= c.mid <= sign.x1 - .15 * size and sign.top - 1 <= c.top and c.bottom <= sign.bottom + 1
+            index = [c for c in pool if c.size < .85 * min(size, sign.size) and sign.x0 <= c.mid <= sign.x1 - .15 * size and sign.top - 1 <= c.top and c.bottom <= sign.bottom + 1
                      and c is not sign and c.text.isalnum()]
         for c in inner + index + [sign]:
             if c in pool:
@@ -297,7 +297,7 @@ def read(chars, bars, size, depth=0):
         prefix = group(index, size)[1] if index else ''
         base = median(c.base for c in inner)
         pool.append(Ch(sign.x0 - (6 if index else 0), bar[1], bar[2] - 1, max(c.bottom for c in inner), base, size,
-                       (f'{prefix}√' if prefix else '√') + (text if len(plain(text)) == 1 or ATOM.fullmatch(text) else '(' + text + ')'), True))
+                       (f'{index_mark(prefix)}√' if prefix else '√') + (text if len(plain(text)) == 1 or ATOM.fullmatch(text) else '(' + text + ')'), True))
         if bar in bars:
             bars.remove(bar)
         for b in nested:
@@ -472,6 +472,21 @@ PROSE_WORDS = re.compile(r'(?<![A-Za-z])(?:and|or|where|for|do|then|with|is|are|
                          r'end|return|repeat|until|while|let|such|when|have|has|using|taking|note|since|thus|hence)(?![a-z])')
 
 
+def index_mark(index):
+    """The index of a root written so that it cannot be read as a factor: ⁴√ for digits, ^{n}√ for anything else."""
+    return index.translate(str.maketrans('0123456789', '⁰¹²³⁴⁵⁶⁷⁸⁹')) if index.isdigit() else '^{' + index + '}'
+
+
+def joined_statements(text):
+    """Two formulas joined by "and" or "or" ("a_t=...(1-b)andθ_t←...") are written with spaces round the joint.
+
+    Only when a relation stands on each side and the word follows a closing bracket or an index, so words that
+    end in "and" are never split.
+    """
+    match = re.fullmatch(r'(.*?[=←≤≥<>∈≈∼].*?[)\]}\d])(and|or)([^\W\d].*[=←≤≥<>∈≈∼].*)', text)
+    return f'{match.group(1)} {match.group(2)} {match.group(3)}' if match else text
+
+
 def unsure(text, line, pool, size, base, x0, x1):
     """True when a line should not be written: it holds control codes or words, or characters of the same band were left out.
 
@@ -494,9 +509,13 @@ def unsure(text, line, pool, size, base, x0, x1):
     if sum(text.count(c) for c in ')]') > sum(text.count(c) for c in '(['):
         return True  # more closing brackets than opening ones: a tall opening bracket was lost
     mine = set(map(id, line))
-    # words right beside the line (a caption, a legend, a sentence the sign belongs to) mean it is not a display
-    beside = [c for c in pool if id(c) not in mine and not c.piece and c.size >= .85 * size and abs(c.base - base) < .2 * size
-              and len(c.text) == 1 and c.text.isascii() and c.text.isalpha() and (0 <= c.x0 - x1 <= 3 * size or 0 <= x0 - c.x1 <= 3 * size)]
+    ends = min([x0] + [c.x0 for c in line]), max([x1] + [c.x1 for c in line])
+    # words right beside the line (a caption, a legend, a sentence the sign belongs to) mean it is not a display; smaller letters count
+    # when they stand exactly on the line's baseline (a scripts never does): a caption set smaller than the page's text
+    rows = [c.base for c in line if not c.piece]
+    row = median(rows) if rows else base  # a root's own baseline can sit a little off the letters beside it
+    beside = [c for c in pool if id(c) not in mine and not c.piece and (c.size >= .85 * size or abs(c.base - row) < .1 * size) and abs(c.base - row) < .2 * size
+              and len(c.text) == 1 and c.text.isascii() and c.text.isalpha() and (0 <= c.x0 - ends[1] <= 3 * size or 0 <= ends[0] - c.x1 <= 3 * size)]
     if len(beside) >= 2:
         return True
     # a stack (c over G) that did not become a fraction, a sign beside the line: something of full size in the band is missing
@@ -573,7 +592,8 @@ def equation_text(page):
                 continue
             if not any(c.piece for c in segment) and re.search(r'[A-Za-z]{4,}', re.sub('|'.join(sorted(FUNCTIONS, key=len, reverse=True)), ' ', text)):
                 continue  # no fraction, root or big sign in it, and words: running text, not a formula
-            if unsure(text, line, pool, size, base, x0, x1):
+            joined = joined_statements(text)
+            if unsure(re.sub(r' (?:and|or) ', ' ', joined) if joined != text else text, line, pool, size, base, x0, x1):
                 continue
-            result.append((base, text))
+            result.append((base, joined))
     return [t for _, t in result]

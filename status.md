@@ -1,6 +1,12 @@
 # Project status
 
-Updated: 19 December 2026, stricter hyphen scoring and score labels.
+Updated: 19 December 2026, whole-line equation fixes (PR 30 figures corrected, caption and Adam leftovers).
+
+## Whole-line equations: PR 30 figures, labelled, and the follow-up (19 December 2026)
+
+PR 30 (equation reader writes the right equation or nothing) scored, on the tuned sets 3, 4 and 5 (set 6 never run), with the OCR extra not installed: set 3 82 to 84 of 140, set 4 468 to 472 of 560, set 5 210 to 209 of 414. With the OCR extra installed: 114 to 116, 486 to 490, 349 to 348. The two columns are different measurements and must not be mixed. The survey over every page of sets 3 to 5 counted lines in the "Displayed equations read as whole lines" section that had prose words, control codes, word fragments or unbalanced brackets: 71 lines before, 68 after (the earlier "6 of 45 to 1 of 42" was wrong).
+
+Follow-up changes: a root sign set in a caption smaller than the page's text no longer takes a letter of the line above as its index, and small letters standing on the line's own baseline count as words beside it, so the figure caption "√s = 7 TeV and √s = 8 TeV" (Higgs page, set 5) no longer produces `d√s=7` and `w√s=8`. Two formulas joined by "and" or "or" are now written, with the joint spaced (the Adam line `α_t=α·√(1−β_2^t)/(1−β_1^t) and θ_t←θ_{t−1}−α_t·m_t/(√v_t+ϵ̂)`; the root sits in the numerator, as on the page); before they were dropped for the word "and". Index of a root is written ⁴√ (digits) or ^{n}√, not `4√`, so it cannot be read as 4 times a root. Scores with the OCR extra installed, before and after: set 3 116 and 116, set 4 490 and 490, set 5 347 and 347 of 414 (the 348 above was measured on another machine; this run gives 347 for main as well). No score moved: the changes remove wrong lines and add one correct line that no fact in the sets asks for. Three new checks in tests/equation_safety_checks.py fail on main.
 
 ## Stricter hyphen scoring, paragraph-safe hyphen joins (19 December 2026)
 

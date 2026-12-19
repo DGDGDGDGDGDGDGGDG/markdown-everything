@@ -86,7 +86,25 @@ class EquationSafetyChecks(unittest.TestCase):
             + row('m+n', 109, 100) + row('q', 118, 114)
         page = FakePage(chars, rules=[(109, 124, 91.5)])
         found = lines(page)
-        self.assertTrue(any('4√(m+n)' in t for t in found), found)
+        self.assertTrue(any('⁴√(m+n)' in t for t in found), found)
+
+    def test_caption_set_smaller_than_the_page_is_not_an_equation(self):
+        # "√s = 7 TeV and ..." in a figure caption (8 pt on a 10 pt page): the "d" of the word above was taken for the index
+        # of the root, and the words after it were not seen as running text because they are smaller than the page's text
+        body = row('abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyz', 40, 300)
+        caption = row('data', 65, 200, size=8) + [('√', 'CMSY10', 8, 65, 70, 204)] + row('s', 70.5, 210, size=8) \
+            + row('=7', 76, 210, size=8, advance=4) + row('TeV', 90, 210, size=8) + row('and', 103, 210, size=8)
+        page = FakePage(body + caption, rules=[(70, 74, 203.75)])
+        for line in page.lines:  # the root sign's box is taller than its 8 pt letters, as in the real file
+            for span in line['spans']:
+                if span['text'] == '√':
+                    span['bbox'] = span['chars'][0]['bbox'] = (65, 194, 70, 207)
+        self.assertEqual(lines(page), [])
+
+    def test_two_formulas_joined_by_and_are_both_written(self):
+        self.assertEqual(equation_layout.joined_statements('a_t=(1-b)andθ_t=c'), 'a_t=(1-b) and θ_t=c')
+        self.assertEqual(equation_layout.joined_statements('band=3'), 'band=3')
+        self.assertEqual(equation_layout.joined_statements('x=1)orword'), 'x=1)orword')
 
     def test_comma_after_a_radicand_stays_outside_the_root(self):
         chars = row('w=', 80, 100) + [('√', 'CMSY10', SIZE, 100, 109, 100)] + row('q', 109, 100) + row(',', 114.4, 100, advance=3) \
