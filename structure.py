@@ -499,7 +499,7 @@ def joined_accents(chars):
     for mark in marks:
         centre = (mark[0].x0 + mark[0].x1) / 2
         below = [(k, c) for k, c in enumerate(out) if c[1].isalpha() and len(c[1]) == 1 and c[0].x0 - 1 <= centre <= c[0].x1 + 1
-                 and mark[3][1] < c[3][1] - .3 * c[2] and mark[0].y1 <= c[0].y0 + .7 * c[2] and k not in gone]
+                 and mark[3][1] < c[3][1] - .3 * c[2] and c[3][1] - mark[3][1] < 1.3 * c[2] and mark[0].y1 <= c[0].y0 + .7 * c[2] and k not in gone]
         if below:
             k, letter = min(below, key=lambda kc: kc[1][3][1] - mark[3][1])
             out[k] = (letter[0], unicodedata.normalize('NFC', letter[1] + ACCENTS[mark[1]]), letter[2], letter[3])

@@ -14,6 +14,7 @@ from markitdown import MarkItDown
 
 sys.path.insert(0, str(Path(__file__).parent))  # bundled Python does not add this
 import cross_check
+import equation_layout
 import textlayer
 import figure_text
 import ocr_prepare
@@ -780,6 +781,16 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=()):
                     reasons.append(f'Could not check for numbered or split equations: {exc}')
             if equations:
                 reasons.append('possible equation: numbered or split over lines; verify it visually')
+            if hidden_text or layers:
+                whole_equations = []
+            else:
+                try:
+                    whole_equations = equation_layout.equation_text(page)
+                except Exception as exc:
+                    whole_equations = []
+                    reasons.append(f'Could not read displayed equations as whole lines: {exc}')
+            if whole_equations:
+                reasons.append('possible equation: displayed formula read as a whole line; verify it visually')
             if not reasons:
                 view = layout_view(page)
                 if view:
@@ -893,6 +904,9 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=()):
             if equations:
                 content += ('\n\n[Equations with their numbers put back, and lines that start with = joined to the line above; verify against the page]\n'
                             + '\n'.join('- ' + line for line in equations))
+            if whole_equations:
+                content += ('\n\n[Displayed equations read as whole lines, fractions as top/bottom, roots as √(...), scripts as _{...} and ^{...}; '
+                            'verify against the page]\n' + '\n'.join('- ' + line for line in whole_equations))
             if cases:
                 content += ('\n\n[Large brace with rows, written as { row ; row }, columns of a row separated by |; verify against the page]\n'
                             + '\n'.join('- ' + line for line in cases))
@@ -936,6 +950,7 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=()):
             content = structure.join_underscores(content, structure.drawn_underscores(page))
             cases = [empty_set(line) for line in cases]
             equations = [empty_set(line) for line in equations]
+            whole_equations = [empty_set(line) for line in whole_equations]
             content = structure.join_hyphenated(textlayer.fix_text(content))
             markdown.append(f'## Page {n}\n\n{content}')
             if tables and not table_found:
@@ -958,6 +973,7 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=()):
             notes += ['Sum, product or limit: ' + line for line in operators]
             notes += ['Brace with rows: ' + line for line in cases]
             notes += ['Equation line: ' + line for line in equations]
+            notes += ['Whole equation line: ' + line for line in whole_equations]
             notes += ['Monospaced source text (verify spacing):\n' + block for block in source_blocks]
             notes += [f'Review policy: explicitly ignored reviewed margin-image candidate {identifier}'
                       for identifier in ignored_ids]

@@ -1,0 +1,502 @@
+"""Displayed equations read as whole lines from the positions of their characters.
+
+A page's characters are grouped into stacked fractions (a drawn bar with a line above and below it),
+roots (a radical sign with a rule over its radicand), sums, products and limits with limits printed
+above or below, and overbars. Each group is read by the same method, so fractions nest inside roots,
+sums and other fractions. What is left on a line is written left to right, with raised and lowered
+small characters as ^{...} and _{...}.
+"""
+import re
+import unicodedata
+from statistics import median
+
+import structure
+
+OPERATORS = set(structure.OPERATORS)
+LIMIT_WORDS = ('lim', 'max', 'min', 'sup', 'inf', 'argmax', 'argmin', 'limsup', 'liminf')
+RELATIONS = set('=≈≤≥<>≠∝≡←→⇒⇔≪≫∈≃≅∼~')
+FUNCTIONS = {'exp', 'log', 'sin', 'cos', 'tan', 'softmax', 'max', 'min', 'lim', 'sup', 'inf', 'ln', 'det', 'argmax',
+             'argmin', 'clip', 'Var', 'Cov', 'tanh', 'sigmoid', 'relu', 'diag', 'tr', 'rank', 'sign', 'Attention',
+             'MultiHead', 'head', 'LayerNorm', 'BN', 'ReLU', 'KL', 'dim', 'data', 'old', 'model', 'simple', 'CLIP'}
+# codes the extractor reads wrongly: (in TeX's large-symbol font, code) -> sign
+FIXES = {(True, 'h'): '[', (True, 'i'): ']', (False, 'ǫ'): 'ϵ'}
+ATOM = re.compile(r'(?:[^\s+\-−±∓=<>≤≥≈←→⇒·×,;:|]|\([^()]*\)|\[[^\[\]]*\])+')
+
+
+class Ch:
+    """One character or one already-read group, with its box and baseline."""
+    __slots__ = ('x0', 'x1', 'top', 'bottom', 'base', 'size', 'text', 'piece', 'floating')
+
+    def __init__(self, x0, x1, top, bottom, base, size, text, piece=False):
+        self.x0, self.x1, self.top, self.bottom, self.base, self.size, self.text, self.piece = \
+            x0, x1, top, bottom, base, size, text, piece
+        self.floating = False
+
+    @property
+    def mid(self):
+        return (self.x0 + self.x1) / 2
+
+
+def joined(chars):
+    """A macron, hat or tilde glyph that sits on its letter's own baseline (TeX's bar over a letter) is joined to that letter."""
+    marks = [c for c in chars if c[1] in structure.ACCENTS]
+    gone = set()
+    out = list(chars)
+    for mark in marks:
+        centre = (mark[0].x0 + mark[0].x1) / 2
+        under = [(k, c) for k, c in enumerate(out) if c is not mark and len(c[1]) == 1 and c[1].isalpha() and c[0].x0 - 1 <= centre <= c[0].x1 + 1
+                 and abs(c[3][1] - mark[3][1]) <= .3 * c[2] and k not in gone]
+        if under:
+            k, letter = min(under, key=lambda kc: abs((kc[1][0].x0 + kc[1][0].x1) / 2 - centre))
+            out[k] = (letter[0], unicodedata.normalize('NFC', letter[1] + structure.ACCENTS[mark[1]]), letter[2], letter[3])
+            gone.add(id(mark))
+    return [c for c in out if id(c) not in gone]
+
+
+def page_chars(page):
+    chars, big = [], set()
+    for block in page.get_text('rawdict')['blocks']:
+        for line in block.get('lines', []):
+            if abs(line['dir'][0] - 1) > .01 or abs(line['dir'][1]) > .01:
+                continue
+            for span in line['spans']:
+                radical = span['font'].upper().startswith(('CMSY', 'CMEX'))
+                for c in span.get('chars', []):
+                    if not c['c'].strip():
+                        continue
+                    value = '√' if radical and c['c'] == 'p' else structure.large_symbol(span['font'], c['c'])
+                    value = FIXES.get((structure.large_symbol_font(span['font']), value), value)
+                    if structure.large_symbol_font(span['font']) and value == c['c'] and (value < ' ' or '\ue000' <= value <= '\uf8ff'):
+                        continue  # a piece of a tall bracket
+                    b = c['bbox']
+                    item = (structure.pdfengine.Rect(b), value, span['size'], c['origin'])
+                    chars.append(item)
+                    if structure.large_symbol_font(span['font']) and value != '√':
+                        big.add(id(item))
+    out = []
+    for item in joined(structure.joined_accents(chars)):
+        r, v, s, o = item
+        ch = Ch(r.x0, r.x1, r.y0, r.y1, o[1], s, v)
+        ch.floating = id(item) in big
+        if ch.text in OPERATORS and ch.text not in '∫∮' and ch.x1 - ch.x0 < .9 * s and ch.floating:
+            ch.x1 = ch.x0 + 1.05 * s  # a sign whose font lacks widths: the printed sign is about an em wide
+        out.append(ch)
+    return out
+
+
+def vincula(pool, bars):
+    """Rules that start at a root sign's right edge: the line over a radicand."""
+    return [b for b in bars if any(c.text == '√' and abs(b[0] - c.x1) <= 3 and c.top - 3 <= b[2] <= c.bottom + 1 for c in pool)]
+
+
+def stack(pool, bar, above, size, bars=()):
+    """The characters stacked above or below a bar: successive lines, none more than ~1.5 sizes from the last."""
+    near = [c for c in pool if bar[0] - 2 <= c.mid <= bar[1] + 2
+            and ((c.base <= bar[2] - .1 * c.size or c.base < bar[2] + .2 * c.size and c.bottom <= bar[2] + .3 * c.size) if above
+                 else (c.base >= bar[2] + .5 * c.size or c.top >= bar[2] - .3 * c.size))]
+    if above:
+        near = [c for c in near if c.base <= bar[2] + .2 * size]
+    else:
+        near = [c for c in near if c.base > bar[2]]
+    hanging = [c for c in near if c.floating]
+    near = [c for c in near if not c.floating]
+    near.sort(key=lambda c: abs(bar[2] - c.base))
+    taken, reach = [], bar[2]
+    rows = []
+    for b in bars:
+        if b is not bar and bar[0] - 2 <= b[0] and b[1] <= bar[1] + 2 and (b[2] < bar[2] if above else b[2] > bar[2]):
+            rows.append([b[2], []])
+    for c in near:
+        for row in rows:
+            if abs(row[0] - c.base) <= .45 * size:
+                row[1].append(c)
+                break
+        else:
+            rows.append([c.base, [c]])
+    rows.sort(key=lambda row: abs(bar[2] - row[0]))
+    can_main = True
+    roofs = vincula(pool, bars)
+    for row in rows:
+        base, members = row
+        if members:
+            low, high = min(c.top for c in members), max(c.bottom for c in members)
+        else:
+            low = high = base
+        gap = max(0, (reach - high) if above else (low - reach))
+        if gap > .3 * size:
+            break
+        biggest = max((c.size for c in members), default=0)
+        script = any(o is not row and o[1] and abs(o[0] - base) <= 1.1 * size and max(c.size for c in o[1]) * .85 >= biggest
+                     for o in rows)
+        if members and taken and script and not any(t.size * .85 >= biggest and any(m.x0 - .6 * size <= t.x1 and t.x0 <= m.x1 + .6 * size for m in members)
+                                                    for t in taken):
+            break  # a small line that is not a script of anything in this stack belongs to another formula
+        if members and not script and not can_main:
+            # another line of text without a bar between is not part of this stack, unless a bar of a nested fraction follows it
+            edge = reach
+            if not any(b is not bar and b not in roofs and bar[0] - 2 <= b[0] and b[1] <= bar[1] + 2 and ((b[2] < edge and b[2] > edge - .9 * size) if above
+                                                                                   else (b[2] > edge and b[2] < edge + .9 * size)) for b in bars):
+                break
+        if not members:
+            can_main = True
+        elif not script:
+            can_main = False
+        taken += members
+        reach = low if above else high
+    if taken:
+        low, high = min(c.top for c in taken), max(c.bottom for c in taken)
+        taken += [c for c in hanging if low - .5 * size <= c.base <= high]
+    return taken
+
+
+def plain(text):
+    return re.sub(r'\s', '', text)
+
+
+def strip_scripts(text):
+    """text without its _{...}, ^{...}, _x and ^x scripts and with each bracketed group shown as ()."""
+    out, depth, index = '', 0, 0
+    while index < len(text):
+        ch = text[index]
+        if ch in '_^':
+            index += 1
+            if index < len(text) and text[index] == '{':
+                level = 0
+                while index < len(text):
+                    level += (text[index] == '{') - (text[index] == '}')
+                    index += 1
+                    if level == 0:
+                        break
+            else:
+                index += 1
+            continue
+        if ch in '([':
+            if depth == 0:
+                out += '('
+            depth += 1
+        elif ch in ')]':
+            depth -= 1
+            if depth == 0:
+                out += ')'
+        elif depth == 0:
+            out += ch
+        index += 1
+    return out
+
+
+def wordy(text):
+    """True when a fraction side carries words rather than a formula."""
+    for name in sorted(FUNCTIONS, key=len, reverse=True):
+        text = text.replace(name, ' ')
+    runs = re.findall(r'[A-Za-z]{4,}', text)
+    return any(len(r) >= 6 for r in runs) or len(runs) >= 2
+
+
+def wrapped(text):
+    """A fraction side or radicand, in brackets when it has an operator at its top level or several factors."""
+    top = strip_scripts(text)
+    if re.search(r'[+\-−±∓=<>≤≥≈←→⇒·×,;|∧∨\s]', top):
+        return f'({text})'
+    top = re.sub(r'(?:' + '|'.join(sorted(FUNCTIONS, key=len, reverse=True)) + r')', 'f', top)
+    factors = len(re.findall(r'\d+|[^\W\d_]|\(\)', top))
+    return f'({text})' if factors >= 4 else text
+
+
+def group(items, size):
+    """Items (characters, groups) of one line, as a (base, text) pair read left to right with scripts marked."""
+    items = sorted(items, key=lambda c: (c.x0, c.base))
+    if not items:
+        return None, ''
+    top = max(c.size for c in items if not c.piece) if any(not c.piece for c in items) else size
+    mains = [c for c in items if c.piece or c.size >= .85 * top]
+    base = median(c.base for c in mains)
+    out, previous, last_main = [], None, None
+    index = 0
+    while index < len(items):
+        c = items[index]
+        if c in mains:
+            gap = c.x0 - previous.x1 if previous is not None else 0
+            if previous is not None and gap > .3 * top and (out and (out[-1][-1:].isalnum() or out[-1][-1:] in ')]}')) \
+                    and (c.text[:1].isalnum() or c.text[:1] in '([√'):
+                out.append(' ')
+            out.append(c.text)
+            previous, last_main = c, c
+            index += 1
+            continue
+        run = []
+        while index < len(items) and items[index] not in mains:
+            run.append(items[index])
+            index += 1
+        if last_main is None:
+            out.append(group(run, top)[1])
+            continue
+        sups = [s for s in run if (base - s.base) / top > .15 or ((base - s.base) / top >= -.1 and s.base < base)]
+        subs = [s for s in run if s not in sups]
+        text = ''
+        if subs:
+            inner = group(subs, top)[1]
+            text += '_' + (inner if len(plain(inner)) == 1 else '{' + inner + '}')
+        if sups:
+            inner = re.sub(r'(?<=\d)=(?=\d)', '/', group(sups, top)[1])  # a slash set in a font whose slash sits on the equals code
+            text += '^' + (inner if len(plain(inner)) == 1 else '{' + inner + '}')
+        out.append(text)
+        previous = run[-1] if previous is None else previous if previous.x1 > run[-1].x1 else run[-1]
+    return base, ''.join(out).strip()
+
+
+def read(chars, bars, size, depth=0):
+    """Replace each fraction, root, big operator and overbar among chars by one group; returns the new list."""
+    pool = list(chars)
+    bars = list(bars)
+    if depth > 6:
+        return pool
+    roots = [c for c in pool if c.text == '√']
+    # Roots: a rule that starts at the sign's right edge and runs over the radicand.
+    for bar in sorted(bars, key=lambda b: -(b[1] - b[0])):
+        sign = [r for r in roots if r in pool and abs(bar[0] - r.x1) <= 3 and r.top - 3 <= bar[2] <= r.bottom + 1]
+        if not sign:
+            continue
+        sign = sign[0]
+        inner = [c for c in stack(pool, bar, False, size, bars) if c is not sign]
+        if not inner:
+            continue
+        index = [c for c in pool if c.size < .85 * size and sign.x0 - 6 <= c.mid <= sign.x0 + 2 and sign.base - 1.3 * size < c.base < sign.base - .3 * size
+                 and c is not sign]
+        for c in inner + index + [sign]:
+            if c in pool:
+                pool.remove(c)
+        low = max(c.bottom for c in inner)
+        nested = [b for b in bars if b is not bar and bar[0] - 1 <= b[0] and b[1] <= bar[1] + 1 and bar[2] < b[2] <= low + .3 * size]
+        text = group(read(inner, nested, size, depth + 1), size)[1]
+        prefix = group(index, size)[1] if index else ''
+        base = median(c.base for c in inner)
+        pool.append(Ch(sign.x0 - (6 if index else 0), bar[1], bar[2] - 1, max(c.bottom for c in inner), base, size,
+                       (f'{prefix}√' if prefix else '√') + (text if len(plain(text)) == 1 or ATOM.fullmatch(text) else '(' + text + ')'), True))
+        if bar in bars:
+            bars.remove(bar)
+        for b in nested:
+            if b in bars:
+                bars.remove(b)
+    # Fractions, widest bar first.
+    for bar in sorted(bars, key=lambda b: -(b[1] - b[0])):
+        if bar not in bars:
+            continue
+        top, bottom = stack(pool, bar, True, size, bars), stack(pool, bar, False, size, bars)
+        if not top or not bottom:
+            continue
+        width = bar[1] - bar[0]
+        sides = lambda side: (min(c.x0 for c in side), max(c.x1 for c in side))
+        (t0, t1), (b0, b1) = sides(top), sides(bottom)
+        if max(t1, b1) - bar[1] > 1.2 * size or bar[0] - min(t0, b0) > 1.2 * size or width - max(t1 - t0, b1 - b0) > 2.6 * size:
+            continue
+        # a bar through a glyph is a strikethrough
+        if any(bar[0] < c.x1 and c.x0 < bar[1] and c.base - .7 * c.size < bar[2] < c.base - .12 * c.size and c.size >= size * .85 for c in pool
+               if c not in top and c not in bottom and not c.piece):
+            continue
+        high, low = min(c.top for c in top), max(c.bottom for c in bottom)
+        inside = [b for b in bars if b is not bar and bar[0] - 2 <= b[0] and b[1] <= bar[1] + 2 and high - .3 * size <= b[2] <= low + .3 * size]
+        upper = [b for b in inside if b[2] < bar[2]]
+        lower = [b for b in inside if b[2] > bar[2]]
+        up = group(read(top, upper, size, depth + 1), size)[1]
+        down = group(read(bottom, lower, size, depth + 1), size)[1]
+        if wordy(up) or wordy(down):
+            continue  # a rule over or under words (a citation, a chart label) is not a fraction
+        for c in top + bottom:
+            pool.remove(c)
+        for b in inside:
+            if b in bars:
+                bars.remove(b)
+        axis = bar[2] + .25 * size
+        pool.append(Ch(min(bar[0], t0, b0), max(bar[1], t1, b1), min(c.top for c in top), max(c.bottom for c in bottom), axis, size,
+                       f'{wrapped(up)}/{wrapped(down)}', True))
+        if bar in bars:
+            bars.remove(bar)
+    # Sums, products, integrals and words such as lim and max, with limits above and below.
+    pool = limited(pool, size)
+    # Overbars: a short rule right over characters with nothing above it.
+    for bar in list(bars):
+        under = [c for c in pool if bar[0] - 1.5 <= c.mid <= bar[1] + 1.5 and 0 <= c.top - bar[2] <= .45 * size and not c.piece
+                 and c.text.isalnum()]
+        if under and not any(c for c in pool if bar[0] <= c.mid <= bar[1] and c.base < bar[2] and bar[2] - c.bottom < .8 * size):
+            for c in under:
+                c.text += '\u0304'
+    return pool
+
+
+def limited(pool, size):
+    pool = list(pool)
+    for op in [c for c in pool if c.text in OPERATORS and c in pool]:
+        if op.text in '∫∮':
+            continue
+        span = (op.x0 - 1.6 * size, op.x1 + 1.6 * size)
+        small = [c for c in pool if c is not op and c.size < op.size * .85 and span[0] <= c.mid <= span[1]]
+        # TeX's large signs hang below their baseline, so limits are placed by their distance from it
+        near = sorted((c for c in small if -1.8 * size < c.base - op.base < 1.8 * size), key=lambda c: c.base)
+        rows = []
+        for c in near:
+            if rows and c.base - rows[-1][0] <= .4 * size:
+                rows[-1][1].append(c)
+            else:
+                rows.append([c.base, [c]])
+        split = []
+        for base, members in rows:
+            members.sort(key=lambda c: c.x0)
+            part = [members[0]]
+            for c in members[1:]:
+                if c.x0 - part[-1].x1 > .5 * size:
+                    split.append([base, part])
+                    part = []
+                part.append(c)
+            split.append([base, part])
+        rows = split
+        # limits set over and under the sign are centred on it; beside it they are ordinary scripts
+        rows = [r for r in rows if abs((min(c.x0 for c in r[1]) + max(c.x1 for c in r[1])) / 2 - (op.x0 + op.x1) / 2) <= .35 * size + .25 * (op.x1 - op.x0)]
+        if len(rows) >= 2 and rows[-1][0] - rows[0][0] >= .6 * size:
+            above, below = rows[0][1], rows[-1][1]
+        elif rows:
+            above, below = (rows[0][1], []) if rows[0][0] < op.base else ([], rows[0][1])
+        else:
+            above, below = [], []
+        if not (above or below):
+            continue
+        for c in above + below:
+            pool.remove(c)
+        pool.remove(op)
+        text = op.text
+        if below:
+            inner = group(below, size)[1]
+            text += '_' + ('{' + inner + '}' if len(plain(inner)) > 1 else inner)
+        if above:
+            inner = group(above, size)[1]
+            text += '^' + ('{' + inner + '}' if len(plain(inner)) > 1 else inner)
+        piece = Ch(min(c.x0 for c in above + below + [op]), max(c.x1 for c in above + below + [op]), op.top, op.bottom,
+                   op.base, op.size, text, True)
+        piece.floating = True
+        pool.append(piece)
+    # words with limits under them: lim, max, min
+    mains = sorted([c for c in pool if not c.piece and c.size >= size * .85], key=lambda c: (round(c.base), c.x0))
+    words = sorted(LIMIT_WORDS, key=len, reverse=True)
+    index = 0
+    while index < len(mains):
+        run = None
+        for w in words:
+            part = mains[index:index + len(w)]
+            if ''.join(c.text for c in part) == w and all(abs(c.base - part[0].base) < .2 * size for c in part) \
+                    and all(-.4 * size < b.x0 - a.x1 < .3 * size for a, b in zip(part, part[1:])):
+                run = part
+                break
+        if run is None:
+            index += 1
+            continue
+        index += len(run)
+        word = ''.join(c.text for c in run)
+        x0, x1 = run[0].x0, run[-1].x1
+        below = [c for c in pool if c.size < size * .85 and x0 - .3 * size <= c.mid <= x1 + .3 * size and c.base - run[0].base > .5 * size
+                 and c.base - run[0].base < 1.8 * size]
+        if not below:
+            continue
+        for c in below + run:
+            if c in pool:
+                pool.remove(c)
+        inner = group(below, size)[1]
+        pool.append(Ch(x0, max(x1, max(c.x1 for c in below)), run[0].top, max(c.bottom for c in below), run[0].base, size,
+                       word + '_' + ('{' + inner + '}' if len(plain(inner)) > 1 else inner), True))
+    return pool
+
+
+def settle(chars, size):
+    """A big sign or bracket hangs below its own baseline: give it the baseline of the text just beside it."""
+    fixed = [m for m in chars if not m.floating and m.size >= .85 * size]
+    for c in chars:
+        if not c.floating:
+            continue
+        low, high = (0.9, 1.5) if c.text in '∫∮' else (.65, 1.0) if c.text in OPERATORS else (-.2, 1.4)
+        near = [m for m in fixed if -.4 * size < m.x0 - c.x1 < 1.6 * size or -.4 * size < c.x0 - m.x1 < 1.6 * size]
+        distance = lambda b: max(c.base + low * size - b, b - (c.base + high * size), 0)
+        near = [m.base for m in near if distance(m.base) < .3 * size]
+        support = lambda b: sum(abs(m.base - b) < .3 * size and abs(m.mid - c.mid) < 6 * size for m in fixed)
+        shift = (min(near, key=lambda b: (-support(b), distance(b))) if near else c.base + (low + high) / 2 * size) - c.base
+        c.base += shift
+        c.top += shift
+        c.bottom += shift
+        c.floating = False
+
+
+def candidate_bars(page):
+    limit = min(200, page.rect.width * .4)
+    bars = [b for b in structure.drawn_bars(page) if 2.5 <= b[1] - b[0] <= limit]
+    return bars if len(bars) <= 600 else []
+
+
+def prose(line):
+    """True when the characters of a line carry running text: long runs of letters, or several ordinary words."""
+    text = ''.join(c.text if not c.piece else ' ' for c in sorted(line, key=lambda c: c.x0))
+    for name in sorted(FUNCTIONS, key=len, reverse=True):
+        text = text.replace(name, ' ')
+    runs = re.findall(r'[A-Za-z]{4,}', text)
+    parts = sorted((c for c in line if not c.piece and c.size >= .85 * max(m.size for m in line if not m.piece)), key=lambda c: c.x0) \
+        if any(not c.piece for c in line) else []
+    spaces = sum(1 for a, b in zip(parts, parts[1:]) if a.text[-1:].isalpha() and b.text[:1].isalpha() and .22 * a.size < b.x0 - a.x1 < 1.5 * a.size)
+    return any(len(r) >= 9 for r in runs) or len(runs) >= 3 or spaces >= 3
+
+
+def equation_text(page):
+    """Whole lines of the page's displayed equations: [(top of the line, text)], in reading order of the page."""
+    chars = page_chars(page)
+    if not chars:
+        return []
+    size = median(c.size for c in chars)
+    if not 5 <= size <= 16:
+        return []
+    settle(chars, size)
+    bars = candidate_bars(page)
+    pool = read(chars, bars, size)
+    composites = [c for c in pool if c.piece]
+    if not composites:
+        return []
+    # lines of main-size items by baseline
+    mains = sorted((c for c in pool if c.piece or c.size >= .85 * size), key=lambda c: c.base)
+    lines = []
+    for c in mains:
+        if lines and abs(c.base - lines[-1][0]) < .35 * size:
+            lines[-1][1].append(c)
+            lines[-1][0] = median(m.base for m in lines[-1][1])
+        else:
+            lines.append([c.base, [c]])
+    small = [c for c in pool if not (c.piece or c.size >= .85 * size)]
+    result = []
+    for base, members in lines:
+        members.sort(key=lambda c: c.x0)
+        # split a line where there is a wide gap (a second column or a number at the margin)
+        segments = [[members[0]]]
+        for c in members[1:]:
+            covered = any(not (s.piece or s.size >= .85 * size) and abs(s.base - base) <= 1.15 * size
+                          and s.x0 < c.x0 and s.x1 > segments[-1][-1].x1 - .3 * size for s in small)
+            if c.x0 - segments[-1][-1].x1 > 2.2 * size and not (covered and c.x0 - segments[-1][-1].x1 < 4 * size):
+                segments.append([])
+            segments[-1].append(c)
+        for segment in segments:
+            if not any(c.piece for c in segment) and not (
+                    any(c.text in RELATIONS for c in segment) and any(c.size < .85 * size for c in small
+                                                                      if segment[0].x0 <= c.x0 <= segment[-1].x1 and abs(c.base - base) < size)):
+                continue
+            x0, x1 = segment[0].x0, segment[-1].x1
+            attached = []
+            while True:
+                more = [c for c in small if c not in attached and x0 - .3 * size <= c.x0 <= x1 + .6 * size + sum(a.x1 - a.x0 for a in attached)
+                        and abs(c.base - base) <= 1.15 * size
+                        and any(-(.15 if m in attached else .4) * size <= c.x0 - m.x1 <= .5 * size and (m.size >= .85 * size and abs(m.base - base) <= .35 * size or m in attached)
+                                for m in segment + attached)]
+                if not more:
+                    break
+                attached += more
+            line = segment + attached
+            if prose(line):
+                continue
+            text = group(line, size)[1]
+            if len(plain(text)) < 4 or re.match(r'\d+:', text):
+                continue
+            if not any(c.piece for c in segment) and re.search(r'[A-Za-z]{4,}', re.sub('|'.join(sorted(FUNCTIONS, key=len, reverse=True)), ' ', text)):
+                continue  # no fraction, root or big sign in it, and words: running text, not a formula
+            result.append((base, text))
+    return [t for _, t in result]

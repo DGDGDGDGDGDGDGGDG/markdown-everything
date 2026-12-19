@@ -6,6 +6,7 @@ finds tables. All positions are in page space: the page as displayed, origin top
 """
 import ctypes
 import math
+import re
 import unicodedata
 from pathlib import Path
 from types import SimpleNamespace
@@ -47,6 +48,11 @@ TEX_CODES = {
     'CMMI': 'ΓΔΘΛΞΠΣΥΦΨΩαβγδϵζηθικλμνξπρστυφχ',
     'CMSY': '−·×∗÷⋄±∓⊕⊖⊗⊘⊙○∘∙≍≡⊆⊇≤≥⪯⪰∼≈⊂⊃≪≫≺≻',
 }
+
+
+# One typesetter's math set (fonts named AdvP + six hex digits) puts brackets, plus and equals on other codes.
+PI_FONT = re.compile(r'(?:[A-Z]{6}\+)?AdvP[0-9A-F]{6}$')
+PI_CODES = {'ð': '(', 'Þ': ')', 'þ': '+', '¼': '='}
 
 
 # Ascender and descender of the standard fonts a PDF may name without embedding them.
@@ -438,6 +444,8 @@ class Page:
             tex = TEX_CODES.get(font[0][:4])
             if code < 0x20 and tex:
                 value = tex[code]
+            elif chr(code) in PI_CODES and PI_FONT.match(font[0]):
+                value = PI_CODES[chr(code)]
             elif code == 0 and font[0].startswith('CMEX'):
                 value = '\0'  # a big bracket, known by its code alone
             else:

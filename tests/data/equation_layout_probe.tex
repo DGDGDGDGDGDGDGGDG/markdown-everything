@@ -1,0 +1,17 @@
+\documentclass[11pt]{article}
+\usepackage{amsmath,amssymb}
+\pagestyle{empty}
+\begin{document}
+\section*{Objectives}
+\[ \min_G \max_D V(D,G) = \mathbb{E}_{x\sim p_{data}(x)}[\log D(x)] + \mathbb{E}_{z\sim p_z(z)}[\log(1-D(G(z)))] \]
+\[ L_{simple} = \mathbb{E}_{t,x_0,\epsilon}\left[ \left\| \epsilon - \epsilon_\theta(\sqrt{\bar\alpha_t}x_0+\sqrt{1-\bar\alpha_t}\epsilon, t)\right\|^2 \right] \]
+\[ \hat A_t = \delta_t + (\gamma\lambda)\delta_{t+1} + \cdots + (\gamma\lambda)^{T-t+1}\delta_{T-1} \]
+\[ r_t(\theta) = \frac{\pi_\theta(a_t\mid s_t)}{\pi_{\theta_{old}}(a_t\mid s_t)} \]
+\[ \mu_t = \frac{1}{\sqrt{\alpha_t}}\left(x_t - \frac{\beta_t}{\sqrt{1-\bar\alpha_t}}\epsilon\right) \]
+\[ \int_0^\infty e^{-x^2}\,dx = \frac{\sqrt{\pi}}{2} \]
+\[ \prod_{t=1}^{T} q(x_t\mid x_{t-1}) \]
+\[ \frac{\partial L}{\partial x_i} = \sum_{j=1}^{m} \frac{\partial L}{\partial y_j}\frac{\partial y_j}{\partial x_i} \]
+\[ \sigma^2_B = \frac{1}{m}\sum_{i=1}^{m}(x_i-\mu_B)^2 \]
+\[ p(w_O\mid w_I) = \frac{\exp(v'^{\top}_{w_O}v_{w_I})}{\sum_{w=1}^{W}\exp(v'^{\top}_{w}v_{w_I})} \]
+\[ \frac{a+\frac{1}{b}}{c-\frac{d}{e}} \]
+\end{document}
