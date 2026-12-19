@@ -23,14 +23,21 @@ FIXES = {(True, 'h'): '[', (True, 'i'): ']', (False, 'ǫ'): 'ϵ'}
 ATOM = re.compile(r'(?:[^\s+\-−±∓=<>≤≥≈←→⇒·×,;:|]|\([^()]*\)|\[[^\[\]]*\])+')
 
 
+class Chars(list):
+    """The characters of a page, with the boxes of the tall-bracket pieces that were left out."""
+    dropped = ()
+
+
 class Ch:
     """One character or one already-read group, with its box and baseline."""
-    __slots__ = ('x0', 'x1', 'top', 'bottom', 'base', 'size', 'text', 'piece', 'floating')
+    __slots__ = ('x0', 'x1', 'top', 'bottom', 'base', 'size', 'text', 'piece', 'floating', 'font', 'texty')
 
     def __init__(self, x0, x1, top, bottom, base, size, text, piece=False):
         self.x0, self.x1, self.top, self.bottom, self.base, self.size, self.text, self.piece = \
             x0, x1, top, bottom, base, size, text, piece
         self.floating = False
+        self.font = ''
+        self.texty = 0
 
     @property
     def mid(self):
@@ -74,7 +81,7 @@ def stacked_pieces(chars, big):
 
 
 def page_chars(page):
-    chars, big = [], set()
+    chars, big, fonts, dropped = [], set(), {}, []
     for block in page.get_text('rawdict')['blocks']:
         for line in block.get('lines', []):
             if abs(line['dir'][0] - 1) > .01 or abs(line['dir'][1]) > .01:
@@ -87,9 +94,11 @@ def page_chars(page):
                     value = '√' if radical and c['c'] == 'p' else structure.large_symbol(span['font'], c['c'])
                     value = FIXES.get((structure.large_symbol_font(span['font']), value), value)
                     if structure.large_symbol_font(span['font']) and value == c['c'] and (value < ' ' or '\ue000' <= value <= '\uf8ff'):
+                        dropped.append(structure.pdfengine.Rect(c['bbox']))
                         continue  # a piece of a tall bracket
                     b = c['bbox']
                     item = (structure.pdfengine.Rect(b), value, span['size'], c['origin'])
+                    fonts[(round(b[0], 1), round(c['origin'][1], 1))] = span['font']
                     chars.append(item)
                     if structure.large_symbol_font(span['font']) and value != '√':
                         big.add(id(item))
@@ -99,12 +108,24 @@ def page_chars(page):
         r, v, s, o = item
         ch = Ch(r.x0, r.x1, r.y0, r.y1, o[1], s, v)
         ch.floating = id(item) in big and id(item) not in placed
+        ch.font = fonts.get((round(r.x0, 1), round(o[1], 1)), '')
         if ch.text in OPERATORS and ch.text not in '∫∮' and ch.x1 - ch.x0 < .9 * s and ch.floating:
             ch.x1 = ch.x0 + 1.05 * s  # a sign whose font lacks widths: the printed sign is about an em wide
         if ch.text == '√' and ch.x1 - ch.x0 < .7 * s:
             ch.x1 = ch.x0 + .83 * s  # a radical sign whose font lacks widths: it is about 0.83 em wide, and the rule starts at its edge
         out.append(ch)
-    return out
+    result = Chars(out)
+    result.dropped = dropped
+    return result
+
+
+def words_left(items):
+    """How many letters of text fonts among items are not part of a function name: a piece with such letters holds words."""
+    letters = ''.join(c.text for c in sorted((c for c in items if not c.piece and c.text.isalpha() and not c.font.upper().startswith(MATH_FONTS)
+                                              and not ITALIC.search(c.font) and c.text.isascii()), key=lambda c: (c.x0)))
+    for name in sorted(KNOWN_WORDS, key=len, reverse=True):
+        letters = letters.replace(name, '')
+    return len(letters) + sum(c.texty for c in items if c.piece)
 
 
 def vincula(pool, bars):
@@ -335,6 +356,7 @@ def read(chars, bars, size, depth=0):
         axis = bar[2] + .25 * size
         pool.append(Ch(min(bar[0], t0, b0), max(bar[1], t1, b1), min(c.top for c in top), max(c.bottom for c in bottom), axis, size,
                        f'{wrapped(up)}/{wrapped(down)}', True))
+        pool[-1].texty = words_left(top + bottom)
         if bar in bars:
             bars.remove(bar)
     # Sums, products, integrals and words such as lim and max, with limits above and below.
@@ -441,11 +463,97 @@ def settle(chars, size):
         distance = lambda b: max(c.base + low * size - b, b - (c.base + high * size), 0)
         near = [m.base for m in near if distance(m.base) < .3 * size]
         support = lambda b: sum(abs(m.base - b) < .3 * size and abs(m.mid - c.mid) < 6 * size for m in fixed)
-        shift = (min(near, key=lambda b: (-support(b), distance(b))) if near else c.base + (low + high) / 2 * size) - c.base
+        chosen = min(near, key=lambda b: (-support(b), distance(b))) if near else c.base + (low + high) / 2 * size
+        if c.text in '()[]{}' and near:
+            # a bracket whose middle lies on the text line above (its box only touches that line) goes to a line it lies on
+            middle = (c.top + c.bottom) / 2
+            if c.top >= chosen - .05 * size and not chosen - .85 * size <= middle <= chosen + .3 * size:
+                on = [b for b in near if b - .85 * size <= middle <= b + .3 * size]
+                chosen = min(on, key=lambda b: (-support(b), distance(b))) if on else chosen
+        shift = chosen - c.base
         c.base += shift
         c.top += shift
         c.bottom += shift
         c.floating = False
+
+
+def attach_small(segment, small, size, base):
+    """The small characters (scripts, limits) that belong to the main-size items of a line segment."""
+    x0, x1 = segment[0].x0, segment[-1].x1
+    integral = any(c.text in '∫∮' for c in segment)  # its limits sit farther from the line than ordinary scripts
+    attached = []
+    while True:
+        more = [c for c in small if c not in attached and x0 - .3 * size <= c.x0 <= x1 + .6 * size + sum(a.x1 - a.x0 for a in attached)
+                and -(1.5 if integral else .85) * size <= c.base - base <= (1.15 if integral else .55) * size
+                and any(-(.15 if m in attached else .4) * size <= c.x0 - m.x1 <= .5 * size and (m.size >= .85 * size and abs(m.base - base) <= .35 * size or m in attached)
+                        for m in segment + attached)]
+        if not more:
+            break
+        attached += more
+    return attached
+
+
+ITALIC = re.compile(r'(?:\.I|[-,]?Ital(?:ic)?|[-,]It|Oblique)(?:\+\w+)?$')
+MATH_FONTS = ('CMMI', 'CMSY', 'CMEX', 'MSBM', 'MSAM', 'EUFM', 'EUSM', 'RTXMI', 'TXSY', 'TXMI', 'LMMATH', 'CMBSY', 'CMMIB', 'STIXMATH', 'CAMBRIAMATH')
+
+
+def math_runs(segment, size, small=()):
+    """Stretches of a line of running text that are formulas: characters of math fonts, the digits and brackets
+    between them, and function names, cut at every word of the text and at every wide gap."""
+    items = sorted(segment, key=lambda c: c.x0)
+    kind = []
+    for c in items:
+        if c.piece or c.font.upper().startswith(MATH_FONTS):
+            kind.append('m')
+        elif c.text.isalpha() and c.text.isascii():
+            kind.append('t')
+        else:
+            kind.append('n')
+    # a function name set in a text font is part of the formula when it is one of the known words
+    k = 0
+    while k < len(items):
+        if kind[k] == 't':
+            e = k
+            while e + 1 < len(items) and kind[e + 1] == 't' and items[e + 1].x0 - items[e].x1 < .2 * size:
+                e += 1
+            if ''.join(c.text for c in items[k:e + 1]) in KNOWN_WORDS:
+                kind[k:e + 1] = ['n'] * (e + 1 - k)
+            k = e + 1
+        else:
+            k += 1
+    # short italic groups of letters are variables (G M for a product), not words, unless they are a common word
+    k = 0
+    while k < len(items):
+        if kind[k] == 't':
+            e = k
+            while e + 1 < len(items) and kind[e + 1] == 't' and items[e + 1].x0 - items[e].x1 < .12 * size:
+                e += 1
+            word = ''.join(c.text for c in items[k:e + 1])
+            if e - k < 3 and all(ITALIC.search(c.font) for c in items[k:e + 1]) and not PROSE_WORDS.fullmatch(word):
+                kind[k:e + 1] = ['m'] * (e + 1 - k)
+            k = e + 1
+        else:
+            k += 1
+    runs, current = [], []
+
+    def flush():
+        while current and kind[current[-1]] == 'n' and (items[current[-1]].text in '.,;:' or items[current[-1]].text.isdigit() and False):
+            current.pop()
+        while current and kind[current[0]] == 'n' and items[current[0]].text in '.,;:)]':
+            current.pop(0)
+        if current and any(kind[k] == 'm' for k in current):
+            runs.append([items[k] for k in current])
+        current.clear()
+    for k, c in enumerate(items):
+        previous = items[current[-1]] if current else None
+        wide = previous is not None and c.x0 - previous.x1 > .7 * size and not any(
+            s.x0 >= previous.x1 - .3 * size and s.x1 <= c.x0 + .3 * size and abs(s.base - previous.base) < size for s in small)  # scripts fill a gap
+        if current and (kind[k] == 't' or wide):
+            flush()
+        if kind[k] != 't':
+            current.append(k)
+    flush()
+    return runs
 
 
 def candidate_bars(page):
@@ -487,7 +595,7 @@ def joined_statements(text):
     return f'{match.group(1)} {match.group(2)} {match.group(3)}' if match else text
 
 
-def unsure(text, line, pool, size, base, x0, x1):
+def unsure(text, line, pool, size, base, x0, x1, inline=False):
     """True when a line should not be written: it holds control codes or words, or characters of the same band were left out.
 
     A wrong equation is worse than a missing one, so every doubt drops the line.
@@ -516,7 +624,7 @@ def unsure(text, line, pool, size, base, x0, x1):
     row = median(rows) if rows else base  # a root's own baseline can sit a little off the letters beside it
     beside = [c for c in pool if id(c) not in mine and not c.piece and (c.size >= .85 * size or abs(c.base - row) < .1 * size) and abs(c.base - row) < .2 * size
               and len(c.text) == 1 and c.text.isascii() and c.text.isalpha() and (0 <= c.x0 - ends[1] <= 3 * size or 0 <= ends[0] - c.x1 <= 3 * size)]
-    if len(beside) >= 2:
+    if len(beside) >= 2 and not inline:
         return True
     # a stack (c over G) that did not become a fraction, a sign beside the line: something of full size in the band is missing
     return any(id(c) not in mine and (c.piece or c.size >= .85 * size) and x0 <= c.mid <= x1 and .35 * size < abs(c.base - base) <= .9 * size
@@ -528,14 +636,14 @@ def equation_text(page):
     chars = page_chars(page)
     if not chars:
         return []
+    dropped = chars.dropped
     size = median(c.size for c in chars)
     if not 5 <= size <= 16:
         return []
     settle(chars, size)
     bars = candidate_bars(page)
     pool = read(chars, bars, size)
-    composites = [c for c in pool if c.piece]
-    if not composites:
+    if not any(c.piece or c.text in RELATIONS for c in pool):
         return []
     # lines of main-size items by baseline
     mains = sorted((c for c in pool if c.piece or c.size >= .85 * size), key=lambda c: c.base)
@@ -547,7 +655,7 @@ def equation_text(page):
         else:
             lines.append([c.base, [c]])
     small = [c for c in pool if not (c.piece or c.size >= .85 * size)]
-    result = []
+    result, inline = [], []
     for base, members in lines:
         members.sort(key=lambda c: c.x0)
         # split a line where there is a wide gap (a second column or a number at the margin)
@@ -570,18 +678,11 @@ def equation_text(page):
                                      if segment[0].x0 <= c.x0 <= segment[-1].x1 and abs(c.base - base) < size)):
                 continue
             x0, x1 = segment[0].x0, segment[-1].x1
-            integral = any(c.text in '∫∮' for c in segment)  # its limits sit farther from the line than ordinary scripts
-            attached = []
-            while True:
-                more = [c for c in small if c not in attached and x0 - .3 * size <= c.x0 <= x1 + .6 * size + sum(a.x1 - a.x0 for a in attached)
-                        and -(1.5 if integral else .85) * size <= c.base - base <= (1.15 if integral else .55) * size
-                        and any(-(.15 if m in attached else .4) * size <= c.x0 - m.x1 <= .5 * size and (m.size >= .85 * size and abs(m.base - base) <= .35 * size or m in attached)
-                                for m in segment + attached)]
-                if not more:
-                    break
-                attached += more
+            attached = attach_small(segment, small, size, base)
             line = segment + attached
             if prose(line):
+                for run in math_runs(segment, size, small):
+                    inline.append((base, run))
                 continue
             text = group(line, size)[1]
             numbered = re.match(r'\d+:', text)
@@ -596,4 +697,21 @@ def equation_text(page):
             if unsure(re.sub(r' (?:and|or) ', ' ', joined) if joined != text else text, line, pool, size, base, x0, x1):
                 continue
             result.append((base, joined))
+    for base, run in inline:
+        extra = attach_small(run, small, size, base)
+        line = run + extra
+        relation = any(c.text in RELATIONS for c in run)
+        shaped = any(c.piece and ('/' in c.text or '√' in c.text) for c in run)  # a fraction or a root, not "min" with a subscript
+        if len(run) < 3 and not shaped or not (relation or shaped) or any(c.piece and c.texty >= 2 for c in run):
+            continue
+        text = group(line, size)[1].replace('−→', '→')  # a long arrow is a minus and an arrow head
+        low, high = min(c.top for c in line), max(c.bottom for c in line)
+        if any(run[0].x0 - .6 * size <= d.x0 <= run[-1].x1 + .6 * size and d.y0 < high + .3 * size and d.y1 > low - .3 * size for d in dropped):
+            continue  # a tall bracket round part of the formula was left out of the characters: the line would lose it
+        if len(plain(text)) < 4 or re.match(r'[|‖]?[/=+\-−×·∈<>≤≥≈∼~→←≃≳≲≡≅≪≫∝]', text) or text[-1:] in '=+-×·,':
+            continue
+        if sum(text.count(c) for c in '([') != sum(text.count(c) for c in ')]') or unsure(text, line, pool, size, base, run[0].x0, run[-1].x1, inline=True):
+            continue
+        result.append((base, text))
+    result.sort(key=lambda r: r[0])
     return [t for _, t in result]
