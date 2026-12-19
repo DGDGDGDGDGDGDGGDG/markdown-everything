@@ -39,6 +39,7 @@ def load_engine():
 
 MEDIUM_FILES = ('PP-OCRv6_det_medium.onnx', 'PP-OCRv6_rec_medium.onnx')
 _medium = []
+_medium_failed = []  # set once the medium engine could not be built (for example no network)
 
 
 def medium_ready():
@@ -60,10 +61,16 @@ def medium_ready():
 
 def medium_engine():
     """The OCR engine with the medium models, built once and kept (about 1.3 GB at its peak on a large page)."""
+    if _medium_failed:
+        raise _medium_failed[0]  # do not retry the download on every scanned page
     if not _medium:
         from rapidocr import ModelType, OCRVersion, RapidOCR
-        engine = RapidOCR(params={'Det.model_type': ModelType.MEDIUM, 'Det.ocr_version': OCRVersion.PPOCRV6,
-                                  'Rec.model_type': ModelType.MEDIUM, 'Rec.ocr_version': OCRVersion.PPOCRV6})
+        try:
+            engine = RapidOCR(params={'Det.model_type': ModelType.MEDIUM, 'Det.ocr_version': OCRVersion.PPOCRV6,
+                                      'Rec.model_type': ModelType.MEDIUM, 'Rec.ocr_version': OCRVersion.PPOCRV6})
+        except Exception as error:  # noqa: BLE001 - remember the failure for the life of the process
+            _medium_failed.append(error)
+            raise
         from rapidocr.utils.log import logger
         logger.setLevel('ERROR')
         _medium.append(Engine(engine))

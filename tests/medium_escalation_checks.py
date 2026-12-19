@@ -52,6 +52,25 @@ class Escalation(unittest.TestCase):
                 patch.object(ocr_guard, 'medium_engine', side_effect=MemoryError()):
             self.assertEqual(ocr_prepare.stronger_reading(small, False, reader, 'x.png'), (small, False))
 
+    def test_failed_medium_build_is_not_retried(self):
+        import rapidocr
+        calls = []
+
+        def broken(*args, **kwargs):
+            calls.append(1)
+            raise OSError('no network')
+
+        before = list(ocr_guard._medium_failed)
+        ocr_guard._medium_failed.clear()
+        try:
+            with patch.object(rapidocr, 'RapidOCR', broken):
+                for _ in range(3):
+                    with self.assertRaises(OSError):
+                        ocr_guard.medium_engine()
+            self.assertEqual(len(calls), 1)
+        finally:
+            ocr_guard._medium_failed[:] = before
+
 
 if __name__ == '__main__':
     unittest.main()
