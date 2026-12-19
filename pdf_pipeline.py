@@ -14,6 +14,7 @@ from markitdown import MarkItDown
 
 sys.path.insert(0, str(Path(__file__).parent))  # bundled Python does not add this
 import cross_check
+import textlayer
 import figure_text
 import ocr_prepare
 import pdfengine
@@ -620,6 +621,13 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=()):
             if '\ufffd' in text:
                 reasons.append('replacement characters in extracted text')
             content = structure.repair_cmex_codes(page, content)
+            content = textlayer.fix_text(content)
+            content = textlayer.drop_doubled_lines(content, text)
+            content = textlayer.repair_lines(content, text)
+            damaged = {key: count for key, count in textlayer.damage(content).items() if count and key != 'replacement'}
+            if damaged:
+                reasons.append('unreadable characters in the text layer (' + ', '.join(
+                    f'{count} {key}' for key, count in damaged.items()) + '); verify symbols visually')
             if re.search(r'\(cid:\d+\)', text + '\n' + content, re.IGNORECASE):
                 reasons.append('unreadable PDF character codes in extracted text; verify symbols visually')
             # Text extraction can flatten exponents, subscripts, and relationships
