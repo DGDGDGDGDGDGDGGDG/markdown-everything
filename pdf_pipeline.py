@@ -914,6 +914,7 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=()):
                     reasons.append('chart values read from vector shapes and axis scale; verify against the page')
             if not (hidden_text or layers):
                 content = add_figure_text(page, n, output, content, tables, reasons, regions, get_ocr)
+            content = structure.drop_pie_ocr_lines(structure.drop_empty_tables(content))
             for table in tables:
                 native_table = native_table_markdown(table)
                 data_rows = native_table.splitlines()[2:]

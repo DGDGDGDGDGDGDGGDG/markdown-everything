@@ -264,6 +264,31 @@ def read(page):
     return result + pie_charts(page, words)
 
 
+def log_plots(page):
+    """Plot boxes (left, top, right, bottom) of charts with a logarithmic axis (tick labels 10 with a raised exponent).
+
+    No value is read from such a chart; the boxes let the labels around the plot be listed instead."""
+    lines, rects, paths, dots = segments(page)
+    words = words_of(page)
+    boxes = []
+    for xrun in tick_runs(lines, True):
+        pitch = min(b - a for a, b in zip(xrun[0], xrun[0][1:]))
+        for yrun in tick_runs(lines, False):
+            ys, yspan = yrun
+            if not xrun[0][0] - 2 * pitch <= yspan[1] <= xrun[0][0] + .6 * pitch:
+                continue
+            if not (min(ys) - 5 <= xrun[1][0] <= max(ys) + 2 * pitch + 12):
+                continue
+            yaxis = y_axis(words, yrun)
+            if not (yaxis and not yaxis.numeric and len(yaxis.labels) >= 2
+                    and all(re.fullmatch(r'10\d{1,2}', t.strip()) for _, t in yaxis.labels)):
+                continue
+            ypitch = min(b - a for a, b in zip(yaxis.ticks, yaxis.ticks[1:]))
+            boxes.append((yspan[1], yaxis.ticks[0] - .5 * ypitch, xrun[0][-1] + .5 * pitch, xrun[1][0]))
+            break
+    return boxes
+
+
 PIE_NOTE = ('[Pie chart read from the drawn slices and the labels printed beside them; a share marked "by angle" '
             'is measured from the slice, not printed; verify against the page]')
 

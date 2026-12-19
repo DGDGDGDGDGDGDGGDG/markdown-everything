@@ -3724,6 +3724,10 @@ def chart_regions(page):
 def chart_labels(page, tables=()):
     """Lines listing each kind of label of every drawn bar chart on the page; [] when there is none."""
     regions, swatches = chart_regions(page)
+    import vector_chart  # a line or scatter chart on a log scale has no bars; its plot box comes from its axes
+    for box in vector_chart.log_plots(page):
+        if not any(pdfengine.Rect(*box).intersects(pdfengine.Rect(*r[0])) for r in regions):
+            regions.append((box, []))
     used = set().union(*(t['words'] for t in tables)) if tables else set()
     words = [w for w in page_words(page) if w[5:8] not in used]
     result = []
@@ -3737,6 +3741,37 @@ def chart_labels(page, tables=()):
             roles['legend'] = [x for x in roles['legend']]
             result.append(chart_lines(roles))
     return result
+
+
+def drop_empty_tables(content):
+    """Markdown tables that hold only a heading row (no data row) are removed: they say nothing the page text lacks."""
+    lines = content.split('\n')
+    out, i = [], 0
+    while i < len(lines):
+        if (i + 1 < len(lines) and lines[i].lstrip().startswith('|')
+                and re.fullmatch(r'\s*\|(\s*:?-{3,}:?\s*\|)+\s*', lines[i + 1])
+                and not (i + 2 < len(lines) and lines[i + 2].lstrip().startswith('|'))):
+            i += 2
+            while out and out[-1] == '' and i < len(lines) and lines[i] == '':
+                i += 1
+            continue
+        out.append(lines[i])
+        i += 1
+    return '\n'.join(out)
+
+
+def drop_pie_ocr_lines(content):
+    """With a pie block on the page, local OCR lines that pair a percentage with a name are dropped: the pie
+    block pairs them by slice, and OCR pairings by reading order can contradict it."""
+    if '- Kind: pie chart' not in content:
+        return content
+    names = {m.group(1).casefold() for m in re.finditer(r'^- (?!Kind)([^:\n]+): ', content.split('- Kind: pie chart', 1)[1], re.MULTILINE)}
+
+    def clean(match):
+        kept = [l for l in match.group(2).split('\n')
+                if not (re.search(r'\d\s*%', l) and any(n in l.casefold() for n in names) or re.fullmatch(r'\s*\d+(\.\d+)?\s*%\s*', l))]
+        return match.group(1) + '\n'.join(kept) if kept else ''
+    return re.sub(r'(\n\n\[Local OCR; verify against page\]\n)((?:(?!\n\n).)*)', clean, content, flags=re.DOTALL)
 
 
 def ocr_chart(result):
