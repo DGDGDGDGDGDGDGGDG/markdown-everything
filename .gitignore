@@ -13,3 +13,4 @@ dist/
 *.before-*
 * - PDF check*/
 shortcut-test/
+!tests/data/*.pdf
