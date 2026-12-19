@@ -16,6 +16,17 @@ PIPE_ROW = re.compile(r'^\s*\|', re.MULTILINE)
 LONG_TABLE = 6
 
 
+def crossed(reading, joins):
+    """How many gutter pairs of a two-column page the reading wrote next to each other (it ran across the columns)."""
+    if not joins:
+        return 0
+    pairs = set()
+    for line in reading.splitlines():
+        tokens = line.split()
+        pairs.update(zip(tokens, tokens[1:]))
+    return sum((a[4], b[4]) in pairs for a, b in joins)
+
+
 def scores(reading, page_text, real_table_rows=0):
     """Counts for one reading of a page whose own text is page_text."""
     page_words = {w.casefold() for w in WORD.findall(page_text)}
@@ -33,7 +44,7 @@ def scores(reading, page_text, real_table_rows=0):
     }
 
 
-def compare(first, second, page_text, real_table_rows=0):
+def compare(first, second, page_text, real_table_rows=0, joins=()):
     """Return (verdict, first_scores, second_scores).
 
     verdict is 'agree' (nothing separates them), 'first' or 'second' (that reading
@@ -48,6 +59,12 @@ def compare(first, second, page_text, real_table_rows=0):
             second_better += 1
         elif a[key] < b[key]:
             first_better += 1
+    # Running across the columns of a two-column page: the reading with far fewer such pairs is better.
+    cross_a, cross_b = crossed(first, joins), crossed(second, joins)
+    if cross_a >= 3 and cross_b * 3 <= cross_a:
+        second_better += 1
+    elif cross_b >= 3 and cross_a * 3 <= cross_b:
+        first_better += 1
     margin = max(3, a['real_words'] // 20)  # a few words either way is noise
     if b['real_words'] >= a['real_words'] + margin:
         second_better += 1

@@ -1,6 +1,6 @@
 # Next work
 
-Last reviewed: 19 December 2026 (after the review fixes for PRs 12 to 14 and one score of main on sets 3 to 5), against `status.md`.
+Last reviewed: 19 December 2026 (after the two-column reading fix), against `status.md`.
 
 This file lists open work and its state. `status.md` is the record of what was done and verified; this file is the forward-looking list. Whenever a change finishes, adds, narrows or blocks an item here, update the item in the same change and record "ROADMAP reviewed" in `status.md`. Delete an item once it is done and verified, and say where in `status.md`. Do not leave finished work listed as open, and do not list ideas as planned unless someone intends to do them.
 
@@ -39,15 +39,21 @@ Weakest classes in the latest run: formulas and fractions (set 4 formula 30/62, 
 
 ## Next steps, ranked
 
-1. **open** Weak-scan OCR (another thread is editing the OCR code): low-contrast, tilted or noisy scans; measure on sets 3 to 5 scans only after it lands.
-2. **partial** Chart and figure panels. Done: side-by-side panels are split, labels go to the nearest panel, same-size neighbours are not glued (checked on one real set 4 page and constructed pages). Open: line, pie, scatter, horizontal and stacked charts are not listed by kind, panels without a drawn cluster of real weight (under 12 objects) are not split, stacked panels were not tried on a real page, and outlined figures cost one OCR pass plus turned passes when sideways text is suspected.
-3. **partial** Formulas and fractions: the Higgs, LIGO and LoRA pages, batch-norm hats, fonts without Unicode maps (`(cid:N)` codes), long expressions, fractions in exponents, deeper nesting, big brackets, and fractions that are words or in scans.
-4. **open** Degraded scans: upside-down or mixed-orientation scans read line by line, OCR noise, column headings not placed over their columns, sparse values landing in a neighbouring column.
-5. **open** State and column lists, forms and key-value pages (set 5 form 11/21); a slide label/value table written as separate lines; a wrapped table cell splitting its header row; tables with brackets drawn around cells.
-6. **open** A fresh set 7, built and frozen before anything is tuned, and scored once, to replace the tuned figures with an honest one. Include non-English pages only when English work is done, and facts written by someone who has not seen the converter. Set 6 stays frozen until then.
-7. **open** Release and licence checks: dependency licences of the wheel and standalone program (no AGPL now), bundled licence texts, a run of the release workflow on a hosted runner, a fresh-PC test, code signing, then a release.
-8. **open** Public repository housekeeping: delete merged work branches, keep PR bodies free of personal names and hidden attribution comments, keep CI on a free allowance, keep commits on the no-reply author.
-9. **open** Complex reading order, malformed Arabic native font maps, handwriting and arbitrary formulas (known limits from the adversarial repairs); right-to-left text comes out split into lines.
+Focus is born-digital pages (a text layer or vector drawing in the file); scan and OCR items are listed last.
+
+1. **partial** Reading order on born-digital pages. Done: two-column pages with a table, a figure or a centred page number are read column by column (gutter pairs read across: over 100 down to 3 on 14 pages of sets 3 to 5). Open: pages where a table or figure sits inside one column and its labels cross the gutter, three-column pages, side notes, footnotes mixed into columns.
+2. **open** Text-layer quality checks: garbled or wrong-encoding layers (private-use glyphs, `(cid:N)` codes, mojibake) routed to a second reader or to OCR; ligatures, small caps and accented letters without a Unicode map.
+3. **open** Per-block consensus between the three text readers (pdfplumber, pdfminer, pypdfium2) instead of one reading per page; word and line merging.
+4. **open** Vector-graphics analysis for tables, rules and chart axes so structure is found without OCR.
+5. **partial** Chart and figure panels. Done: side-by-side panels are split, labels go to the nearest panel, same-size neighbours are not glued (checked on one real set 4 page and constructed pages). Open: line, pie, scatter, horizontal and stacked charts are not listed by kind, panels without a drawn cluster of real weight (under 12 objects) are not split, stacked panels were not tried on a real page, and outlined figures cost one OCR pass plus turned passes when sideways text is suspected.
+6. **partial** Formulas and fractions: the Higgs, LIGO and LoRA pages, batch-norm hats, fonts without Unicode maps (`(cid:N)` codes), long expressions, fractions in exponents, deeper nesting, big brackets, and fractions that are words or in scans.
+10. **open** Weak-scan OCR (another thread is editing the OCR code): low-contrast, tilted or noisy scans; measure on sets 3 to 5 scans only after it lands.
+11. **open** Degraded scans: upside-down or mixed-orientation scans read line by line, OCR noise, column headings not placed over their columns, sparse values landing in a neighbouring column.
+7. **open** State and column lists, forms and key-value pages (set 5 form 11/21); a slide label/value table written as separate lines; a wrapped table cell splitting its header row; tables with brackets drawn around cells.
+8. **open** A fresh set 7, built and frozen before anything is tuned, and scored once, to replace the tuned figures with an honest one. Include non-English pages only when English work is done, and facts written by someone who has not seen the converter. Set 6 stays frozen until then.
+9. **open** Release and licence checks: dependency licences of the wheel and standalone program (no AGPL now), bundled licence texts, a run of the release workflow on a hosted runner, a fresh-PC test, code signing, then a release.
+12. **open** Public repository housekeeping: delete merged work branches, keep PR bodies free of personal names and hidden attribution comments, keep CI on a free allowance, keep commits on the no-reply author.
+13. **open** Complex reading order, malformed Arabic native font maps, handwriting and arbitrary formulas (known limits from the adversarial repairs); right-to-left text comes out split into lines.
 
 Older detail that stays open (second-set misses, garbled page bodies from the first extractor, choosing per region instead of per page, widening beyond one author) is recorded in `status.md`. Use the sets at milestones only; do not tune rules against them.
 
