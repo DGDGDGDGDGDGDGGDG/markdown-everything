@@ -1,6 +1,10 @@
 # Project status
 
-Updated: 19 December 2026, review fixes for PRs 12 to 14 and one score of main.
+Updated: 19 December 2026, two-column pages read column by column.
+
+## Two-column pages read column by column (19 December 2026)
+
+Cause: on a page with two columns of prose and also a table, a figure or a centred page number, the first reader (and the page's own reading) wrote the page line by line across both columns, because one box crossing the gutter spoiled the column cut, a table of figures switched the page to row reading, and styled runs split lines into pieces. Changes: `structure.tolerant_columns` (a few boxes may cross the gutter; they become full-width items between column sections), `column_joins` (word pairs across the gutter of a prose page, prose rows only), `figure_bands` (a table of figures keeps its rows while prose around it is read by columns; only on pages with a gutter, otherwise the old whole-row reading is kept), lines split at the gutter and `same_baseline_lines` (a bold label and its text on one printed line are one line; only on pages with a gutter). `cross_check.crossed` counts gutter pairs a reading wrote next to each other; the cross-check now also runs on pages with a detected table when the first reading crosses the columns (3 or more pairs) and the second far fewer. New `tests/column_page_checks.py` (constructed page with a page number and a table of figures; fails without the change). Scores with the OCR extra, before to after, all three sets already tuned: set 3 111 to 111 of 140, set 4 452 to 460 of 560 (text 196 to 204 of 244), set 5 330 to 329 of 414. The one set 5 fact lost is a line-end hyphen the fact writer copied ("de-"), now joined as "decay". Gutter pairs read across in the final Markdown: over 100 before, 3 after, on 14 two-column pages. Facts are short, so they undercount the gain in paragraph order. All check scripts pass except `flag_checks.py` and `structure_checks.py`, which fail the same way without the change in this container (no LibreOffice). Not measured: three-column pages, columns narrower than 1.2 line heights apart (lines would be joined back), set 6 (frozen, not run). README not affected. ROADMAP reviewed: born-digital items moved first.
 
 ## Review fixes for PRs 12 to 14 and one score of main (19 December 2026)
 

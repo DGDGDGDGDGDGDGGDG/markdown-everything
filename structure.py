@@ -1734,6 +1734,40 @@ def flag_codes(reasons):
     return codes
 
 
+def tolerant_columns(group):
+    """Two columns of prose that a few boxes cross: (left, right, crossing boxes), or None.
+
+    The usual cut needs a gutter that nothing crosses, which one page number, figure label or wide caption spoils.
+    Here a few crossing boxes are allowed when many boxes lie entirely on each side, the boxes on each side are
+    wide (running text, not table cells) and the gutter between them is at least 10 wide.
+    """
+    if len(group) < 12:
+        return None
+    low, high = min(b[0] for b in group), max(b[2] for b in group)
+    span = high - low
+    if span < 200:
+        return None
+    best = None
+    for x in range(int(low + .3 * span), int(low + .7 * span) + 1, 2):
+        crossing = [b for b in group if b[0] < x + 5 and b[2] > x - 5]
+        if len(crossing) > max(2, .1 * len(group)):
+            continue
+        left = [b for b in group if b[2] <= x - 5]
+        right = [b for b in group if b[0] >= x + 5]
+        if len(left) < 5 or len(right) < 5:
+            continue
+        if any(sorted(b[2] - b[0] for b in side)[len(side) // 2] < .2 * span for side in (left, right)):
+            continue
+        # the boxes not crossing must leave a gap at this x in both directions (no box edge within the gutter)
+        if best is None or len(crossing) < best[0]:
+            best = (len(crossing), [x], left, right, crossing)
+        elif len(crossing) == best[0] and x - best[1][-1] <= 2:
+            best[1].append(x)
+    if best is None or not best[4] and False:
+        return None
+    return best[2], best[3], best[4]
+
+
 def reading_order(boxes):
     """boxes: [(x0, y0, x1, y1, item)]. Return (items in reading order, whether columns were found)."""
     columns = False
@@ -1760,6 +1794,17 @@ def reading_order(boxes):
             if any(len(p) > 1 or p[0][3] - p[0][1] > 30 for p in parts):
                 columns = True
             return [b for part in parts for b in order(part)]
+        split = tolerant_columns(group)
+        if split:  # a gutter that a page number, a figure label or a caption crosses
+            columns = True
+            left, right, spanning = split
+            ordered, midpoints = [], sorted((b[1] + b[3]) / 2 for b in spanning)
+            for i in range(len(spanning) + 1):
+                for side in (left, right):
+                    ordered += order([b for b in side if sum((b[1] + b[3]) / 2 > m for m in midpoints) == i])
+                if i < len(spanning):
+                    ordered.append(sorted(spanning, key=lambda b: (b[1] + b[3]) / 2)[i])
+            return ordered
         cuts = gaps(group, 1, 3, 1)
         if cuts:  # peel off the top band (such as a title), then look for columns again
             bands = [[b for b in group if (cuts[i - 1] if i else -1e9) <= b[1] < (cuts[i] if i < len(cuts) else 1e9)]
@@ -2398,6 +2443,106 @@ def figure_rows(found):
                for row in visual_rows(found))
 
 
+def same_baseline_lines(lines):
+    """Join PDF lines that are one printed line: a style change (bold run, italic run) can start a new PDF line
+    in the middle of a printed line, which reading by columns would then take for a column of its own.
+    Neighbouring words of different PDF lines on one visual row are joined when no more than a word space lies
+    between them, or a little more when the left line stops short of the right margin of its column (a label
+    such as "QNLI:" followed by its text); a left line that runs to the margin ends a column and is not joined."""
+    parent = {key: key for key in lines}
+
+    def root(key):
+        while parent[key] != key:
+            parent[key] = parent[parent[key]]
+            key = parent[key]
+        return key
+
+    extent = {key: (min(w[0] for w in line), max(w[2] for w in line)) for key, line in lines.items()}
+    owner = {tuple(w[:4]): key for key, line in lines.items() for w in line}
+    every = [w for line in lines.values() for w in line]
+    for row in visual_rows(every):
+        for a, b in zip(row, row[1:]):
+            if owner[tuple(a[:4])] == owner[tuple(b[:4])]:
+                continue
+            height = max(a[3] - a[1], b[3] - b[1])
+            gap = b[0] - a[2]
+            if gap > 2.3 * height or gap < -1:
+                continue
+            if gap > 1.2 * height:
+                # the right margin of the column the left word is in
+                rights = sorted(right for left, right in extent.values() if a[0] - 20 <= left < a[2])
+                margin = rights[len(rights) // 2] if rights else a[2]
+                if a[2] > margin - 1.5 * height or not a[4].endswith(':'):
+                    continue
+            parent[root(owner[tuple(b[:4])])] = root(owner[tuple(a[:4])])
+    merged = {}
+    for key, line in lines.items():
+        merged.setdefault(root(key), []).extend(line)
+    return merged
+
+
+def column_joins(page):
+    """Word pairs that sit side by side across the gutter of a two-column page: [(last word on the left, first word on
+    the right)], each word as page_words gives it. Empty unless the page plainly has two columns of prose (many text rows with a gap at one place, each
+    side holding several words, and the right side starting at one left edge). A reading that writes such a pair
+    next to each other has run across the columns."""
+    words = [w for w in page_words(page) if w[4].strip()]
+    rows = [row for row in visual_rows(words) if len(row) >= 6 and sum(bool(re.search(r'[A-Za-z]{2}', w[4])) for w in row) >= .7 * len(row)]
+    if len(rows) < 8:
+        return []
+    width = page.rect.width
+    for x in range(int(.35 * width), int(.65 * width) + 1, 3):
+        pairs = []
+        for row in rows:
+            for a, b in zip(row, row[1:]):
+                height = max(a[3] - a[1], b[3] - b[1])
+                if a[2] <= x <= b[0] and b[0] - a[2] >= .9 * height:
+                    left = [w for w in row if w[2] <= a[2] + .1]
+                    right = [w for w in row if w[0] >= b[0] - .1]
+                    if len(left) >= 3 and len(right) >= 3:
+                        pairs.append((a, b))
+                    break
+        if len(pairs) >= 8:
+            starts = sorted(b[0] for _, b in pairs)
+            middle = starts[len(starts) // 2]
+            near = [(a, b) for a, b in pairs if abs(b[0] - middle) < 3]
+            if len(near) >= .7 * len(pairs):
+                return [(a, b) for a, b in near]
+    return []
+
+
+def figure_bands(found):
+    """Split a page's words into prose and bands of figure rows: (prose words, [words of each band]).
+
+    A band runs from a figure row (four or more figures) to the last figure row that follows within two other rows,
+    with up to two short heading rows just above it. Prose set in columns around a table of figures can then be read
+    column by column, while the table keeps its rows.
+    """
+    rows = visual_rows(found)
+    figure = [sum(bool(re.fullmatch(r'[-+(]?\d*[.,]?\d+%?\)?', w[4])) for w in row) >= 4 for row in rows]
+    spans, start = [], None
+    for i, is_figure in enumerate(figure):
+        if not is_figure:
+            continue
+        if start is not None and i - spans[-1][1] <= 3:
+            spans[-1][1] = i
+        else:
+            spans.append([i, i])
+    taken = set()
+    bands = []
+    for first, last in spans:
+        head = first
+        while head > 0 and first - head < 2 and not figure[head - 1] and (head - 1) not in taken \
+                and len(rows[head - 1]) <= 15 and not rows[head - 1][-1][4].endswith(('.', ':')) \
+                and rows[head][0][1] - rows[head - 1][0][3] < 1.8 * (rows[head][0][3] - rows[head][0][1]):
+            head -= 1
+        indices = range(head, last + 1)
+        taken.update(indices)
+        bands.append([w for i in indices for w in rows[i]])
+    prose = [w for i, row in enumerate(rows) if i not in taken for w in row]
+    return prose, bands
+
+
 def number_table(page):
     """True for a page of figures set out in rows, which must not be read column by column."""
     return figure_rows(page.get_text('words')) >= 5
@@ -2457,21 +2602,40 @@ def page_text(page, tables, *, horizontal_only=False, markdown=False):
         free = [w for w in free if w[5:7] in allowed]
     lines = {}
     figures = number_table(page)
-    if figures:
+    bands = []
+    if figures and column_joins(page):
+        free, bands = figure_bands(free)
+    elif figures:
+        # a page of figures without columns of prose: every row is read whole, side-by-side tables one after the other
         lines = {i: row for i, row in enumerate(row for part in side_by_side(free) for row in visual_rows(part))}
+        free = []
+    if figures and not bands and not free:
+        pass
     elif highlighted_prose(page):
         # Styling can split one sentence into unrelated PDF text blocks. Join
         # neighbouring runs on the same baseline, but retain wide column gutters.
         joined = []
+        across = {tuple(b[:4]) for _, b in column_joins(page)}
         for row in visual_rows(free):
             for i, word in enumerate(row):
-                if i == 0 or word[0] - row[i-1][2] > 3 * max(word[3]-word[1], row[i-1][3]-row[i-1][1]):
+                if i == 0 or word[0] - row[i-1][2] > 3 * max(word[3]-word[1], row[i-1][3]-row[i-1][1]) \
+                        or tuple(word[:4]) in across:
                     joined.append([])
                 joined[-1].append(word)
         lines = dict(enumerate(joined))
     else:
         for w in free:
             lines.setdefault(w[5:7], []).append(w)
+        joins = column_joins(page)
+        if joins:  # only a page of two prose columns: elsewhere a label and its value stay apart
+            starts = {tuple(b[:4]) for _, b in joins}
+            cut = {}
+            for key, line in lines.items():  # a PDF line that runs across the gutter is two lines
+                part = 0
+                for w in sorted(line, key=lambda w: w[0]):
+                    part += tuple(w[:4]) in starts
+                    cut.setdefault((key, part), []).append(w)
+            lines = same_baseline_lines({(*key, part): line for (key, part), line in cut.items()})
         joined = []
         for line in lines.values():
             last = joined[-1][-1] if joined else None
@@ -2488,13 +2652,17 @@ def page_text(page, tables, *, horizontal_only=False, markdown=False):
         lines = dict(enumerate(joined))
     boxes = [(min(w[0] for w in line), min(w[1] for w in line), max(w[2] for w in line), max(w[3] for w in line),
               ' '.join(w[4] for w in line)) for line in lines.values()]
+    for band in bands:
+        rows = [row for part in side_by_side(band) for row in visual_rows(part)]
+        boxes.append((min(w[0] for w in band), min(w[1] for w in band), max(w[2] for w in band), max(w[3] for w in band),
+                      '\n'.join(' '.join(w[4] for w in row) for row in rows)))
     for table in tables:
         if markdown and table.get('rule'):
             boxes.append((*table['bbox'], table_markdown(table)))
             continue
         rows = '\n'.join(' | '.join(cell.replace('\n', ' ') for cell in row) for row in [table['header'], *table['rows']])
         boxes.append((*table['bbox'], rows))
-    if figures:  # already one row per line, side-by-side tables one after the other
+    if figures and not bands and not free:  # already one row per line
         return clean('\n'.join(b[4] for b in boxes)), False
     items, _ = reading_order(boxes)
     # Footers and page numbers sit side by side but do not make the page a column layout.

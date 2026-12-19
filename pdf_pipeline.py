@@ -649,10 +649,20 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=()):
                                 + '\n\n'.join(kept_tables))
                     reasons.append('table rows of the first reading kept beside the rebuilt text')
             if (not (nonvisible_metadata or layers or rtl or rotated_text or normalized_orientation or extraction_error)
-                    and not tables and not table_found and len(text.split()) >= 10):
+                    and not tables and len(text.split()) >= 10):
                 # Last check between the two readers: keep the better one, or flag the page when each is better somewhere.
-                second_reading, _ = structure.page_text(page, [])
-                verdict, first_scores, second_scores = cross_check.compare(content, second_reading, text, detected_rows)
+                # A page with a table detected is only judged when it is set in two columns of prose, where the first
+                # reader may have run across the columns line by line.
+                joins = structure.column_joins(page)
+                if table_found and not joins:
+                    verdict = 'first'
+                else:
+                    second_reading, _ = structure.page_text(page, [])
+                    verdict, first_scores, second_scores = cross_check.compare(
+                        content, second_reading, text, detected_rows, joins)
+                    if table_found and (cross_check.crossed(content, joins) < 3
+                                        or cross_check.crossed(second_reading, joins) * 3 > cross_check.crossed(content, joins)):
+                        verdict = 'first'
                 if verdict == 'second':
                     original_name = f'page-{n}-first-reading.md'
                     (output / original_name).write_text(content, encoding='utf-8')
