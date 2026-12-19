@@ -1,0 +1,217 @@
+"""Tables whose rows or columns are marked by drawn shapes other than a full grid.
+
+Two styles are read here. One has vertical rules between its columns and at most one horizontal rule (under
+the heading). The other has no lines at all, only fill rectangles behind alternate rows (zebra stripes), and its
+columns come from the gaps between words. Both are kept only when every row fills the columns, so prose,
+charts and a list with shaded lines are left to the other readers.
+"""
+from statistics import median
+
+import pdfengine
+import structure
+
+
+def pieces(page, drawings):
+    """(vertical rules, horizontal rules, fills): (x, y0, y1), (y, x0, x1), Rect."""
+    upright, flat, fills = [], [], []
+    for d in drawings:
+        items = d['items']
+        for item in items:
+            if item[0] == 'l':
+                a, b = item[1], item[2]
+                if abs(a.x - b.x) < .5 and abs(a.y - b.y) > 8:
+                    upright.append((a.x, min(a.y, b.y), max(a.y, b.y)))
+                elif abs(a.y - b.y) < .5 and abs(a.x - b.x) > 20:
+                    flat.append((a.y, min(a.x, b.x), max(a.x, b.x)))
+            elif item[0] == 're':
+                r = item[1]
+                if r.width <= 1.5 and r.height > 8:
+                    upright.append(((r.x0 + r.x1) / 2, r.y0, r.y1))
+                elif r.height <= 1.5 and r.width > 20:
+                    flat.append(((r.y0 + r.y1) / 2, r.x0, r.x1))
+        if [i[0] for i in items] == ['re'] and structure.opaque(d) and 5 <= d['rect'].height <= 40 \
+                and d.get('fill') is not None and min(d['fill']) < .97:
+            fills.append(d['rect'])
+    return upright, flat, joined_fills(fills)
+
+
+def joined_fills(fills):
+    """Shaded cells side by side (one rectangle per cell) joined into the bar of their row."""
+    bars = []
+    for r in sorted(fills, key=lambda r: (round(r.y0), r.x0)):
+        for i, bar in enumerate(bars):
+            if abs(bar.y0 - r.y0) <= 1 and abs(bar.y1 - r.y1) <= 1 and -1 <= r.x0 - bar.x1 <= 1.5:
+                bars[i] = pdfengine.Rect(bar.x0, bar.y0, r.x1, bar.y1)
+                break
+        else:
+            bars.append(pdfengine.Rect(r))
+    return [b for b in bars if b.width > 40]
+
+
+def joined_uprights(upright):
+    """Collinear pieces (one per text line, say) joined into one rule each."""
+    lines = []
+    for x, a, b in sorted(upright):
+        for line in lines:
+            if abs(line[0] - x) <= 1.5 and a - line[2] <= 8:
+                line[2] = max(line[2], b)
+                break
+        else:
+            lines.append([x, a, b])
+    return lines
+
+
+def cells_of(items, edges, height):
+    """One row of cells from the words of a line: a run wider than one column is repeated over its columns."""
+    row = [[] for _ in range(len(edges) + 1)]
+    for w in sorted(items, key=lambda w: w[0]):
+        row[sum(w[0] + (w[2] - w[0]) / 2 > e for e in edges)].append(w)
+    return [structure.clean(' '.join(w[4] for w in cell)) for cell in row]
+
+
+def head_cells(items, edges, height):
+    bounds = [-1e9, *edges, 1e9]
+    row = [[] for _ in bounds[1:]]
+    for r in structure.runs_of(sorted(items, key=lambda w: w[0]), height * .4):
+        covered = [i for i, (a, b) in enumerate(zip(bounds, bounds[1:])) if min(r[2], b) - max(r[0], a) > .4 * (r[2] - r[0])]
+        if len(covered) < 2:
+            covered = [sum((r[0] + r[2]) / 2 > e for e in edges)]
+        for i in covered:
+            row[i].append(r[4])
+    return [structure.clean(' '.join(c)) for c in row]
+
+
+def ruled_columns(page, placed, upright, flat):
+    """Tables with vertical rules between columns and at most one horizontal rule inside."""
+    found = []
+    uprights = [u for u in joined_uprights(upright) if u[2] - u[1] > 30]
+    used_rules = set()
+    for first in uprights:
+        if id(first) in used_rules:
+            continue
+        group = [u for u in uprights if abs(u[1] - first[1]) <= 4 and abs(u[2] - first[2]) <= 4]
+        if len(group) < 2 or any(id(u) in used_rules for u in group):
+            continue
+        used_rules.update(id(u) for u in group)
+        edges = sorted(u[0] for u in group)
+        if len(edges) > 10 or min(b - a for a, b in zip(edges, edges[1:])) < 25:
+            continue  # rules this close or this many are a chart's grid, not columns
+        top, bottom = min(u[1] for u in group), max(u[2] for u in group)
+        left, right = edges[0], edges[-1]
+        across = [f for f in flat if top - 2 < f[0] < bottom + 2 and f[1] <= left + 8 and f[2] >= right - 8
+                  and top + 2 < f[0] < bottom - 2]
+        if len(group) == 2 and not across:
+            continue  # two rules alone are a side bar or a quotation
+        if across:  # the rule under the heading shows how far the table reaches
+            left, right = min(left, across[0][1]), max(right, across[0][2])
+        outer = [f for f in flat if abs(f[0] - top) <= 3 or abs(f[0] - bottom) <= 3]
+        if len(across) > 1:
+            continue  # a full grid, which the other readers handle
+        region = pdfengine.Rect(left - 3, top - 1, right + 3, bottom + 1)
+        inside = [w for w, _ in placed if region.contains(structure.centre(w)) and w[3] - w[1] > 2]
+        if len(inside) < 8 or len({w[5:8] for w in inside}) != len(inside):
+            continue
+        height = median(w[3] - w[1] for w in inside)
+        lines = structure.line_groups(inside, height * .45)
+        if len(lines) < 3:
+            continue
+        inner = edges[1:-1] if len(edges) >= 3 and not (left < edges[0] - 8) else edges
+        # the outer rules are the sides of the table; every rule between them parts two columns
+        cut = across[0][0] if across else None
+        head = [l for l in lines if cut is not None and l['y'] < cut] or lines[:1]
+        body = [l for l in lines if l not in head]
+        rows = [cells_of(l['items'], inner, height) for l in body]
+        # a line with nothing in the first column continues the cell above it
+        merged = []
+        for row in rows:
+            if merged and not row[0] and any(row[1:]):
+                merged[-1] = [structure.clean(' '.join(p for p in (a, b) if p)) for a, b in zip(merged[-1], row)]
+            else:
+                merged.append(row)
+        rows = merged
+        columns = len(inner) + 1
+        if len(rows) < 2 or sum(bool(c) for r in rows for c in r) < .85 * len(rows) * columns:
+            continue
+        heads = [head_cells(l['items'], inner, height) for l in head]
+        header = [structure.clean(' '.join(h[i] for h in heads if h[i])) for i in range(columns)]
+        found.append({'header': header, 'rows': rows, 'bbox': list(region), 'words': {w[5:8] for w in inside},
+                      'covered': False, 'fractions': 0, 'rule': True})
+    return found
+
+
+def zebra_tables(page, placed, fills, drawings):
+    """Tables with no lines: fill bars behind alternate rows, columns from the gaps between words."""
+    found = []
+    seen = set()
+    for first in fills:
+        key = (round(first.x0 / 2), round(first.x1 / 2))
+        if key in seen:
+            continue
+        group = sorted((r for r in fills if abs(r.x0 - first.x0) <= 2 and abs(r.x1 - first.x1) <= 2), key=lambda r: r.y0)
+        seen.add(key)
+        if len(group) < 2 or any(abs(r.height - group[0].height) > 1 for r in group):
+            continue
+        pitches = [b.y0 - a.y0 for a, b in zip(group, group[1:])]
+        pitch = min(pitches)
+        if pitch <= 0 or any(abs(p - pitch) > 1.5 and abs(p / pitch - round(p / pitch)) > .08 for p in pitches):
+            continue
+        height_row = group[0].height
+        # rows sit one band apart: a shaded band, a plain row, a shaded band...; or shaded bands touch
+        row_h = height_row if pitch > 1.3 * height_row else pitch
+        top = group[0].y0 - (2 * height_row if pitch > 1.3 * height_row else 0)
+        bottom = group[-1].y1 + (2 * height_row if pitch > 1.3 * height_row else 0)
+        if pitch > 1.3 * height_row and abs(pitch - 2 * height_row) > .35 * height_row:
+            continue
+        region = pdfengine.Rect(first.x0 - 1, top, first.x1 + 1, bottom)
+        inside = [w for w, _ in placed if region.contains(structure.centre(w)) and w[3] - w[1] > 2]
+        if len(inside) < 9 or len({w[5:8] for w in inside}) != len(inside):
+            continue
+        # other shapes in the region (bars, markers, curves) make it a figure, not a table
+        shapes = [d for d in drawings if d['rect'].intersects(region) and d['rect'].width > 1.5 and d['rect'].height > 1.5
+                  and not any(abs(d['rect'].y0 - b.y0) <= 1 and abs(d['rect'].y1 - b.y1) <= 1 for b in group)]
+        if len(shapes) > len(group) * 4 + 4:
+            continue
+        height = median(w[3] - w[1] for w in inside)
+        lines = structure.line_groups(inside, height * .45)
+        # a note or footnote under the last row (one run of words) is not part of the table
+        def single(line):
+            return len(structure.runs_of(line['items'], height)) == 1
+        while len(lines) > 4 and single(lines[-1]) and not any(single(l) for l in lines[1:3]):
+            gone = lines.pop()
+            inside = [w for w in inside if w not in gone['items']]
+        while len(lines) > 4 and single(lines[0]) and not any(single(l) for l in lines[1:3]):
+            gone = lines.pop(0)
+            inside = [w for w in inside if w not in gone['items']]
+        rows_expected = round((bottom - top) / row_h) + 1
+        if len(lines) < (4 if len(group) > 2 else 5) or len(lines) > rows_expected + 1:
+            continue
+        runs = structure.runs_of(inside, height)
+        x0, x1 = int(min(r[0] for r in runs)), int(max(r[2] for r in runs)) + 1
+        crossing = len(lines) // 10
+        spans = []
+        for x in range(x0, x1 + 1):
+            if sum(any(w[0] <= x <= w[2] for w in l['items']) for l in lines) > crossing:
+                if spans and x - spans[-1][1] <= max(1, height * .6):
+                    spans[-1][1] = x
+                else:
+                    spans.append([x, x])
+        if not 2 <= len(spans) <= 12:
+            continue
+        edges = [(a[1] + b[0]) / 2 for a, b in zip(spans, spans[1:])]
+        rows = [cells_of(l['items'], edges, height) for l in lines]
+        if sum(bool(c) for r in rows for c in r) < .9 * len(rows) * len(spans):
+            continue
+        # a table of words (not a list of one label and its text) reads as columns of short cells
+        if any(len(c) > 60 for r in rows for c in r):
+            continue
+        region = pdfengine.Rect(region.x0, min(w[1] for w in inside) - 2, region.x1, max(w[3] for w in inside) + 2)
+        found.append({'header': rows[0], 'rows': rows[1:], 'bbox': list(region), 'words': {w[5:8] for w in inside},
+                      'covered': False, 'fractions': 0, 'rule': True})
+    return found
+
+
+def banded_tables(page, placed, drawings):
+    upright, flat, fills = pieces(page, drawings)
+    area = abs(page.rect)
+    fills = [r for r in fills if abs(r & page.rect) < .5 * area]
+    return ruled_columns(page, placed, upright, flat) + zebra_tables(page, placed, fills, drawings)
