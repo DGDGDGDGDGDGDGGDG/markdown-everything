@@ -133,6 +133,23 @@ def vincula(pool, bars):
     return [b for b in bars if any(c.text == '√' and abs(b[0] - c.x1) <= 3 and c.top - 3 <= b[2] <= c.bottom + 1 for c in pool)]
 
 
+def in_word(char, pool, letters=6):
+    """True for a letter of a long word of the page's text: the text line under a small fraction is not its denominator."""
+    if char.piece or not (char.text.isalpha() and char.text.isascii()):
+        return False
+    row = sorted((c for c in pool if not c.piece and c.text.isalpha() and c.text.isascii() and abs(c.base - char.base) < .15 * char.size
+                  and c.size >= .85 * char.size and abs(c.mid - char.mid) < 12 * char.size), key=lambda c: c.x0)
+    at = row.index(char) if char in row else -1
+    if at < 0:
+        return False
+    first = last = at
+    while first > 0 and row[first].x0 - row[first - 1].x1 < .35 * char.size:
+        first -= 1
+    while last + 1 < len(row) and row[last + 1].x0 - row[last].x1 < .35 * char.size:
+        last += 1
+    return last - first + 1 >= letters
+
+
 def stack(pool, bar, above, size, bars=()):
     """The characters stacked above or below a bar: successive lines, none more than ~1.5 sizes from the last."""
     near = [c for c in pool if bar[0] - 2 <= c.mid <= bar[1] + 2
@@ -142,6 +159,7 @@ def stack(pool, bar, above, size, bars=()):
         near = [c for c in near if c.base <= bar[2] + .2 * size]
     else:
         near = [c for c in near if c.base > bar[2]]
+    near = [c for c in near if not in_word(c, pool)]
     hanging = [c for c in near if c.floating]
     near = [c for c in near if not c.floating]
     near.sort(key=lambda c: abs(bar[2] - c.base))
@@ -170,7 +188,9 @@ def stack(pool, bar, above, size, bars=()):
         if gap > .3 * size:
             break
         biggest = max((c.size for c in members), default=0)
+        # a script stands at the right edge of the letter it belongs to; a small character set over the middle of a big one is not its script
         script = any(o is not row and o[1] and abs(o[0] - base) <= 1.1 * size and max(c.size for c in o[1]) * .85 >= biggest
+                     and any(-.15 * m.size <= m.x0 - t.x1 <= 1.5 * size for m in members for t in o[1])
                      for o in rows)
         if members and taken and script and not any(t.size * .85 >= biggest and any(m.x0 - .6 * size <= t.x1 and t.x0 <= m.x1 + .6 * size for m in members)
                                                     for t in taken):
@@ -276,6 +296,10 @@ def group(items, size):
             continue
         sups = [s for s in run if (base - s.base) / top > .15 or ((base - s.base) / top >= -.1 and s.base < base)]
         subs = [s for s in run if s not in sups]
+        # a prime that follows the subscript on the raised line belongs to it: g_θ′ (a prime on the base stands over the subscript: θ′_0)
+        while subs and sups and sups[0].text in '′' and sups[0].x0 >= max(m.x1 for m in subs) - .25 * sups[0].size \
+                and all(sups[0].x0 >= m.x1 - .25 * sups[0].size for m in subs):
+            subs.append(sups.pop(0))
         text = ''
         if subs:
             inner = group(subs, top)[1]
@@ -570,7 +594,12 @@ def prose(line):
     runs = re.findall(r'[A-Za-z]{4,}', text)
     parts = sorted((c for c in line if not c.piece and c.size >= .85 * max(m.size for m in line if not m.piece)), key=lambda c: c.x0) \
         if any(not c.piece for c in line) else []
-    spaces = sum(1 for a, b in zip(parts, parts[1:]) if a.text[-1:].isalpha() and b.text[:1].isalpha() and .22 * a.size < b.x0 - a.x1 < 1.5 * a.size)
+    mark = [c for c in line if not c.piece and parts and c.size < .85 * max(m.size for m in parts)]  # scripts
+
+    def scripted(a, b):  # a gap with a script in it is a formula's own: W_a s_i
+        return any(a.x1 - .3 * a.size <= m.x0 and m.x1 <= b.x0 + .3 * a.size for m in mark)
+    spaces = sum(1 for a, b in zip(parts, parts[1:]) if a.text[-1:].isalpha() and b.text[:1].isalpha() and .22 * a.size < b.x0 - a.x1 < 1.5 * a.size
+                 and not scripted(a, b))
     return any(len(r) >= 9 for r in runs) or len(runs) >= 3 or spaces >= 3
 
 
@@ -603,7 +632,7 @@ def unsure(text, line, pool, size, base, x0, x1, inline=False):
     if re.search(r'[\x00-\x1f\ue000-\uf8ff]', text):
         return True  # a piece of a tall bracket or a glyph without a code
     bare = re.sub(r'[_^]\{[^{}]*\}', '', text)
-    if PROSE_WORDS.search(bare):
+    if PROSE_WORDS.search(re.sub(r'[_^][^{}\s_^]', '', bare)):
         return True  # running text or pseudo-code joined to the formula
     if re.search(r'_[^{\s^_}]_|\^[^{\s^_}]\^|_[∑∏]|\^[∑∏]', bare):
         return True  # two scripts of one base written one after the other: letters of another row were taken in
@@ -611,8 +640,9 @@ def unsure(text, line, pool, size, base, x0, x1, inline=False):
         low = limit.group(1).strip('{}')
         if re.search(r'[=∈<≤→]', low) and not re.match(r'[A-Za-z](?:_\{?\w+\}?)?[=∈<≤→]', low):
             return True  # the lower limit of a sum holds more than "i=1": a letter of the row above came with it
+    letters = re.sub(r'[_^][^{}\s_^]', '', bare)  # a one-character script ends the word before it: W_as_i is W, s
     if any(len(w) >= 4 and not (w.startswith('if') and len(w) <= 4) and w not in KNOWN_WORDS and not any(k in w for k in KNOWN_WORDS if len(k) >= 3)
-           for w in re.findall(r'[A-Za-z]+', bare)):
+           for w in re.findall(r'[A-Za-z]+', letters)):
         return True  # a fragment of a word, or a word the formula does not use
     if sum(text.count(c) for c in ')]') > sum(text.count(c) for c in '(['):
         return True  # more closing brackets than opening ones: a tall opening bracket was lost
