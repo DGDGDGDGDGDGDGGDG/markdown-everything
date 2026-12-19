@@ -304,22 +304,18 @@ class FlipCounting:
 
     The engine reads each flipped line correctly but hands lines back in the order of the picture, so a page
     scanned upside down comes out last line first; the share lets the caller put it right without a second pass.
+    The engine itself (`ocr_guard.Engine`) counts the lines its angle classifier turned.
     """
     def __init__(self, engine):
-        self.engine, self.flipped = engine, None
-        classify = getattr(engine, 'text_cls', None)
-        if classify is not None and hasattr(classify, 'cls_thresh'):
-            def counted(crops):
-                out = classify(crops)
-                labels = out[1] if len(out) > 1 else []
-                self.flipped = (sum(1 for label, score in labels if '180' in str(label) and score > classify.cls_thresh) / len(labels)
-                                if labels else None)
-                return out
-            counted.cls_thresh = classify.cls_thresh
-            engine.text_cls = counted
+        self.engine = engine
+
+    @property
+    def flipped(self):
+        return getattr(self.engine, 'flipped', None)
 
     def __call__(self, *args, **kwargs):
-        self.flipped = None
+        if hasattr(self.engine, 'flipped'):
+            self.engine.flipped = None
         return self.engine(*args, **kwargs)
 
 

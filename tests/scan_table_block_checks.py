@@ -62,8 +62,8 @@ if not ocr_guard.installed():
 
 with tempfile.TemporaryDirectory() as folder:
     folder = Path(folder)
-    from rapidocr_onnxruntime import RapidOCR
-    engine = pdf_pipeline.FlipCounting(RapidOCR())
+    from ocr_guard import load_engine
+    engine = pdf_pipeline.FlipCounting(load_engine())
     for name, top, bottom, ruled, angle in [('title and notes', TOP, BOTTOM, False, 0), ('ruled', TOP, BOTTOM, True, 0),
                                             ('tilted', TOP, BOTTOM, False, 2), ('title only', TOP, [], False, 0),
                                             ('notes only', [], BOTTOM, False, 0)]:

@@ -57,7 +57,7 @@ class WithoutOcr(Samples):
     def setUp(self):
         super().setUp()
         # A None entry makes the import fail, as it does when the package is not installed.
-        patcher = patch.dict(sys.modules, {'rapidocr_onnxruntime': None})
+        patcher = patch.dict(sys.modules, {'rapidocr': None})
         patcher.start()
         self.addCleanup(patcher.stop)
 

@@ -37,7 +37,7 @@ class Checks(unittest.TestCase):
             self.ocr_calls += 1
             return [], None
         ocr = types.SimpleNamespace(RapidOCR=lambda: read_ocr)
-        with patch.object(pdf_pipeline, 'MarkItDown', lambda: converter), patch.dict(sys.modules, {'rapidocr_onnxruntime': ocr}):
+        with patch.object(pdf_pipeline, 'MarkItDown', lambda: converter), patch.dict(sys.modules, {'rapidocr': ocr}):
             rows = pdf_pipeline.extract_pdf(source, self.folder / 'out', **options)
         return rows, (self.folder / 'out' / 'extracted.md').read_text(encoding='utf-8')
 

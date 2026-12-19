@@ -77,8 +77,8 @@ if not ocr_guard.installed():
 
 with tempfile.TemporaryDirectory() as folder:
     folder = Path(folder)
-    from rapidocr_onnxruntime import RapidOCR
-    engine = pdf_pipeline.FlipCounting(RapidOCR())
+    from ocr_guard import load_engine
+    engine = pdf_pipeline.FlipCounting(load_engine())
     clean, noisy = str(folder / 'a.png'), str(folder / 'b.png')
     draw(clean, ROWS)
     for name, angle in [('upright', 0), ('sideways', 90), ('sideways and tilted', 91.5)]:
