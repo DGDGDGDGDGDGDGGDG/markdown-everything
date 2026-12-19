@@ -282,6 +282,38 @@ def convert_image(source):
     return '\n\n'.join(parts), folder, flags
 
 
+def json_tables(data, path='$'):
+    """Markdown tables for every list of two or more flat objects in parsed JSON, with its path."""
+    found = []
+    cell = lambda v: ('' if v is None else str(v).lower() if isinstance(v, bool) else str(v)).replace('|', r'\|').replace('\n', ' ')
+    if isinstance(data, list):
+        if len(data) >= 2 and all(isinstance(r, dict) and r for r in data):
+            keys = list(dict.fromkeys(k for r in data for k in r))
+            if all(not isinstance(v, (dict, list)) for r in data for v in r.values()):
+                lines = ['| ' + ' | '.join(cell(k) for k in keys) + ' |', '|' + ' --- |' * len(keys)]
+                lines += ['| ' + ' | '.join(cell(r.get(k)) for k in keys) + ' |' for r in data]
+                return [(path, '\n'.join(lines))]
+        for i, item in enumerate(data):
+            found += json_tables(item, f'{path}[{i}]')
+    elif isinstance(data, dict):
+        for key, item in data.items():
+            found += json_tables(item, f'{path}.{key}')
+    return found
+
+
+def json_with_tables(value):
+    """The JSON text with each array of objects also written as a Markdown table, or None."""
+    try:
+        data = json.loads(value)
+    except ValueError:
+        return None
+    tables = json_tables(data)
+    if not tables:
+        return None
+    parts = [f'Table at `{path}`:\n\n{table}' for path, table in tables]
+    return '\n\n'.join(parts) + '\n\nSource JSON:\n\n' + literal_block(value.strip(), 'json')
+
+
 def convert_other(source):
     from markitdown import MarkItDown, StreamInfo  # not needed for Office/browser
 
@@ -293,8 +325,14 @@ def convert_other(source):
             if 'META-INF/container.xml' not in archive.namelist():
                 raise ValueError('The EPUB has no container manifest.')
     warnings, additions, replacements = [], [], {}
-    if suffix in TEXT:
-        value, warnings = decoded_text(source.read_bytes(), html=suffix in ('.html', '.htm', '.xhtml'))
+    if suffix == '.json':
+        value, warnings = decoded_text(source.read_bytes())
+        text = json_with_tables(value)
+        if text is None:
+            text = MarkItDown().convert_stream(io.BytesIO(value.encode('utf-8')),
+                        stream_info=StreamInfo(extension=suffix, charset='utf-8')).text_content
+    elif suffix in TEXT:
+        value, warnings =decoded_text(source.read_bytes(), html=suffix in ('.html', '.htm', '.xhtml'))
         if suffix in ('.html', '.htm', '.xhtml'):
             value, additions, replacements, extra = prepared_html(value)
             warnings.extend(extra)

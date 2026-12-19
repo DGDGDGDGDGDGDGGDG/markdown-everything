@@ -337,10 +337,21 @@ def missing_text(path, output):
 
 
 def find_libreoffice():
+    import shutil
     for base in (r'C:\Program Files', r'C:\Program Files (x86)'):
         exe = Path(base) / 'LibreOffice/program/soffice.exe'
         if exe.exists():
             return exe
+    for name in ('soffice', 'libreoffice'):  # Linux and macOS: on the search path
+        found = shutil.which(name)
+        if found:
+            return Path(found)
+    for fixed in ('/Applications/LibreOffice.app/Contents/MacOS/soffice', '/usr/bin/soffice',
+                  '/usr/local/bin/soffice', '/opt/libreoffice/program/soffice',
+                  '/usr/lib/libreoffice/program/soffice', '/snap/bin/libreoffice',
+                  '/var/lib/flatpak/exports/bin/org.libreoffice.LibreOffice'):
+        if Path(fixed).exists():
+            return Path(fixed)
     return None
 
 
