@@ -283,8 +283,59 @@ def zebra_tables(page, placed, fills, drawings):
     return found
 
 
+def corner_tables(page, placed, upright, flat):
+    """A table with one vertical rule (after the row labels) and one horizontal rule (under the heading); columns from the gaps between words."""
+    found = []
+    uprights = [u for u in joined_uprights(upright) if 20 < u[2] - u[1] < 250]
+    for u in uprights:
+        x, top, bottom = u
+        across = [f for f in flat if top + 2 < f[0] < bottom - 2 and f[1] <= x - 20 and f[2] >= x + 20]
+        if len(across) != 1:
+            continue
+        cut = across[0][0]
+        left, right = across[0][1], across[0][2]
+        if any(v is not u and abs(v[0] - x) > 3 and left - 3 <= v[0] <= right + 3 and v[1] < bottom and v[2] > top for v in uprights):
+            continue  # more than one rule beside it: a grid or a chart
+        region = pdfengine.Rect(left - 3, top - 1, right + 3, bottom + 1)
+        inside = [w for w, _ in placed if region.contains(structure.centre(w)) and w[3] - w[1] > 2]
+        if len(inside) < 8 or len({w[5:8] for w in inside}) != len(inside):
+            continue
+        height = median(w[3] - w[1] for w in inside)
+        lines = structure.line_groups(inside, height * .45)
+        if len(lines) < 3:
+            continue
+        crossing = len(lines) // 10
+        spans = []
+        for xx in range(int(left), int(right) + 2):
+            if sum(any(w[0] <= xx <= w[2] for w in l['items']) for l in lines) > crossing:
+                if spans and xx - spans[-1][1] <= max(1, height * .6):
+                    spans[-1][1] = xx
+                else:
+                    spans.append([xx, xx])
+        if not 2 <= len(spans) <= 8 or not any(a[1] < x < b[0] for a, b in zip(spans, spans[1:])):
+            continue
+        edges = [(a[1] + b[0]) / 2 for a, b in zip(spans, spans[1:])]
+        head = [l for l in lines if l['y'] < cut]
+        body = [l for l in lines if l['y'] > cut]
+        if not head or len(body) < 2:
+            continue
+        rows = [cells_of(l['items'], edges, height) for l in body]
+        if sum(bool(c) for r in rows for c in r) < .9 * len(rows) * len(spans):
+            continue
+        if any(len(c) > 60 for r in rows for c in r):
+            continue
+        heads = [head_cells(l['items'], edges, height) for l in head]
+        header = [structure.clean(' '.join(h[i] for h in heads if h[i])) for i in range(len(spans))]
+        found.append({'header': header, 'rows': rows, 'bbox': list(region), 'words': {w[5:8] for w in inside},
+                      'covered': False, 'fractions': 0, 'rule': True})
+    return found
+
+
 def banded_tables(page, placed, drawings):
     upright, flat, fills = pieces(page, drawings)
     area = abs(page.rect)
     fills = [r for r in fills if abs(r & page.rect) < .5 * area]
-    return ruled_columns(page, placed, upright, flat) + zebra_tables(page, placed, fills, drawings)
+    ruled = ruled_columns(page, placed, upright, flat)
+    corner = [t for t in corner_tables(page, placed, upright, flat)
+              if not any(pdfengine.Rect(r['bbox']).intersects(pdfengine.Rect(t['bbox'])) for r in ruled)]
+    return ruled + corner + zebra_tables(page, placed, fills, drawings)

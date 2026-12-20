@@ -59,6 +59,9 @@ PI_CODES = {'ð': '(', 'Þ': ')', 'þ': '+', '¼': '='}
 SLASH_FONT = re.compile(r'(?:[A-Z]{6}\+)?AdvTT[0-9a-f]{8}\.I$')
 
 
+TRANSPOSE_FONT = re.compile(r'(?:^|\+)(?:CMSY|txsys)', re.IGNORECASE)
+
+
 # Ascender and descender of the standard fonts a PDF may name without embedding them.
 STANDARD_METRICS = {
     'Helvetica': (1.075, -.299), 'Helvetica-Bold': (1.07, -.307), 'Helvetica-Oblique': (1.07, -.284),
@@ -449,6 +452,8 @@ class Page:
             tex = TEX_CODES.get(font[0][:4])
             if code < 0x20 and tex:
                 value = tex[code]
+            elif code == 0x3e and TRANSPOSE_FONT.search(font[0]):
+                value = '\u22a4'  # the transpose sign (\top) stands on the code of ">" in TeX symbol fonts, which have no greater-than
             elif chr(code) in PI_CODES and PI_FONT.match(font[0]):
                 value = PI_CODES[chr(code)]
             elif code == 0x3d and SLASH_FONT.match(font[0]):

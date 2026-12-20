@@ -268,12 +268,18 @@ def add_figure_text(page, n, output, content, tables, reasons, regions, get_ocr,
             if figure_text.word_count(page, area, areas) >= figure_text.OUTLINED_WORDS:
                 labels = [textlayer.close_ligature_gaps(l, ligatures, base) for l in figure_text.figure_labels(page, area, areas)]
                 numbers = novel_labels(outlined_numbers(page, area), base)
-                labels = novel_labels(labels, base) + numbers + novel_labels(figure_text.negative_powers(page, area), base)
+                labels = novel_labels(labels, base) + numbers + novel_labels(figure_text.negative_powers(page, area), base) \
+                    + novel_labels(figure_text.negative_ticks(page, area), base)
                 if len(labels) >= 2 or numbers:
                     content += '\n\n[Text inside the figure at the top left (%d, %d), label by label; verify against the page]\n' % (area[0], area[1]) + '\n'.join('- ' + l for l in labels) + PLACED_NOTE * any('[' in l for l in numbers)
                     if FIGURE_REASON not in reasons:
                         reasons.append(FIGURE_REASON)
                 continue
+            signed = novel_labels(figure_text.negative_ticks(page, area), base)
+            if signed:
+                content += '\n\n[Tick labels of the figure at the top left (%d, %d) whose minus sign is drawn as a bar; verify against the page]\n' % (area[0], area[1]) + '\n'.join('- ' + l for l in signed)
+                if FIGURE_REASON not in reasons:
+                    reasons.append(FIGURE_REASON)
             if plotted:
                 continue  # no OCR for a plot the shape reader has handled
             drawn = novel_labels(outlined_numbers(page, area), base)

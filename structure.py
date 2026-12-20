@@ -2147,11 +2147,23 @@ def rule_tables(page, placed=None):
         else:
             runs.append([bar])
     result = []
+    # A table with a printed line to a row, group names among them, is read first: its rows are whole lines.
+    chars = None
+    for run in runs:
+        left, right = min(r[0] for r in run), max(r[1] for r in run)
+        region = pdfengine.Rect(left - 3, run[0][2], right + 3, run[-1][2])
+        inside = [w for w in found if region.contains(centre(w)) and w[3] - w[1] > 2]
+        if len(run) < 3 or len(inside) < 8:
+            continue
+        chars = math_chars(page) if chars is None else chars
+        result += plain_rule_tables(run, found, median(w[3] - w[1] for w in inside), chars)
     for run in runs:
         if len(run) < 2:
             continue
         left, right = min(b[0] for b in run), max(b[1] for b in run)
         top, bottom = run[0][2], run[-1][2]
+        if any(pdfengine.Rect(t['bbox']).intersects(pdfengine.Rect(left - 3, top, right + 3, bottom)) for t in result):
+            continue
         header_rule = run[1][2] if len(run) >= 3 else None
         region = pdfengine.Rect(left - 3, top, right + 3, bottom)
         if any(left - 3 <= x <= right + 3 and y0 < bottom and y1 > top for x, y0, y1 in uprights):
@@ -2184,16 +2196,6 @@ def rule_tables(page, placed=None):
         used = {w[5:8] for w in inside}
         result.append({'header': first, 'rows': rows, 'bbox': list(region), 'words': used, 'covered': False,
                        'fractions': 0, 'rule': True})
-    # Where no table with cells over lines was found, look for one with a printed line to a row.
-    chars = None
-    for run in runs:
-        left, right = min(r[0] for r in run), max(r[1] for r in run)
-        region = pdfengine.Rect(left - 3, run[0][2], right + 3, run[-1][2])
-        inside = [w for w in found if region.contains(centre(w)) and w[3] - w[1] > 2]
-        if len(run) < 3 or len(inside) < 8 or any(region.intersects(pdfengine.Rect(t['bbox'])) for t in result):
-            continue
-        chars = math_chars(page) if chars is None else chars
-        result += plain_rule_tables(run, found, median(w[3] - w[1] for w in inside), chars)
     return result
 
 
@@ -2284,7 +2286,9 @@ def plain_rule_tables(rules, found, height, chars):
         runs = runs_of(inside, height)
         lines = line_groups(runs, height * .45)
         apart = sum(len(line['items']) > 1 for line in lines)
-        bands.append((upper[2], lower[2], inside, apart * 5 >= len(lines) * 4, len(lines)))
+        # a group name set alone on a line (one run) may stand among the rows
+        bands.append((upper[2], lower[2], inside, apart * 5 >= len(lines) * 4 or (apart >= 2 and apart * 5 >= len(lines) * 3),
+                      len(lines)))
     groups, current, before = [], [], None
     for band in bands + [(0, 0, [], False, 0)]:
         if band[3]:
@@ -2306,6 +2310,9 @@ def plain_rule_tables(rules, found, height, chars):
                 or has_power(chars, pdfengine.Rect(left - 3, group[0][0], right + 3, group[-1][1])):
             continue
         lines = line_groups(body, height * .45)
+        # a line of one run is a group name, not a row of cells: it takes no part in finding the columns
+        sections = [l for l in lines if len(runs_of(l['items'], height)) == 1]
+        lines = [l for l in lines if l not in sections]
         steps = range(int(left), int(right) + 2)
         crossing = len(lines) // 10
         # In a small font a word space is only a point or two, which the whole-point steps can step over; in a
@@ -2337,7 +2344,9 @@ def plain_rule_tables(rules, found, height, chars):
                 row[which(w)].append(w)
             return [clean(joined(cell)) for cell in row]
 
-        rows = [cells(line) for line in lines]
+        everything = sorted(lines + sections, key=lambda l: l['y'])
+        rows = [cells(line) if line not in sections else [clean(joined(sorted(line['items'], key=lambda w: w[0])))] + [''] * (len(spans) - 1)
+                for line in everything]
         def head_cells(line):  # a heading wider than one column (a spanning heading) is repeated over the columns it covers
             row = [[] for _ in spans]
             for r in runs_of(sorted(line['items'], key=lambda w: w[0]), height * .4):
@@ -2354,8 +2363,12 @@ def plain_rule_tables(rules, found, height, chars):
                 for row in rows + heads:
                     row[i - 1:i + 1] = [clean(' '.join(c for c in row[i - 1:i + 1] if c))]
         columns = len(rows[0]) if rows else 0
-        figures = [cell for row in rows for cell in row[1:] if cell]
-        if columns < 3 or len(rows) < 2 or len(figures) < .7 * len(rows) * (columns - 1):
+        data = [row for row in rows if any(row[1:])]
+        figures = [cell for row in data for cell in row[1:] if cell]
+        if columns < 3 or len(data) < 2 or len(figures) < .7 * len(data) * (columns - 1):
+            continue
+        # a label set halfway down the rows it names leaves their first cells empty: not a group name, not read here
+        if sections and sum(bool(row[0]) for row in data) < .8 * len(data):
             continue
         if sum(any(c.isdigit() for c in cell) for cell in figures) < .7 * len(figures) and not word_rows(rows, columns):
             continue
@@ -2843,6 +2856,9 @@ def same_baseline_lines(lines, scripts_apart=False):
             height = max(a[3] - a[1], b[3] - b[1])
             gap = b[0] - a[2]
             if scripts_apart and len(b[4]) <= 3 and b[3] - b[1] <= .85 * (a[3] - a[1]) and gap <= .3 * height:
+                continue
+            if gap >= -1 and re.fullmatch(r'[.\u2026\u00b7 ]{3,}', a[4]) and b[0] > a[2] and not re.fullmatch(r'[.\u2026\u00b7 ]+', b[4]):
+                parent[root(owner[tuple(b[:4])])] = root(owner[tuple(a[:4])])  # a dotted leader runs on to its figure
                 continue
             if gap > 2.3 * height or gap < -1:
                 continue
