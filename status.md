@@ -1,6 +1,10 @@
 # Project status
 
-Updated: 20 December 2026, PR 56 review fixes and corrected OCR-off figures.
+Updated: 20 December 2026, set 10 table and layout fixes.
+
+## Set 10 table and layout fixes (20 December 2026)
+
+Rules only, none tied to a page. (1) `banded_tables.leader_tables`: blocks of eight or more rows of a short label, a dotted leader and a figure at one left edge are two-column tables with their heading. (2) `banded_tables.loose_tables`: a table with no rules, or only horizontal ones, whose cells are figures set apart by wide gaps in columns; it abstains when drawn shapes other than horizontal rules lie among the words, when a smaller raised or lowered mark sits in it, when a gutter is far wider than the other gaps (two tables side by side) and when its cells are words. (3) `structure.wrapped_item_labels`: the last word of a wrapped row label, indented on the next line, goes back into the row's label cell. (4) En dash and minus signs count as figures when rows of figures are recognised, and a figure standing in a column of figures is joined to its leader even at the margin of a column. (5) A page whose first reading holds words run together (three or more) is compared with the second reading even when a table was detected. (6) A page rebuilt from its own words keeps the leader and loose tables as tables and does not list their rows again. Megatron page 8, which crashed in the hyphen join, converts. Scores OCR off (dev sets): set 10 771 to 814 of 867 (the 751 figure was with the crash; 771 is main at the start of this change), set 6 403 to 408, sets 3, 4, 5, 7, 8, 9 and eq-dev unchanged (88, 490, 215, 569, 780, 537, 95), eq-fresh 73 of 102 (not tuned). Tests: `tests/set10_fix_checks.py`; `tests/kept_table_checks.py` rows now sit 40 points apart so that the page's own words are not read as a table there. Not fixed: a centred row label between two rows (the XLM-R BERT and XLM-7 rows), two tables of one page that merge, a table row of two figures ("4050"), a justified line of the Congressional Record, picture-only labels (need OCR).
 
 ## Review fixes for PR 56 and corrected OCR-off figures (20 December 2026)
 

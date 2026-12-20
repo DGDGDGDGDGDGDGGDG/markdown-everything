@@ -21,7 +21,7 @@ def page_with(rows):
     page.insert_text((72, 80), 'Then P(A) = 1 - P(B) holds for any events A and B.', fontsize=12)
     for r, row in enumerate(rows):
         for c, cell in enumerate(row):
-            page.insert_text((72 + c * 90, 140 + r * 20), cell, fontsize=11)
+            page.insert_text((72 + c * 90, 140 + r * 40), cell, fontsize=11)  # rows far apart: the page's own words are not read as a table
     return document
 
 

@@ -677,6 +677,7 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=()):
                 reasons.append('inline highlights were misread as a table; prose rebuilt in reading order, verify visually')
             if not (nonvisible_metadata or hiding_layers):
                 content = structure.tidy_tables(content, page, tables)
+                content = structure.wrapped_item_labels(content, page)
                 content = structure.joined_run_ins(content, page)
                 ruled = [t for t in tables if t.get('rule') and not t.get('plain')]  # a plain one is added below the text
                 if not ruled and tables and not any(structure.column_joins(page)) and structure.table_body_scrambled(content, tables):
@@ -732,7 +733,11 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=()):
                 original_name = f'page-{n}-first-reading.md'
                 (output / original_name).write_text(content, encoding='utf-8')
                 kept_tables = structure.real_table_blocks(content, text, page.get_text(sort=True))
-                content, _ = structure.page_text(page, [])
+                own = [t for t in tables if t.get('leaders') or t.get('loose')]  # tables read from the page's own words stay tables
+                content, _ = structure.page_text(page, own, markdown=True) if own else structure.page_text(page, [])
+                if own:  # a block of the first reading that the page's own tables already hold is not kept again
+                    held = structure.words(' '.join(c for t in own for row in [t['header'], *t['rows']] for c in row))
+                    kept_tables = [k for k in kept_tables if sum((structure.words(k) - held).values()) > .3 * sum(structure.words(k).values())]
                 reasons.append(f'first extractor wrote table rows that do not match the page (no table detected, or words run together); text rebuilt in reading order, '
                                f'first reading saved as {original_name}; verify visually')
                 if kept_tables:
@@ -745,13 +750,15 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=()):
                 # A page with a table detected is only judged when it is set in two columns of prose, where the first
                 # reader may have run across the columns line by line.
                 joins = structure.column_joins(page)
-                if table_found and not joins:
+                glued = [t for t in re.findall(r'[A-Za-z\u201c\u201d\u2018\u2019\'",.:;()\-]{24,}', content)
+                         if len(re.findall(r'[a-z]', t)) >= 18 and t.lower() not in text.lower()]
+                if table_found and not joins and len(glued) < 3:
                     verdict = 'first'
                 else:
                     second_reading, _ = structure.page_text(page, [])
                     verdict, first_scores, second_scores = cross_check.compare(
                         content, second_reading, text, detected_rows, joins)
-                    if table_found and (cross_check.crossed(content, joins) < 3
+                    if table_found and len(glued) < 3 and (cross_check.crossed(content, joins) < 3
                                         or cross_check.crossed(second_reading, joins) * 3 > cross_check.crossed(content, joins)):
                         verdict = 'first'
                 if verdict == 'second':

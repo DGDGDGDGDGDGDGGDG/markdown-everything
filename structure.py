@@ -1683,6 +1683,37 @@ def prose_columns(page):
     return runs
 
 
+def wrapped_item_labels(content, page):
+    """A row label that wraps (a long item name, then its last word indented on the next printed line) is written by the
+    first extractor as a loose line under its table row. Put it back in the row's label cell. Only a line that starts
+    a little right of the label above, has no figures, and sits under a row that has them is taken."""
+    words = [w for w in page_words(page) if w[4].strip()]
+    rows = visual_rows(words)
+    figure = lambda w: bool(re.fullmatch(r'[\[(–-]?\d[\d,.]*\]?', w[4]))
+    moves = []
+    for above, row in zip(rows, rows[1:]):
+        if len(above) < 4 or sum(map(figure, above[1:])) < 2 or not re.fullmatch(r'\d{1,4}', above[0][4]):
+            continue
+        label = above[1]
+        height = above[0][3] - above[0][1]
+        if any(figure(w) for w in row) or row[0][1] - above[0][3] > .9 * height or not 3 <= row[0][0] - label[0] <= 14:
+            continue
+        if any(abs(w[0] - label[0]) < 3 and w[1] < row[0][3] and w[3] > row[0][1] and w not in above and w not in row for w in words):
+            continue
+        used = [w for w in above[1:] if not figure(w)]
+        moves.append((above[0][4], used[-1][4], ' '.join(w[4] for w in row)))
+    lines = content.split('\n')
+    for number, last, tail in moves:
+        at = next((i for i, line in enumerate(lines) if re.match(r'\|\s*' + re.escape(number) + r'\s*\|', line) and last in line), None)
+        loose = next((i for i in range(at + 1, min(at + 4, len(lines))) if lines[i].strip() == tail), None) if at is not None else None
+        if loose is None:
+            continue
+        joined = last[:-1] + tail if last.endswith('-') and last[-2:-1].isalpha() and ' ' not in tail else last + ' ' + tail
+        lines[at] = lines[at].replace(last, joined, 1)
+        del lines[loose]
+    return '\n'.join(lines)
+
+
 def tidy_tables(content, page, tables):
     """Repair three table mistakes in the first extractor's Markdown, moving words but never changing them.
 
@@ -2833,7 +2864,7 @@ def blank_cell_rows(rows):
 
 def figure_rows(found):
     """How many visual rows hold four or more figures."""
-    return sum(sum(bool(re.fullmatch(r'[-+(]?\d*[.,]?\d+%?\)?', w[4])) for w in row) >= 4
+    return sum(sum(bool(re.fullmatch(r'[-+(\u2013\u2212]?\d*[.,]?\d+%?\)?', w[4])) for w in row) >= 4
                for row in visual_rows(found))
 
 
@@ -2873,7 +2904,11 @@ def same_baseline_lines(lines, scripts_apart=False):
                     rights = sorted(right for key, (left, right) in extent.items()
                                     if left <= a[0] <= right and not any(set(w[4]) <= set('.\u2026\u00b7 ') and len(w[4]) >= 3 for w in lines[key]))
                     margin = rights[len(rights) // 2] if rights else None
-                    if margin is None or a[2] < margin - 1.5 * height or gap <= .6 * height:
+                    # (a figure that stands in a column of figures is the row's own, wherever the lines of the text stop)
+                    in_column = bool(re.fullmatch(r'[\u2013\u2212-]?[\[(]?\d[\d,.]*[)\]]?', b[4])) and sum(
+                        abs(w[0] - b[0]) < 1.5 and abs(w[1] - b[1]) > height / 2 and bool(re.fullmatch(r'[\u2013\u2212-]?[\[(]?\d[\d,.]*[)\]]?', w[4]))
+                        for w in every) >= 2
+                    if margin is None or a[2] < margin - 1.5 * height or gap <= .6 * height or in_column:
                         parent[root(owner[tuple(b[:4])])] = root(owner[tuple(a[:4])])
                 continue
             if gap > 2.3 * height or gap < -1:
@@ -2941,7 +2976,7 @@ def figure_bands(found):
     column by column, while the table keeps its rows.
     """
     rows = visual_rows(found)
-    figure = [sum(bool(re.fullmatch(r'[-+(]?\d*[.,]?\d+%?\)?', w[4])) for w in row) >= 4 for row in rows]
+    figure = [sum(bool(re.fullmatch(r'[-+(\u2013\u2212]?\d*[.,]?\d+%?\)?', w[4])) for w in row) >= 4 for row in rows]
     spans, start = [], None
     for i, is_figure in enumerate(figure):
         if not is_figure:
@@ -2970,7 +3005,7 @@ def figure_rows_scattered(page, content):
     """True when a page of figure rows was written with its rows broken up: most rows of four or more figures
     do not stand together on one line of the text."""
     rows = [[w[4] for w in row] for row in visual_rows(page.get_text('words'))]
-    rows = [[t for t in row if re.fullmatch(r'[-+(]?\d*[.,]?\d+%?\)?', t)] for row in rows]
+    rows = [[t for t in row if re.fullmatch(r'[-+(\u2013\u2212]?\d*[.,]?\d+%?\)?', t)] for row in rows]
     rows = [r for r in rows if len(r) >= 4]
     if len(rows) < 5:
         return False
