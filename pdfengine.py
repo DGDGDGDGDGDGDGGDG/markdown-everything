@@ -421,6 +421,7 @@ class Page:
         fonts, objects, result = {}, {}, []
         x, y = ctypes.c_double(), ctypes.c_double()
         matrix, loose = raw.FS_MATRIX(), raw.FS_RECTF()
+        ink_l, ink_r, ink_b, ink_t = (ctypes.c_double() for _ in range(4))
         pending = 0
         drift = {}  # per text object: how far PDFium's widths for a standard font have pushed it off
         shared = None  # (text object, origin, first index) of letters PDFium split out of one glyph
@@ -512,6 +513,8 @@ class Page:
                 char = pdftext.Char(letter, start, step, size, name, flags, color, direction, ascender, descender,
                                     wmode)
                 char.object = order.get(address, -1)
+                if len(value) == 1 and raw.FPDFText_GetCharBox(textpage, i, ink_l, ink_r, ink_b, ink_t):
+                    char.ink = tuple(self._to_page.rect((ink_l.value, ink_b.value, ink_r.value, ink_t.value)))
                 result.append((char, mode, char.object))
         self._name_unmapped(result)
         return textlayer.repair_chars(result), set(objects)

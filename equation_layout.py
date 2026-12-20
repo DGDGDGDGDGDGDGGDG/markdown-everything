@@ -99,11 +99,14 @@ def page_chars(page):
                     value = '√' if radical and c['c'] == 'p' else structure.large_symbol(span['font'], c['c'])
                     value = FIXES.get((structure.large_symbol_font(span['font']), value), value)
                     if structure.large_symbol_font(span['font']) and value == c['c'] and (value < ' ' or '\ue000' <= value <= '\uf8ff'):
-                        dropped.append(structure.pdfengine.Rect(c['bbox']))
+                        ink = c.get('ink')
+                        dropped.append(structure.pdfengine.Rect((c['bbox'][0], ink[1], c['bbox'][2], ink[3]) if ink else c['bbox']))  # the height of the piece's own outline
                         if value in TALL_PIECES:
                             pieces.append((TALL_PIECES[value], dropped[-1], span['size']))
                         continue  # a piece of a tall bracket
                     b = c['bbox']
+                    if structure.large_symbol_font(span['font']) and c.get('ink') and value not in OPERATORS:
+                        b = (b[0], c['ink'][1], b[2], c['ink'][3])  # a big sign hangs far below its font's box (sum, integral, tall bracket): its own outline gives the height
                     item = (structure.pdfengine.Rect(b), value, span['size'], c['origin'])
                     fonts[(round(b[0], 1), round(c['origin'][1], 1))] = span['font']
                     chars.append(item)

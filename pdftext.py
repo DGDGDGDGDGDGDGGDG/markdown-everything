@@ -16,13 +16,13 @@ SIGN_FONTS = ('CMSY', 'CMEX', 'MSAM', 'MSBM', 'StandardSym')
 
 class Char:
     __slots__ = ('c', 'x', 'y', 'x0', 'y0', 'x1', 'y1', 'advance', 'size', 'font', 'flags', 'color', 'dir', 'ascender',
-                 'descender', 'wmode', 'raised', 'object')
+                 'descender', 'wmode', 'raised', 'object', 'ink')
 
     def __init__(self, c, origin, advance, size, font, flags, color, direction, ascender, descender, wmode=0):
         self.c, self.advance, self.size, self.font, self.flags, self.color = c, advance, size, font, flags, color
         self.x, self.y = origin
         self.dir, self.ascender, self.descender, self.wmode = direction, ascender, descender, wmode
-        self.raised, self.object = False, None
+        self.raised, self.object, self.ink = False, None, None  # ink: the box of the glyph's own outline, when the engine gave it
         dx, dy = direction
         if wmode:  # vertical writing: the box hangs below the origin, one size wide
             self.x0, self.y0, self.x1, self.y1 = self.x - size / 2, self.y, self.x + size / 2, self.y + advance
@@ -170,7 +170,7 @@ def as_dict(blocks, raw):
                         'color': first.color, 'origin': first.origin, 'bbox': _union(chars),
                         'ascender': first.ascender, 'descender': first.descender}
                 if raw:
-                    span['chars'] = [{'c': c.c, 'origin': c.origin, 'bbox': c.bbox} for c in chars]
+                    span['chars'] = [{'c': c.c, 'origin': c.origin, 'bbox': c.bbox, 'ink': c.ink} for c in chars]
                 else:
                     span['text'] = ''.join(c.c for c in chars)
                 spans.append(span)
