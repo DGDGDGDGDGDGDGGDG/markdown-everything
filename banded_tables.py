@@ -339,9 +339,11 @@ def leader_tables(page, placed):
     if len({w[5:8] for w in words}) != len(words):
         return []
     dots = lambda w: len(w[4]) >= 3 and set(w[4]) <= set('.\u2026\u00b7')
-    entries = []
+    entries, dotted = [], []
     for line in structure.line_groups(words, 2.5):
         items = sorted(line['items'], key=lambda w: w[0])
+        if any(dots(w) for w in items):
+            dotted.append((line['y'], items[0][0]))
         for i, w in enumerate(items):
             if not dots(w):
                 continue
@@ -370,6 +372,9 @@ def leader_tables(page, placed):
     for block in blocks:
         if len(block) < 8:
             continue
+        ys = {e['y'] for e in block}
+        if any(block[0]['y'] < y < block[-1]['y'] and y not in ys and abs(x - block[0]['label'][0][0]) < 60 for y, x in dotted):
+            continue  # a list whose other entries are longer than the table allows is a contents list, kept as it was read
         height = median(e['height'] for e in block)
         pitch = median(b['y'] - a['y'] for a, b in zip(block, block[1:]))
         left = min(e['label'][0][0] for e in block)
@@ -379,6 +384,8 @@ def leader_tables(page, placed):
         used = {w[5:8] for e in block for w in [*e['label'], e['dots'], *e['figure']]}
         head = [w for w in words if w[5:8] not in used and left - 3 <= w[0] and w[2] <= right + 3
                 and top - 3.2 * pitch <= w[1] and w[3] <= top + 2]
+        if not any((w[0] + w[2]) / 2 > cut for w in head) or any(dots(w) for w in head):
+            head = []  # a title over the labels alone, or other entries of the list, is no column heading
         used |= {w[5:8] for w in head}
         heads = [[w for w in line['items'] if (w[0] + w[2]) / 2 <= cut] for line in structure.line_groups(head, height * .6)]
         tails = [[w for w in line['items'] if (w[0] + w[2]) / 2 > cut] for line in structure.line_groups(head, height * .6)]
@@ -436,6 +443,8 @@ def loose_tables(page, placed, drawings):
                 columns.append([a, b])
         if not 3 <= len(columns) <= 12:
             continue
+        if any(r['items'][-1][4].endswith(('=', '\u2248', '\u2261', '\u2192', '<', '>')) for l in block for r in l['runs'][:-1]):
+            continue  # a matrix or array beside its relation sign (A = ...) is a displayed formula, not a table
         gaps = [b[0] - a[1] for a, b in zip(columns, columns[1:])]
         if max(gaps) > max(30, 2.5 * median(gaps)):
             continue  # a gutter far wider than the others: two tables side by side, which the other readers split
@@ -481,6 +490,17 @@ def banded_tables(page, placed, drawings):
     area = abs(page.rect)
     fills = [r for r in fills if abs(r & page.rect) < .5 * area]
     ruled = ruled_columns(page, placed, upright, flat)
-    corner = [t for t in corner_tables(page, placed, upright, flat)
+    try:
+        corners = corner_tables(page, placed, upright, flat)
+    except Exception:  # an optional reader never costs the page
+        corners = []
+    corner = [t for t in corners
               if not any(pdfengine.Rect(r['bbox']).intersects(pdfengine.Rect(t['bbox'])) for r in ruled)]
-    return ruled + corner + zebra_tables(page, placed, fills, drawings) + leader_tables(page, placed) + loose_tables(page, placed, drawings)
+    extra = []
+    for reader, arguments in ((zebra_tables, (page, placed, fills, drawings)), (leader_tables, (page, placed)),
+                              (loose_tables, (page, placed, drawings))):
+        try:
+            extra += reader(*arguments)
+        except Exception:  # a table reader that fails finds no table; the page is read without it
+            continue
+    return ruled + corner + extra

@@ -1701,6 +1701,8 @@ def wrapped_item_labels(content, page):
         if any(abs(w[0] - label[0]) < 3 and w[1] < row[0][3] and w[3] > row[0][1] and w not in above and w not in row for w in words):
             continue
         used = [w for w in above[1:] if not figure(w)]
+        if not used:
+            continue
         moves.append((above[0][4], used[-1][4], ' '.join(w[4] for w in row)))
     lines = content.split('\n')
     for number, last, tail in moves:
@@ -2188,7 +2190,10 @@ def rule_tables(page, placed=None):
         if len(run) < 3 or len(inside) < 8:
             continue
         chars = math_chars(page) if chars is None else chars
-        result += plain_rule_tables(run, found, median(w[3] - w[1] for w in inside), chars)
+        try:
+            result += plain_rule_tables(run, found, median(w[3] - w[1] for w in inside), chars)
+        except Exception:  # an optional reader never costs the page
+            continue
     for run in runs:
         if len(run) < 2:
             continue
