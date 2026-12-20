@@ -665,9 +665,25 @@ def math_near(items, kind, k, size):
     return any(kind[j] == 'm' and abs(items[j].x0 - items[k].x0) < 2.5 * size for j in range(max(0, k - 3), min(len(items), k + 4)) if j != k)
 
 
-def math_runs(segment, size, small=()):
+def word_space(chars, size):
+    """The page's space between two words of running text, measured on the gaps between neighbouring letters of text fonts
+    (the width of a space varies with the font and with how the line is justified); None when too few gaps were seen."""
+    rows = {}
+    for c in chars:
+        if not c.piece and c.size >= .85 * size and c.text.isalnum() and not c.font.upper().startswith(MATH_FONTS):
+            rows.setdefault(round(c.base), []).append(c)
+    gaps = []
+    for row in rows.values():
+        row.sort(key=lambda c: c.x0)
+        gaps += [b.x0 - a.x1 for a, b in zip(row, row[1:]) if .15 * size < b.x0 - a.x1 < .6 * size]
+    return median(gaps) if len(gaps) >= 30 else None
+
+
+def math_runs(segment, size, small=(), space=None):
     """Stretches of a line of running text that are formulas: characters of math fonts, the digits and brackets
-    between them, and function names, cut at every word of the text and at every wide gap."""
+    between them, and function names, cut at every word of the text and at every gap wider than two word spaces
+    (.7 em when the page's word space is not known)."""
+    reach = .7 * size if space is None else min(.7 * size, max(.45 * size, 2 * space))
     items = sorted(segment, key=lambda c: c.x0)
     kind = []
     for c in items:
@@ -715,7 +731,8 @@ def math_runs(segment, size, small=()):
         current.clear()
     for k, c in enumerate(items):
         previous = items[current[-1]] if current else None
-        wide = previous is not None and c.x0 - previous.x1 > .7 * size and not any(
+        spaced = previous is not None and previous.text not in RELATIONS | OPERATORS and c.text not in RELATIONS | OPERATORS  # a sign is spaced from its neighbours on both sides
+        wide = previous is not None and c.x0 - previous.x1 > (reach if spaced else .7 * size) and not any(
             s.x0 >= previous.x1 - .3 * size and s.x1 <= c.x0 + .3 * size and abs(s.base - previous.base) < size for s in small)  # scripts fill a gap
         if current and (kind[k] == 't' or wide):
             flush()
@@ -869,6 +886,7 @@ def equation_text(page):
     if not 5 <= size <= 16:
         return []
     bars = candidate_bars(page)
+    space = word_space(chars, size)
     add_tall_brackets(chars, bars, size)
     dropped = chars.dropped
     settle(chars, size, bars)
@@ -913,7 +931,7 @@ def equation_text(page):
             attached = attach_small(segment, small, size, base)
             line = segment + attached
             if prose(line):
-                for run in math_runs(segment, size, small):
+                for run in math_runs(segment, size, small, space):
                     inline.append((base, run))
                 continue
             text = group(line, size)[1]
