@@ -359,10 +359,11 @@ def read(page, area, margin, known, image):
     for word in _words(boxes):
         digit_height = max(b[3] - b[1] for b in word)
         text = _text(word, image, references, digit_height)
-        if text and re.fullmatch(r'-?(0|[1-9]\d*)(\.\d+)?', text):
+        if text and re.fullmatch(r'-?(0|[1-9]\d*)(\.\d+)?', text) and not re.fullmatch(r'-0(\.0*)?', text):  # no negative zero: a drawn bar read into a zero
             found.append((min(b[0] for b in word), min(b[1] for b in word), max(b[2] for b in word), max(b[3] for b in word), text))
     found = _power_of_ten(found)
-    keep = set()
+    keep = {}  # item -> (the number of its run, whether it was filled in rather than read)
+    number = 0
     for axis in (0, 1):  # labels in a column share their right (or centre) edge; in a row, their vertical centre
         groups = {}
         for item in found:
@@ -370,7 +371,26 @@ def read(page, area, margin, known, image):
             groups.setdefault(key, []).append(item)
         for group in _by_kind(groups.values()):
             along = (lambda i: (i[0] + i[2]) / 2) if axis == 0 else (lambda i: (i[1] + i[3]) / 2)
-            for run in _runs(group, along):
-                keep.update(run)
-                keep.update(_gaps(run, along))
-    return sorted(keep, key=lambda i: (round(i[1]), i[0]))
+            runs = _runs(group, along)
+            for run in runs:
+                if _uncertain(run, group, runs, along):
+                    continue  # a label beside the run was read differently: the row is not trusted, nothing of it is written
+                number += 1
+                pairs = [(along(i), _value(i[4])) for i in run]
+                filled = len(run) >= 3 and not _progression(pairs)  # the numbers between are placed by a fitted curve
+                for item in run:
+                    keep.setdefault(item, (number, False))
+                for item in _gaps(run, along):
+                    keep.setdefault(item, (number, filled))
+    return [item + keep[item] for item in sorted(keep, key=lambda i: (round(i[1]), i[0]))]
+
+
+def _uncertain(run, group, runs, along):
+    """True when a label of the same row stands next to the run but is no part of any run (a digit read wrongly or lost,
+    so that 1960 came out as 160 and 1950 beside it does not fit): the whole row is then not written."""
+    if len(run) < 2:
+        return False
+    positions = [along(i) for i in run]
+    unit = min(b - a for a, b in zip(positions, positions[1:])) if len(run) > 1 else 0
+    taken = {id(i) for other in runs for i in other}
+    return any(id(i) not in taken and min(positions) - 1.5 * unit <= along(i) <= max(positions) + 1.5 * unit for i in group)
