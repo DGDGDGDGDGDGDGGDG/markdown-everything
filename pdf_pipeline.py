@@ -543,6 +543,7 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=()):
                 # so the table and layout readers run as on any other page
                 metadata.extend(nonvisible_metadata)
                 nonvisible_metadata = []
+                reasons.append('text outside the page box kept as a note; inspect the original for stray or hidden text')
             if nonvisible_metadata:
                 reasons.append('non-painted or off-page PDF source text separated from visible body; inspect saved extras and original')
                 metadata.extend(nonvisible_metadata)

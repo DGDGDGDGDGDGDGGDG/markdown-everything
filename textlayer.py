@@ -65,12 +65,13 @@ def unmojibake(run):
     return fixed if plausible and len(fixed) < len(run) else run
 
 
-LEADER = re.compile(r'[ \t]*(?:\ufffd[ \t]?){3,}')
+LEADER = re.compile(r'[ \t]*(?:\ufffd[ \t]?){3,}(?=[ \t]*(?:[\d$(\-\u2212\u2014|]|$))', re.MULTILINE)
 
 
 def without_leaders(text):
     """A run of three or more unreadable characters is a dotted leader line (a row label dotted out to its figures),
-    whose dot glyph has no character value: one space replaces it."""
+    whose dot glyph has no character value: one space replaces it. Only a run that ends a line, a cell, or leads into a
+    figure counts; a run inside a line of words is an unreadable word and stays, so that it is flagged."""
     return LEADER.sub(' ', text)
 
 
@@ -87,7 +88,8 @@ def joined_entries(text):
                 j += 1
             nxt = lines[j] if j < len(lines) else ''
             if nxt.rstrip().endswith(')') and not entry.match(nxt) and not nxt.isupper() and len(nxt) < 90:
-                out.append(re.sub(r' {2,}', ' ', line.rstrip() + ' ' + nxt.strip()))
+                joined = re.sub(r'(?<=\S) {2,}', ' ', line.rstrip() + ' ' + nxt.strip())
+                out.append(re.sub(r'(\d\u2014) (?=\d)', r'\1', joined))  # a range split at its dash
                 i = j + 1
                 continue
         out.append(line)

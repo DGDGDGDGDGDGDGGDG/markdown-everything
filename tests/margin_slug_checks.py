@@ -40,7 +40,7 @@ def reasons_of(doc):
 
 # a layer that is on, and slug text outside the page: neither is a reason to skip the table readers
 page = reasons_of(page_with_marks(False))
-assert not any('off-page' in r for r in page['reasons']), page['reasons']
+assert any('outside the page box' in r for r in page['reasons']), page['reasons']  # still flagged for a look
 assert '2005' in page['markdown'] and 'slug_file' not in page['markdown'].split('[PDF annotations')[0], page['markdown']
 
 # a layer that is off still counts
@@ -52,6 +52,11 @@ assert textlayer.without_leaders('1997 \ufffd\ufffd\ufffd\ufffd\ufffd 8,577.6') 
     textlayer.without_leaders('1997 \ufffd\ufffd\ufffd\ufffd\ufffd 8,577.6'))
 assert textlayer.without_leaders('2000 \ufffd \ufffd \ufffd \ufffd') == '2000 '
 assert textlayer.without_leaders('na\ufffdve') == 'na\ufffdve'
+# an unreadable word among words is not a leader: it stays, and the page is flagged for it
+word = 'the \ufffd\ufffd\ufffd\ufffd value'
+assert textlayer.without_leaders(word) == word
+assert textlayer.fix_text(word) == word
+assert textlayer.without_leaders('Total \ufffd\ufffd\ufffd\ufffd | 12') == 'Total | 12'
 
 # an entry that breaks inside its title is one line; an entry that stands alone, and a heading, are not touched
 text = ('I  Office of Management and Budget Guidance for\n\nGrants and Agreements (Parts 2\u2014199)\n'
@@ -62,4 +67,31 @@ assert out[0] == 'I Office of Management and Budget Guidance for Grants and Agre
 assert out[1] == 'II  Other Office (Parts 200\u2014299)', out
 assert out[2].startswith('XVIII  National Aeronautics and'), out  # no closing bracket follows: left alone
 assert 'IV  Short title' in out and out[-1] == 'SUBTITLE B (PARTS 1)', out
+# a range split at its dash is closed up again
+out = textlayer.joined_entries('XVIII  National Aeronautics and\n\nSpace Administration (Parts 1800\u2014 1899)')
+assert out == ['XVIII National Aeronautics and Space Administration (Parts 1800\u20141899)'] or out == 'XVIII National Aeronautics and Space Administration (Parts 1800\u20141899)', out
+
+
+# a table of figures with blank cells keeps its columns (words as the page reader gives them: x0, y0, x1, y1, text)
+import structure  # noqa: E402
+
+
+def word(x1, y, text, width=18):
+    return (x1 - width, y, x1, y + 8, text, 0, 0, 0)
+
+
+rows = []
+for r in range(10):
+    y = 60 + r * 14
+    row = [word(40, y, str(1950 + r), 20)]
+    if r < 3:  # a dotted leader stands where the first two cells are blank
+        row.append(word(80, y, '\ufffd' * 12, 30))
+    for c in range(5):
+        if r >= 3 or c >= 2:
+            row.append(word(120 + c * 40, y, f'{r + 1}.{c}{r}'))
+    rows.append(row)
+aligned = structure.blank_cell_rows(rows)
+assert aligned[0] == '1950 |  |  | 1.20 | 1.30 | 1.40', aligned
+assert aligned[0].count('|') == 5 and aligned[5].count('|') == 5 and aligned[5].split(' | ')[1] == '6.05', aligned
+assert structure.blank_cell_rows([row for row in rows if len(row) == 6]) == {}  # no blank cell: rows stay as they were
 print('margin slug checks passed')

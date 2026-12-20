@@ -2756,6 +2756,44 @@ def visual_rows(found):
     return [sorted(row, key=lambda w: w[0]) for _, row in rows]
 
 
+def blank_cell_rows(rows):
+    """Rows of a table of figures whose empty cells would be lost when each row is written on a line: the columns come
+    from the gaps between the words of the rows of figures, and every row is then written cell by cell with ' | ',
+    blank cells kept. {} (rows left as they are) when no row has a blank cell or the columns do not hold together:
+    three to sixteen columns, one word to a cell, at least six rows of figures."""
+    leader = lambda w: set(w[4]) == {'\ufffd'}  # a dotted leader fills the place of a blank cell, it is not a cell
+    rows = [[w for w in row if not leader(w)] for row in rows]
+    figure = lambda row: sum(bool(NUMBER.fullmatch(w[4])) for w in row) >= 3
+    body = [k for k, row in enumerate(rows) if figure(row)]
+    if len(body) < 6:
+        return {}
+    # figures are set flush right, so the columns are the places where many right edges fall together
+    edges = sorted(w[2] for k in body for w in rows[k])
+    groups = []
+    for x in edges:
+        if groups and x - groups[-1][-1] <= 2.5:
+            groups[-1].append(x)
+        else:
+            groups.append([x])
+    centres = [sum(g) / len(g) for g in groups if len(g) >= max(4, .15 * len(body))]
+    if not 3 <= len(centres) <= 16:
+        return {}
+    grid = {}
+    for k in body:
+        cells = [[] for _ in centres]
+        for w in rows[k]:
+            n = min(range(len(centres)), key=lambda n: abs(centres[n] - w[2]))
+            cells[n].append(w[4] if abs(centres[n] - w[2]) <= 4 else None)
+        if all(len(c) <= 1 and None not in c for c in cells):  # a row that does not fit (a note) is left alone
+            grid[k] = cells
+    if len(grid) < 6:
+        return {}
+    # a blank cell: an empty column between the first and the last cell of a row of figures
+    if not any(not c and any(row[:n]) and any(row[n + 1:]) for row in grid.values() for n, c in enumerate(row)):
+        return {}
+    return {k: ' | '.join(' '.join(c) for c in row) for k, row in grid.items()}
+
+
 def figure_rows(found):
     """How many visual rows hold four or more figures."""
     return sum(sum(bool(re.fullmatch(r'[-+(]?\d*[.,]?\d+%?\)?', w[4])) for w in row) >= 4
@@ -2984,6 +3022,7 @@ def page_text(page, tables, *, horizontal_only=False, markdown=False):
                    if line.get('wmode', 0) == 0 and line.get('dir', (1, 0))[0] > .9}
         free = [w for w in free if w[5:7] in allowed]
     lines = {}
+    aligned = {}
     figures = number_table(page)
     bands = []
     if figures and column_joins(page):
@@ -2991,6 +3030,8 @@ def page_text(page, tables, *, horizontal_only=False, markdown=False):
     elif figures:
         # a page of figures without columns of prose: every row is read whole, side-by-side tables one after the other
         lines = {i: row for i, row in enumerate(row for part in side_by_side(free) for row in visual_rows(part))}
+        aligned = blank_cell_rows(list(lines.values())) if len(side_by_side(free)) == 1 else {}
+        aligned = {list(lines)[k]: text for k, text in aligned.items()}
         free = []
     if figures and not bands and not free:
         pass
@@ -3037,7 +3078,7 @@ def page_text(page, tables, *, horizontal_only=False, markdown=False):
                 joined.append(list(line))
         lines = dict(enumerate(joined))
     boxes = [(min(w[0] for w in line), min(w[1] for w in line), max(w[2] for w in line), max(w[3] for w in line),
-              ' '.join(w[4] for w in line)) for line in lines.values()]
+              aligned.get(key) or ' '.join(w[4] for w in line)) for key, line in lines.items()]
     for band in bands:
         rows = [row for part in side_by_side(band) for row in visual_rows(part)]
         boxes.append((min(w[0] for w in band), min(w[1] for w in band), max(w[2] for w in band), max(w[3] for w in band),
