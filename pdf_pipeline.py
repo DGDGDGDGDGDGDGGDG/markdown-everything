@@ -256,18 +256,21 @@ def add_figure_text(page, n, output, content, tables, reasons, regions, get_ocr,
     """Append the labels of each drawn figure on the page, rebuilt from the text layer or, if outlined, read by OCR."""
     try:
         plots = [r[0] for r in structure.chart_regions(page)[0]]
-        areas = [a for a in figure_text.figure_areas(page, [t['bbox'] for t in tables if t.get('bbox')])
-                 if not any(figure_text._inside(a, p) > .3 for p in plots)]
-        for number, area in enumerate(areas, 1):
+        areas = figure_text.figure_areas(page, [t['bbox'] for t in tables if t.get('bbox')])
+        charted = [any(figure_text._inside(a, p) > .3 for p in plots) for a in areas]
+        for number, (area, plotted) in enumerate(zip(areas, charted), 1):
+            # a chart whose values were read from its shapes keeps its own labels; only the text it has not written is added
             if figure_text.word_count(page, area, areas) >= figure_text.OUTLINED_WORDS:
                 labels = [textlayer.close_ligature_gaps(l, ligatures, content) for l in figure_text.figure_labels(page, area, areas)]
                 numbers = novel_labels(outlined_numbers(page, area), content)
-                labels = novel_labels(labels, content) + numbers
+                labels = novel_labels(labels, content) + numbers + novel_labels(figure_text.negative_powers(page, area), content)
                 if len(labels) >= 2 or numbers:
                     content += '\n\n[Text inside the figure at the top left (%d, %d), label by label; verify against the page]\n' % (area[0], area[1]) + '\n'.join('- ' + l for l in labels)
                     if FIGURE_REASON not in reasons:
                         reasons.append(FIGURE_REASON)
                 continue
+            if plotted:
+                continue  # no OCR for a plot the shape reader has handled
             drawn = novel_labels(outlined_numbers(page, area), content)
             if drawn:
                 content += '\n\n[Numbers the figure at the top left (%d, %d) draws as outlined shapes, read by their shape; verify against the page]\n' % (area[0], area[1]) + '\n'.join('- ' + l for l in drawn)

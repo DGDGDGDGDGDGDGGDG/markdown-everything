@@ -738,9 +738,16 @@ class Page:
         chars = []
         for line in (line for lines in self._text_blocks() for line in lines):
             previous = None
-            for c in line:
+            for index, c in enumerate(line):
                 # A space between words counts at the height of the word before it, so it parts a raised figure too.
                 box = previous if previous is not None and c.c == ' ' else c
+                if not c.c.isalnum() and not c.c.isspace():
+                    # a sign (a tilde, a plus) in a font whose boxes are cut differently stands on its neighbours' baseline
+                    # and counts at their height, or a table cell would write it on a line of its own
+                    near = next((o for o in (line[index + 1:index + 2] + line[index - 1:index] if index else line[1:2])
+                                 if o.c.isalnum() and abs(o.y - c.y) < .3 and o.size > .85 * c.size), None)
+                    if near is not None and abs(near.y0 - c.y0) > .15 * (near.y1 - near.y0):
+                        box = near
                 chars.append({'text': c.c, 'x0': c.x0, 'x1': c.x1, 'top': box.y0, 'bottom': box.y1, 'doctop': box.y0,
                               'size': c.size, 'width': c.x1 - c.x0, 'height': box.y1 - box.y0,
                               'upright': abs(c.dir[0]) > .9, 'fontname': c.font, 'object_type': 'char'})
