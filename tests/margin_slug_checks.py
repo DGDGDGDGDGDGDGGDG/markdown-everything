@@ -94,4 +94,20 @@ aligned = structure.blank_cell_rows(rows)
 assert aligned[0] == '1950 |  |  | 1.20 | 1.30 | 1.40', aligned
 assert aligned[0].count('|') == 5 and aligned[5].count('|') == 5 and aligned[5].split(' | ')[1] == '6.05', aligned
 assert structure.blank_cell_rows([row for row in rows if len(row) == 6]) == {}  # no blank cell: rows stay as they were
+# words of one cell stay together: a label of two words, a figure with its unit, a name with its value
+tight = []
+for r in range(10):
+    y = 60 + r * 14
+    row = [(10, y, 40, y + 8, 'Inception', 0, 0, 0), (42, y, 54, y + 8, 'V3', 0, 0, 0)]
+    if r < 3:
+        row += [(86, y, 98, y + 8, '(1', 0, 0, 0), (100, y, 112, y + 8, 'km)', 0, 0, 0)]
+    elif r != 4:
+        row += [word(112, y, f'{r}.5')]
+    row += [word(150, y, f'{r}.6'), word(190, y, f'{r}.7'), word(230, y, f'{r}.8')]
+    tight.append(row)
+aligned = structure.blank_cell_rows(tight)
+assert aligned, 'the rows with a blank cell keep their columns'
+for row in aligned.values():
+    assert not any(cell in ('V3', 'km)') for cell in row.split(' | ')), row
+assert aligned[0].startswith('Inception V3 | (1 km) | 0.6'), aligned[0]
 print('margin slug checks passed')

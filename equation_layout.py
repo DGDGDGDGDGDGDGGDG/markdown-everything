@@ -292,6 +292,11 @@ def group(items, size):
         return None, ''
     top = max(c.size for c in items if not c.piece) if any(not c.piece for c in items) else size
     mains = [c for c in items if c.piece or c.size >= .85 * top]
+    # a small fraction set on the baseline right after another character (D^{-1/2}, (d/2)^2) is a neighbour of it, not its script
+    for at, c in enumerate(items):
+        if c not in mains and at and not c.piece and '/' in c.text and len(c.text) > 2 and c.size >= .6 * top \
+                and c.x0 - items[at - 1].x1 < .4 * top and abs(c.base - items[at - 1].base) <= .1 * top:
+            mains.append(c)
     base = median(c.base for c in mains)
     out, previous, last_main = [], None, None
     index = 0
@@ -403,7 +408,7 @@ def read(chars, bars, size, depth=0):
         # (N^{αN/αD}): it stays one small character, which line reading then writes as a script
         carrier = small < .85 * size and any(
             not c.piece and c.size >= .85 * size and c.text.isalnum() and -.15 * size <= left - c.x1 <= .5 * size
-            and (c.base - bar[2] > .4 * size or bar[2] - c.base > .4 * size) and abs(c.base - bar[2]) <= 1.2 * size for c in pool)
+            and (.4 * size < c.base - bar[2] <= .9 * size or .05 * size <= bar[2] - c.base <= .6 * size) for c in pool)  # raised or lowered on its own line, not a neighbour line
         pool.append(Ch(left, right, min(c.top for c in top), max(c.bottom for c in bottom), bar[2] + .25 * small if carrier else axis,
                        small if carrier else size, f'{wrapped(up)}/{wrapped(down)}', not carrier))
         pool[-1].texty = words_left(top + bottom)
@@ -833,6 +838,10 @@ def unsafe_line(text, inline=False):
     """
     t = text.strip()
     if not t or BAD_GLYPH.search(t):
+        return True
+    # a fraction read over two rows of a big brace, or a bar and its script merged: the same digit over itself, a bar followed by a
+    # script that holds another bar
+    if re.search(r'(?<![\w.])(\d+)/\(\1/', t) or re.search(r'\|[_^]\{[^{}]*\|', t):
         return True
     if TRAILING.search(t) or inline and t[-1] in ',;' or re.search(r'(?<![\^_{])[−\-]$', t):
         return True
