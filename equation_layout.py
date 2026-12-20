@@ -397,8 +397,15 @@ def read(chars, bars, size, depth=0):
             if b in bars:
                 bars.remove(b)
         axis = bar[2] + .25 * size
-        pool.append(Ch(min(bar[0], t0, b0), max(bar[1], t1, b1), min(c.top for c in top), max(c.bottom for c in bottom), axis, size,
-                       f'{wrapped(up)}/{wrapped(down)}', True))
+        left, right = min(bar[0], t0, b0), max(bar[1], t1, b1)
+        small = max(c.size for c in top + bottom)
+        # a fraction made of small characters that stands at the top or bottom right of a full-size letter is that letter's script
+        # (N^{αN/αD}): it stays one small character, which line reading then writes as a script
+        carrier = small < .85 * size and any(
+            not c.piece and c.size >= .85 * size and c.text.isalnum() and -.15 * size <= left - c.x1 <= .5 * size
+            and (c.base - bar[2] > .4 * size or bar[2] - c.base > .4 * size) and abs(c.base - bar[2]) <= 1.2 * size for c in pool)
+        pool.append(Ch(left, right, min(c.top for c in top), max(c.bottom for c in bottom), bar[2] + .25 * small if carrier else axis,
+                       small if carrier else size, f'{wrapped(up)}/{wrapped(down)}', not carrier))
         pool[-1].texty = words_left(top + bottom)
         if bar in bars:
             bars.remove(bar)
@@ -649,7 +656,13 @@ def attach_small(segment, small, size, base):
 
 
 ITALIC = re.compile(r'(?:\.I|[-,]?Ital(?:ic)?|[-,]It|Oblique)(?:\+\w+)?$')
+BOLD = re.compile(r'(?:CMBX|CMBSY|CMMIB|LMRoman\w*-Bold|MathBold|[-,.]Bold|\.B)', re.I)  # bold letters stand for vectors and matrices
 MATH_FONTS = ('CMMI', 'CMSY', 'CMEX', 'MSBM', 'MSAM', 'EUFM', 'EUSM', 'RTXMI', 'TXSY', 'TXMI', 'LMMATH', 'CMBSY', 'CMMIB', 'STIXMATH', 'CAMBRIAMATH')
+
+
+def math_near(items, kind, k, size):
+    """A formula character sits within a few characters of items[k] (a bold vector x in q(x) or dx)."""
+    return any(kind[j] == 'm' and abs(items[j].x0 - items[k].x0) < 2.5 * size for j in range(max(0, k - 3), min(len(items), k + 4)) if j != k)
 
 
 def math_runs(segment, size, small=()):
@@ -684,7 +697,8 @@ def math_runs(segment, size, small=()):
             while e + 1 < len(items) and kind[e + 1] == 't' and items[e + 1].x0 - items[e].x1 < .12 * size:
                 e += 1
             word = ''.join(c.text for c in items[k:e + 1])
-            if e - k < 3 and all(ITALIC.search(c.font) for c in items[k:e + 1]) and not PROSE_WORDS.fullmatch(word):
+            if e - k < 3 and all(ITALIC.search(c.font) for c in items[k:e + 1]) and not PROSE_WORDS.fullmatch(word) \
+                    or e == k and BOLD.search(items[k].font) and (items[k].size < .95 * size or kind[k - 1:k] == ['m'] or kind[k + 1:k + 2] == ['m'] or math_near(items, kind, k, size)):
                 kind[k:e + 1] = ['m'] * (e + 1 - k)
             k = e + 1
         else:
@@ -719,7 +733,9 @@ def candidate_bars(page):
 
 def prose(line):
     """True when the characters of a line carry running text: long runs of letters, or several ordinary words."""
-    text = ''.join(c.text if not c.piece else ' ' for c in sorted(line, key=lambda c: c.x0))
+    full = max((m.size for m in line if not m.piece), default=0)
+    # scripts are left out of the letters: ATT with the labels ipw and nev set beside it is a name, not a nine-letter word
+    text = ''.join(c.text if not c.piece and c.size >= .85 * full else ' ' for c in sorted(line, key=lambda c: c.x0))
     for name in sorted(FUNCTIONS, key=len, reverse=True):
         text = text.replace(name, ' ')
     runs = re.findall(r'[A-Za-z]{4,}', text)
@@ -822,7 +838,8 @@ def unsafe_line(text, inline=False):
         return True
     if not balanced(re.sub(r'[_^]\{[^{}]*\}', lambda m: re.sub(r'[^()\[\]]', '', m.group(0)), t)):
         return True
-    if re.match(r'[)\]}^_,;:+×·/⁄≠≈<>≤≥∈∝≡∼]', t) or (inline and re.match(r'[=−\-←→]', t)):
+    signed = re.match(r'[−-](?=[∫∑∏])', t) and any(c in RELATIONS for c in t)  # "by design −∫ ... = H": a minus before a big sign
+    if re.match(r'[)\]}^_,;:+×·/⁄≠≈<>≤≥∈∝≡∼]', t) or (inline and not signed and re.match(r'[=−\-←→]', t)):
         return True
     has_relation = any(c in RELATIONS for c in t)
     if not has_relation and not re.search(r'[∑∏∫‖/]|lim|max|min|\(|\[', t) and len(plain(t)) <= 6:
@@ -856,7 +873,7 @@ def equation_text(page):
     dropped = chars.dropped
     settle(chars, size, bars)
     pool = read(chars, bars, size)
-    if not any(c.piece or c.text in RELATIONS for c in pool):
+    if not any(c.piece or c.text in RELATIONS or len(c.text) > 1 and '/' in c.text for c in pool):
         return []
     # lines of main-size items by baseline
     mains = sorted((c for c in pool if c.piece or c.size >= .85 * size), key=lambda c: c.base)
@@ -886,7 +903,9 @@ def equation_text(page):
             # own text reader often garbles (a bold italic letter comes out as a backslash)
             statement = relation and len(segment) <= 14 and any(ord(c.text[0]) > 0x370 and c.text not in RELATIONS for c in segment) \
                 and any(ord(c.text[0]) > 0x370 and c.text in RELATIONS and c.text != '=' for c in segment)
-            if not any(c.piece for c in segment) and not statement and not (
+            fractional = any(len(c.text) > 1 and '/' in c.text and segment[0].x0 <= c.x0 <= segment[-1].x1 and abs(c.base - base) < size
+                             for c in small)  # a fraction in a script
+            if not any(c.piece for c in segment) and not statement and not fractional and not (
                     relation and any(c.size < .85 * size for c in small
                                      if segment[0].x0 <= c.x0 <= segment[-1].x1 and abs(c.base - base) < size)):
                 continue
@@ -914,14 +933,14 @@ def equation_text(page):
         extra = attach_small(run, small, size, base)
         line = run + extra
         relation = any(c.text in RELATIONS for c in run)
-        shaped = any(c.piece and ('/' in c.text or '√' in c.text) for c in run)  # a fraction or a root, not "min" with a subscript
+        shaped = any((c.piece or len(c.text) > 1 and c.size < .85 * size) and ('/' in c.text or '√' in c.text) for c in run + extra)  # a fraction or a root, not "min" with a subscript
         if len(run) < 3 and not shaped or not (relation or shaped) or any(c.piece and c.texty >= 2 for c in run):
             continue
         text = group(line, size)[1].replace('−→', '→')  # a long arrow is a minus and an arrow head
         low, high = min(c.top for c in line), max(c.bottom for c in line)
         if any(run[0].x0 - .6 * size <= d.x0 <= run[-1].x1 + .6 * size and d.y0 < high + .3 * size and d.y1 > low - .3 * size for d in dropped):
             continue  # a tall bracket round part of the formula was left out of the characters: the line would lose it
-        if len(plain(text)) < 4 or re.match(r'[|‖]?[/=+\-−×·∈<>≤≥≈∼~→←≃≳≲≡≅≪≫∝]', text) or text[-1:] in '=+-×·,':
+        if len(plain(text)) < 4 or re.match(r'[|‖]?[/=+\-−×·∈<>≤≥≈∼~→←≃≳≲≡≅≪≫∝]', text) and not re.match(r'[−-][∫∑∏]', text) or text[-1:] in '=+-×·,':
             continue
         if sum(text.count(c) for c in '([') != sum(text.count(c) for c in ')]') or unsure(text, line, pool, size, base, run[0].x0, run[-1].x1, inline=True) \
                 or unsafe_line(text, inline=True):
