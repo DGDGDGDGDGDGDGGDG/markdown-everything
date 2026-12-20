@@ -26,6 +26,11 @@ ATOM = re.compile(r'(?:[^\s+\-−±∓=<>≤≥≈←→⇒·×,;:|]|\([^()]*\)|
 class Chars(list):
     """The characters of a page, with the boxes of the tall-bracket pieces that were left out."""
     dropped = ()
+    pieces = ()  # (sign, box, size) of each piece of a tall round or square bracket, which add_tall_brackets joins again
+
+
+TALL_PIECES = {**{c: '(' for c in '\uf8eb\uf8ec\uf8ed'}, **{c: '[' for c in '\uf8ee\uf8ef\uf8f0'},
+               **{c: ')' for c in '\uf8f6\uf8f7\uf8f8'}, **{c: ']' for c in '\uf8f9\uf8fa\uf8fb'}}
 
 
 class Ch:
@@ -81,7 +86,7 @@ def stacked_pieces(chars, big):
 
 
 def page_chars(page):
-    chars, big, fonts, dropped = [], set(), {}, []
+    chars, big, fonts, dropped, pieces = [], set(), {}, [], []
     for block in page.get_text('rawdict')['blocks']:
         for line in block.get('lines', []):
             if abs(line['dir'][0] - 1) > .01 or abs(line['dir'][1]) > .01:
@@ -95,6 +100,8 @@ def page_chars(page):
                     value = FIXES.get((structure.large_symbol_font(span['font']), value), value)
                     if structure.large_symbol_font(span['font']) and value == c['c'] and (value < ' ' or '\ue000' <= value <= '\uf8ff'):
                         dropped.append(structure.pdfengine.Rect(c['bbox']))
+                        if value in TALL_PIECES:
+                            pieces.append((TALL_PIECES[value], dropped[-1], span['size']))
                         continue  # a piece of a tall bracket
                     b = c['bbox']
                     item = (structure.pdfengine.Rect(b), value, span['size'], c['origin'])
@@ -116,6 +123,7 @@ def page_chars(page):
         out.append(ch)
     result = Chars(out)
     result.dropped = dropped
+    result.pieces = pieces
     return result
 
 
@@ -167,10 +175,11 @@ def stack(pool, bar, above, size, bars=()):
     rows = []
     for b in bars:
         if b is not bar and bar[0] - 2 <= b[0] and b[1] <= bar[1] + 2 and (b[2] < bar[2] if above else b[2] > bar[2]):
-            rows.append([b[2], []])
+            rows.append([b[2], [], True])
     for c in near:
         for row in rows:
-            if abs(row[0] - c.base) <= .45 * size:
+            # a line of a nested bar's own: the letters of its axis stand a little below the rule, not above it
+            if (-.15 * size <= c.base - row[0] <= .45 * size) if len(row) > 2 else abs(row[0] - c.base) <= .45 * size:
                 row[1].append(c)
                 break
         else:
@@ -179,7 +188,7 @@ def stack(pool, bar, above, size, bars=()):
     can_main = True
     roofs = vincula(pool, bars)
     for row in rows:
-        base, members = row
+        base, members = row[:2]
         if members:
             low, high = min(c.top for c in members), max(c.bottom for c in members)
         else:
@@ -201,8 +210,8 @@ def stack(pool, bar, above, size, bars=()):
             if not any(b is not bar and b not in roofs and bar[0] - 2 <= b[0] and b[1] <= bar[1] + 2 and ((b[2] < edge and b[2] > edge - .9 * size) if above
                                                                                    else (b[2] > edge and b[2] < edge + .9 * size)) for b in bars):
                 break
-        if not members:
-            can_main = True
+        if not members or len(row) > 2:
+            can_main = True  # (a nested bar's own line holds only what stands on its axis: the lines on both sides still count)
         elif not script:
             can_main = False
         taken += members
@@ -269,7 +278,7 @@ def bad_side(text):
 def wrapped(text):
     """A fraction side or radicand, in brackets when it has an operator at its top level or several factors."""
     top = strip_scripts(text)
-    if re.search(r'[+\-−±∓=<>≤≥≈←→⇒·×,;|∧∨\s]', top):
+    if re.search(r'[+\-−±∓=<>≤≥≈←→⇒·×,;|∧∨/\s]', top):
         return f'({text})'
     top = re.sub(r'(?:' + '|'.join(sorted(FUNCTIONS, key=len, reverse=True)) + r')', 'f', top)
     factors = len(re.findall(r'\d+|[^\W\d_]|\(\)', top))
@@ -486,9 +495,111 @@ def limited(pool, size):
     return pool
 
 
-def settle(chars, size):
+def bracket_partners(chars, size):
+    """Floating round brackets paired with the closing one of the same row and size: {id(bracket): its partner}."""
+    rows = {}
+    for c in chars:
+        if c.floating and c.text in '()':
+            rows.setdefault((round(c.base * 2), round(c.size)), []).append(c)
+    pairs = {}
+    for row in rows.values():
+        open_ = []
+        for c in sorted(row, key=lambda c: c.x0):
+            if c.text == '(':
+                open_.append(c)
+            elif open_ and c.x0 - open_[-1].x1 < 14 * size:
+                o = open_.pop()
+                pairs[id(o)], pairs[id(c)] = c, o
+    return pairs
+
+
+def fraction_bars(chars, bars):
+    """The bars that are not the rule of a root sign (a root's rule lies on the top of its radicand, not on an axis)."""
+    roots = [c for c in chars if c.text == '√']
+    return [b for b in bars if not any(abs(b[0] - r.x1) <= 3 and r.top - 3 <= b[2] <= r.bottom + 1 for r in roots)]
+
+
+def add_tall_brackets(chars, bars, size):
+    """Join the pieces of tall round and square brackets (top, extenders, bottom, one column each) into one bracket.
+
+    A pair of equal height that stands left and right of fraction bars is kept as two brackets on the axis of those bars;
+    its pieces stop counting as left out. Without bars the pieces stay left out (the line is then not trusted).
+    """
+    bars = fraction_bars(chars, bars)
+    columns = {}
+    for sign, box, s in chars.pieces:
+        columns.setdefault((round(box.x0), sign), []).append((box, s))
+    tall = []
+    for (_, sign), column in columns.items():
+        column.sort(key=lambda it: it[0].y0)
+        runs = [[column[0]]]
+        for it in column[1:]:
+            if it[0].y0 - runs[-1][-1][0].y1 > 1.6 * size:
+                runs.append([])  # the next display: its own bracket
+            runs[-1].append(it)
+        for items in runs:
+            if len(items) < 2:
+                continue
+            top, bottom = items[0][0].y0, items[-1][0].y1
+            tall.append((sign, min(b.x0 for b, _ in items), max(b.x1 for b, _ in items), top, bottom, [b for b, _ in items], items[0][1]))
+    tall.sort(key=lambda t: t[1])
+    used, open_ = [], []
+    for sign, x0, x1, top, bottom, boxes, s in tall:
+        if sign in '([':
+            open_.append((sign, x0, x1, top, bottom, boxes, s))
+            continue
+        for k in range(len(open_) - 1, -1, -1):
+            o = open_[k]
+            if o[0] == ('(' if sign == ')' else '[') and abs(o[3] - top) < 2 and abs(o[4] - bottom) < 2:
+                del open_[k]
+                inside = [b for b in bars if o[2] - 2 <= b[0] and b[1] <= x0 + 2 and top - .3 * size <= b[2] <= bottom + .3 * size]
+                # only the bars not inside the side of a wider one: the nested ones sit off the line the brackets belong to
+                top_level = [b for b in inside if not any(a is not b and a[0] - 1 <= b[0] and b[1] <= a[1] + 1 and a[1] - a[0] > b[1] - b[0] + 1 for a in inside)]
+                if not top_level:
+                    break
+                axis = median(b[2] for b in top_level) + .25 * size
+                for sg, a, z, boxes_ in ((o[0], o[1], o[2], o[5]), (sign, x0, x1, boxes)):
+                    ch = Ch(a, z, top, bottom, axis, size, sg)
+                    ch.font = 'CMEX10'
+                    chars.append(ch)
+                    used += boxes_
+                break
+    if used:
+        chars.dropped = [d for d in chars.dropped if not any(d is u for u in used)]
+
+
+def enclosing_brackets(chars, bars, size):
+    """Tall brackets (( ) or [ ]) of one row that stand left and right of a fraction bar: {id(bracket): axis of the fraction}.
+
+    Their box covers only the top of the real glyph, so the text line beside them cannot tell which fraction they wrap.
+    """
+    bars = fraction_bars(chars, bars)
+    rows = {}
+    for c in chars:
+        if c.floating and c.text in '()[]' and c.size >= .85 * size:
+            rows.setdefault((round(c.base * 2), c.text in '()'), []).append(c)
+    found = {}
+    for row in rows.values():
+        open_ = []
+        for c in sorted(row, key=lambda c: c.x0):
+            if c.text in '([':
+                open_.append(c)
+                continue
+            if not open_:
+                continue
+            o = open_.pop()
+            inside = [b for b in bars if o.x1 - 2 <= b[0] and b[1] <= c.x0 + 2 and 0 < b[2] - o.top < 2.2 * size]
+            if inside:
+                axis = median(b[2] for b in inside) + .25 * size
+                found[id(o)] = found[id(c)] = axis
+    return found
+
+
+def settle(chars, size, bars=()):
     """A big sign or bracket hangs below its own baseline: give it the baseline of the text just beside it."""
     fixed = [m for m in chars if not m.floating and m.size >= .85 * size]
+    partner = bracket_partners(chars, size)
+    around = enclosing_brackets(chars, bars, size)
     for c in chars:
         if not c.floating:
             continue
@@ -497,6 +608,14 @@ def settle(chars, size):
         distance = lambda b: max(c.base + low * size - b, b - (c.base + high * size), 0)
         near = [m.base for m in near if distance(m.base) < .3 * size]
         support = lambda b: sum(abs(m.base - b) < .3 * size and abs(m.mid - c.mid) < 6 * size for m in fixed)
+        mate = partner.get(id(c))
+        if mate is not None:
+            # a round bracket and its partner of the same height enclose the text they belong to: that text's baselines decide
+            left, right = sorted((c.x1, mate.x0)) if c.x0 < mate.x0 else sorted((mate.x1, c.x0))
+            inside = [m.base for m in fixed if left <= m.mid <= right and distance(m.base) < .3 * size]
+            if inside:
+                near = inside
+                support = lambda b: sum(abs(m.base - b) < .3 * size and left <= m.mid <= right for m in fixed)
         chosen = min(near, key=lambda b: (-support(b), distance(b))) if near else c.base + (low + high) / 2 * size
         if c.text in '()[]{}' and near:
             # a bracket whose middle lies on the text line above (its box only touches that line) goes to a line it lies on
@@ -504,6 +623,8 @@ def settle(chars, size):
             if c.top >= chosen - .05 * size and not chosen - .85 * size <= middle <= chosen + .3 * size:
                 on = [b for b in near if b - .85 * size <= middle <= b + .3 * size]
                 chosen = min(on, key=lambda b: (-support(b), distance(b))) if on else chosen
+        if id(c) in around:
+            chosen = around[id(c)]
         shift = chosen - c.base
         c.base += shift
         c.top += shift
@@ -652,7 +773,7 @@ def unsure(text, line, pool, size, base, x0, x1, inline=False):
             return True  # the lower limit of a sum holds more than "i=1": a letter of the row above came with it
     letters = re.sub(r'[_^][^{}\s_^]', '', bare)  # a one-character script ends the word before it: W_as_i is W, s
     if any(len(w) >= 4 and not (w.startswith('if') and len(w) <= 4) and w not in KNOWN_WORDS and not any(k in w for k in KNOWN_WORDS if len(k) >= 3)
-           for w in re.findall(r'[A-Za-z]+', letters)):
+           for w in (re.sub(r'^(?:d[xyzstuvw])+(?=[A-Za-z])', '', w) for w in re.findall(r'[A-Za-z]+', letters))):
         return True  # a fragment of a word, or a word the formula does not use
     if sum(text.count(c) for c in ')]') > sum(text.count(c) for c in '(['):
         return True  # more closing brackets than opening ones: a tall opening bracket was lost
@@ -727,12 +848,13 @@ def equation_text(page):
     chars = page_chars(page)
     if not chars:
         return []
-    dropped = chars.dropped
     size = median(c.size for c in chars)
     if not 5 <= size <= 16:
         return []
-    settle(chars, size)
     bars = candidate_bars(page)
+    add_tall_brackets(chars, bars, size)
+    dropped = chars.dropped
+    settle(chars, size, bars)
     pool = read(chars, bars, size)
     if not any(c.piece or c.text in RELATIONS for c in pool):
         return []

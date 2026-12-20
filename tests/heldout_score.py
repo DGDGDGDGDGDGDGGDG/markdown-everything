@@ -53,6 +53,7 @@ def normalise(s, keep_sub=True, keep_sup=True):
     for _ in range(3):
         s = re.sub(r'\\[dt]?frac\s*\{([^{}]*)\}\s*\{([^{}]*)\}', r'(\1)/(\2)', s)
     s = re.sub(r'\\([A-Za-z]+)', lambda m: LATEX.get(m.group(1), m.group(0)), s)
+    s = re.sub(r'([\^_])\{\(([^(){}]*)\)\}', r'\1(\2)', s)  # x^{(t)} and x^(t): one spelling of a bracketed script
     s = re.sub(r'\^\(([^()]*)\)', r'^\1', s)
     s = re.sub(r'_\(([^()]*)\)', r'_\1', s)
     s = s.replace('∆', 'Δ').replace('∗', '*')  # increment sign and asterisk operator: the Greek capital and the star
