@@ -333,6 +333,43 @@ def figure_labels(page, area, others=()):
     return lines
 
 
+def negative_powers(page, area):
+    """Tick labels such as 10^-4 whose minus sign is a drawn bar between the 10 and its raised exponent (the text layer
+    holds only "10" and "4"): written out, in the order they stand on the page."""
+    frags = []
+    for block in page.get_text('dict')['blocks']:  # spans, not lines: the exponent may share a line with its base
+        for line in block.get('lines', []):
+            if abs(line['dir'][0]) < .5:
+                continue
+            for span in line['spans']:
+                x0, y0, x1, y1 = span['bbox']
+                if span['text'].strip() and area[0] - LABEL_REACH <= (x0 + x1) / 2 <= area[2] + LABEL_REACH \
+                        and area[1] - LABEL_REACH <= (y0 + y1) / 2 <= area[3] + LABEL_REACH:
+                    frags.append((x0, y0, x1, y1, span['text'], False))
+    bars = []
+    for d in page.get_drawings():
+        r = d['rect']
+        if d.get('fill') is not None and d.get('color') is None and len(d['items']) in (1, 4) and r.height <= 1.2 and 1.2 <= r.width <= 8 \
+                and all(i[0] in ('re', 'l') for i in d['items']):
+            bars.append(r)
+    found = []
+    for base in frags:
+        if base[4].strip() != '10' or base[5]:
+            continue
+        height = base[3] - base[1]
+        for power in frags:
+            if power is base or power[5] or not re.fullmatch(r'\s?\d{1,2}\s?', power[4]):
+                continue
+            if not (-.5 <= power[0] - base[2] <= 12 and power[3] - power[1] <= .8 * height
+                    and (power[1] + power[3]) / 2 < (base[1] + base[3]) / 2 - .1 * height):
+                continue
+            minus = [b for b in bars if b.x0 >= base[2] - .5 and b.x1 <= power[0] + .5
+                     and power[1] - 1 <= (b.y0 + b.y1) / 2 <= power[3] + 1]
+            if len(minus) == 1:
+                found.append((base[0], base[1], '10^-' + power[4].strip()))
+    return [text for _, _, text in sorted(found, key=lambda f: (round(f[1] / 4), f[0]))]
+
+
 def word_count(page, area, others=()):
     """Words in short lines (labels, not prose) in or just around the area."""
     return sum(len(f[4].split()) for f in _fragments(page, area, LABEL_REACH, others) if len(f[4].split()) <= 4)
