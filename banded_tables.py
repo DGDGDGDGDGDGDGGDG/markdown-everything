@@ -331,6 +331,151 @@ def corner_tables(page, placed, upright, flat):
     return found
 
 
+def leader_tables(page, placed):
+    """A list of row labels dotted out to a figure in a column of its own (a citation and its control number): each
+    block of such rows, with its heading, is a two-column table. A block needs eight rows whose labels are one or two
+    words, whose figures are one or two words and start at one edge."""
+    words = [w for w, _ in placed if w[4].strip()]
+    if len({w[5:8] for w in words}) != len(words):
+        return []
+    dots = lambda w: len(w[4]) >= 3 and set(w[4]) <= set('.\u2026\u00b7')
+    entries = []
+    for line in structure.line_groups(words, 2.5):
+        items = sorted(line['items'], key=lambda w: w[0])
+        for i, w in enumerate(items):
+            if not dots(w):
+                continue
+            height = w[3] - w[1]
+            label, k = [], i - 1
+            while k >= 0 and not dots(items[k]) and (not label or label[0][0] - items[k][2] <= 1.5 * height):
+                label.insert(0, items[k])
+                k -= 1
+            figure, k = [], i + 1
+            while k < len(items) and not dots(items[k]) and (not figure and items[k][0] - w[2] <= 12 * height
+                                                              or figure and items[k][0] - figure[-1][2] <= 1.5 * height):
+                figure.append(items[k])
+                k += 1
+            if 1 <= len(label) <= 2 and 1 <= len(figure) <= 2:
+                entries.append({'label': label, 'dots': w, 'figure': figure, 'y': line['y'], 'height': height})
+    entries.sort(key=lambda e: (round(e['label'][0][0] / 4), e['y']))
+    blocks, current = [], []
+    for e in entries:
+        if current and (abs(e['label'][0][0] - current[-1]['label'][0][0]) > 3 or e['y'] - current[-1]['y'] > 3 * e['height']
+                        or abs(e['figure'][0][0] - current[-1]['figure'][0][0]) > 3):
+            blocks.append(current)
+            current = []
+        current.append(e)
+    blocks.append(current)
+    found = []
+    for block in blocks:
+        if len(block) < 8:
+            continue
+        height = median(e['height'] for e in block)
+        pitch = median(b['y'] - a['y'] for a, b in zip(block, block[1:]))
+        left = min(e['label'][0][0] for e in block)
+        right = max(e['figure'][-1][2] for e in block)
+        cut = max(e['dots'][2] for e in block)
+        top = block[0]['y'] - height / 2
+        used = {w[5:8] for e in block for w in [*e['label'], e['dots'], *e['figure']]}
+        head = [w for w in words if w[5:8] not in used and left - 3 <= w[0] and w[2] <= right + 3
+                and top - 3.2 * pitch <= w[1] and w[3] <= top + 2]
+        used |= {w[5:8] for w in head}
+        heads = [[w for w in line['items'] if (w[0] + w[2]) / 2 <= cut] for line in structure.line_groups(head, height * .6)]
+        tails = [[w for w in line['items'] if (w[0] + w[2]) / 2 > cut] for line in structure.line_groups(head, height * .6)]
+        join = lambda parts: structure.clean(' '.join(w[4] for part in parts for w in sorted(part, key=lambda w: w[0])))
+        rows = [[' '.join(w[4] for w in e['label']), ' '.join(w[4] for w in e['figure'])] for e in block]
+        bottom = max(e['y'] for e in block) + height
+        found.append({'header': [join(heads), join(tails)], 'rows': rows,
+                      'bbox': [left - 3, top - 3.2 * pitch if head else top, right + 3, bottom],
+                      'words': used, 'covered': False, 'fractions': 0, 'rule': True, 'leaders': True})
+    return found
+
+
+def loose_tables(page, placed, drawings):
+    """A small table with no rules at all: three or more consecutive rows whose cells are short and set apart by wide gaps,
+    with the cells of the rows over one another in columns. The lines above the rows that are headings (cells too) join
+    the table. Prose, whose words are spaced alike, and columns of prose, whose runs are long, never qualify, and
+    neither does text among drawn shapes (the labels of a figure)."""
+    words = [w for w, _ in placed if w[4].strip()]
+    if len({w[5:8] for w in words}) != len(words) or len(words) < 12:
+        return []
+    height = median(w[3] - w[1] for w in words)
+    fonts = [sp for b in page.get_text('dict')['blocks'] for ln in b.get('lines', []) for sp in ln['spans'] if sp['text'].strip()]
+    main_size = median(sp['size'] for sp in fonts) if fonts else 0
+    lines = []
+    for line in structure.line_groups(words, height * .45):
+        items = sorted(line['items'], key=lambda w: w[0])
+        runs = []
+        for w in items:
+            if runs and w[0] - runs[-1]['x1'] <= .8 * height:
+                runs[-1]['items'].append(w)
+                runs[-1]['x1'] = max(runs[-1]['x1'], w[2])
+            else:
+                runs.append({'x0': w[0], 'x1': w[2], 'items': [w]})
+        lines.append({'y': line['y'], 'runs': runs, 'items': items})
+    small = lambda l: all(len(r['items']) <= 4 and r['x1'] - r['x0'] <= 25 * height for r in l['runs'])
+    body = lambda l: len(l['runs']) >= 3 and small(l)
+    found, i = [], 0
+    while i < len(lines):
+        if not body(lines[i]):
+            i += 1
+            continue
+        j = i
+        while j + 1 < len(lines) and body(lines[j + 1]) and lines[j + 1]['y'] - lines[j]['y'] <= 2.2 * height:
+            j += 1
+        block = lines[i:j + 1]
+        i = j + 1
+        if len(block) < 3:
+            continue
+        spans = sorted((r['x0'], r['x1']) for l in block for r in l['runs'])
+        columns = [list(spans[0])]
+        for a, b in spans[1:]:
+            if a <= columns[-1][1] + 1:
+                columns[-1][1] = max(columns[-1][1], b)
+            else:
+                columns.append([a, b])
+        if not 3 <= len(columns) <= 12:
+            continue
+        gaps = [b[0] - a[1] for a, b in zip(columns, columns[1:])]
+        if max(gaps) > max(30, 2.5 * median(gaps)):
+            continue  # a gutter far wider than the others: two tables side by side, which the other readers split
+        # a grid of words is columns of text; the cells of a table with no rules are figures (a lone dash is a blank figure)
+        cells = [' '.join(w[4] for w in r['items']) for l in block for r in l['runs'][1:]]
+        if sum(bool(re.search(r'\d', c)) or c in ('-', '\u2013', '\u2014') for c in cells) < .8 * len(cells):
+            continue
+        where = lambda r: max(range(len(columns)), key=lambda c: min(r['x1'], columns[c][1]) - max(r['x0'], columns[c][0]))
+        if any(len({where(r) for r in l['runs']}) < len(l['runs']) or len(l['runs']) < len(columns) - 1 for l in block):
+            continue
+        head, k = [], lines.index(block[0]) - 1
+        while k >= 0 and len(head) < 3 and block[0]['y'] - lines[k]['y'] <= 2.2 * height * (len(head) + 1) \
+                and lines[k]['y'] - (lines[k - 1]['y'] if k else -99) > 0 and len(lines[k]['runs']) >= 2 and small(lines[k]) \
+                and not any(r['items'][-1][4].endswith('.') and len(r['items']) > 2 for r in lines[k]['runs']):
+            head.insert(0, lines[k])
+            k -= 1
+        used = {w[5:8] for l in [*head, *block] for w in l['items']}
+        box = pdfengine.Rect(min(w[0] for l in [*head, *block] for w in l['items']) - 3, min(w[1] for l in [*head, *block] for w in l['items']) - 3,
+                             max(w[2] for l in [*head, *block] for w in l['items']) + 3, max(w[3] for l in [*head, *block] for w in l['items']) + 3)
+        if any(d['rect'].x0 <= box.x1 and d['rect'].x1 >= box.x0 and d['rect'].y0 <= box.y1 and d['rect'].y1 >= box.y0
+               and not (d['rect'].height <= 1.5 and d['rect'].width >= 20) for d in drawings):
+            continue  # words among drawn shapes (anything but a horizontal rule) are the labels of a figure
+        if any(sp['size'] < .85 * main_size and box.x0 <= sp['bbox'][0] <= box.x1 and box.y0 <= sp['bbox'][1] <= box.y1 for sp in fonts):
+            continue  # a raised or lowered mark in a cell: the other readers place it, this one cannot
+        def row(l):
+            cells = [''] * len(columns)
+            for r in l['runs']:
+                c = where(r)
+                cells[c] = (cells[c] + ' ' + ' '.join(w[4] for w in r['items'])).strip()
+            return cells
+        rows = [row(l) for l in [*head, *block]]
+        header, data = rows[0], rows[1:]
+        everything = [w for l in [*head, *block] for w in l['items']]
+        found.append({'header': header, 'rows': data,
+                      'bbox': [min(w[0] for w in everything) - 2, min(w[1] for w in everything) - 1,
+                               max(w[2] for w in everything) + 2, max(w[3] for w in everything) + 1],
+                      'words': used, 'covered': False, 'fractions': 0, 'rule': True, 'loose': True})
+    return found
+
+
 def banded_tables(page, placed, drawings):
     upright, flat, fills = pieces(page, drawings)
     area = abs(page.rect)
@@ -338,4 +483,4 @@ def banded_tables(page, placed, drawings):
     ruled = ruled_columns(page, placed, upright, flat)
     corner = [t for t in corner_tables(page, placed, upright, flat)
               if not any(pdfengine.Rect(r['bbox']).intersects(pdfengine.Rect(t['bbox'])) for r in ruled)]
-    return ruled + corner + zebra_tables(page, placed, fills, drawings)
+    return ruled + corner + zebra_tables(page, placed, fills, drawings) + leader_tables(page, placed) + loose_tables(page, placed, drawings)
