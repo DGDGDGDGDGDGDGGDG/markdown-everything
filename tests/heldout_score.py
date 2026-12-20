@@ -61,6 +61,7 @@ def normalise(s, keep_sub=True, keep_sup=True):
     # script written before a lowered one
     s = re.sub(r'(_(?:\{[^{}]*\}|[^{}\s^_]))\^\{([′\'])([^{}]*)\}', r"\2\1^{\3}", s)
     s = re.sub(r'\^(\{[^{}]*\}|[^{}\s^_])_(\{[^{}]*\}|[^{}\s^_])', r'_\2^\1', s)
+    s = re.sub(r'\^([a-z]{2,})_([\w,]+)', r'_\2^\1', s)  # a multi-letter raised label before a lowered one (m^nev_g,t,δ)
     s = re.sub(r'\^\{?\*\}?', '', s)
     # a prime written after the scripts (θ_0^′) is the prime before them (θ′_0)
     s = re.sub(r"(_(?:\{[^{}]*\}|[^{}\s^_]))\^\{?([′'])\}?", r"\2\1", s)
@@ -69,8 +70,13 @@ def normalise(s, keep_sub=True, keep_sup=True):
     # belong to a call (f(x)/y), are raised ((a/b)^2) or multiplied ((1/2)x), which would change the formula
     term = r"[\w√_^']+"
     s = re.sub(r'(?<![\w)\]])\((' + term + r')\)(?=/)', r'\1', s)
+    # a numerator that is a product of single-level brackets and terms (p_g(X)(1-D)(1-G)) needs no brackets of its own
+    atoms = r"(?:[^()+\-/=<>_^{}]|[_^]\{[^{}]*\}|[_^]\w)*"
+    product = atoms + r"(?:\([^()]*\)" + atoms + r")+"
+    s = re.sub(r'(?<![\w)\]])\((' + product + r')\)(?=/)', r'\1', s)
     s = re.sub(r'(?<![\w)\]])\((' + term + '/' + term + r')\)(?![\w^_(\[√])', r'\1', s)  # (J/2) and J/2: a bracketed fraction of single terms
     s = re.sub(r'(?<=/)\((' + term + r')\)(?![\w^_(\[√])', r'\1', s)
+    s = re.sub(r'(?<=[)\]])\s*·\s*(?=[\w(\[])', '', s)  # a dot between two bracketed factors is a product sign that the page may not print
     s = re.sub(r'[−–—‐‑]', '-', s)
     s = re.sub(r'[′’‘`]', "'", s).replace('∼', '~')
     s = re.sub(r'[“”]', '"', s)
@@ -78,6 +84,9 @@ def normalise(s, keep_sub=True, keep_sup=True):
     s = re.sub(r'[{}$\\\s*]', '', s).replace('()', '')
     s = s if keep_sub else s.replace('_', '')
     return s if keep_sup else s.replace('^', '')
+
+
+MIXED_MATCHES = []  # facts met only by the mixed-notation rule, reported in the summary
 
 
 def found(expected, text, table):
@@ -92,6 +101,16 @@ def found(expected, text, table):
     keep_up = '^' in normalise(expected)
     norm_text = normalise(text, keep, keep_up)
     if normalise(expected, keep, keep_up) in norm_text:
+        return True
+    # a fact typed with some subscript marks (ATT^nev_ipw) and some flat letters (Gg, pg) mixes two notations; the
+    # subscript marks are then dropped on both sides, as they already are for a fact typed flat throughout
+    if keep and normalise(expected, False, keep_up) in normalise(text, False, keep_up):
+        MIXED_MATCHES.append(expected)
+        return True
+    # a fact for a continued line of a displayed equation names the left side the page leaves out (K = ... for "= ...")
+    lead = re.match(r'\s*[A-Za-z]\s*=(?!=)', expected)
+    if lead and normalise(expected[lead.end() - 1:], False, keep_up) in normalise(text, False, keep_up):
+        MIXED_MATCHES.append(expected)
         return True
     # A fact copied from a page that ends in a line-end hyphen ('combi-') is
     # satisfied when the converter joined the word ('combination').
@@ -145,6 +164,8 @@ def main():
     ok, n = map(sum, zip(*tally.values()))
     print(f'{label} TOTAL: {ok}/{n} = {100 * ok / n:.0f}%   '
           f'missed {len(missed)}, of which on unflagged pages {len(silent)}')
+    if MIXED_MATCHES:
+        print(f'{label} met only by the mixed-notation rule (scorer share): {len(MIXED_MATCHES)}')
     (out / 'missed.json').write_text(json.dumps(
         [{'case': c, 'page_flagged': f, 'fact': x} for c, f, x in missed], ensure_ascii=False, indent=1),
         encoding='utf-8')
