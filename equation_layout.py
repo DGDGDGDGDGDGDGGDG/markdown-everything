@@ -309,7 +309,7 @@ def group(items, size):
     # a small fraction set on the baseline right after another character (D^{-1/2}, (d/2)^2) is a neighbour of it, not its script
     for at, c in enumerate(items):
         if c not in mains and at and not c.piece and '/' in c.text and len(c.text) > 2 and c.size >= .6 * top \
-                and c.x0 - items[at - 1].x1 < .4 * top and abs(c.base - items[at - 1].base) <= .1 * top:
+                and items[at - 1] in mains and c.x0 - items[at - 1].x1 < .4 * top and abs(c.base - items[at - 1].base) <= .1 * top:
             mains.append(c)
     base = median(c.base for c in mains)
     out, previous, last_main = [], None, None
@@ -423,8 +423,13 @@ def read(chars, bars, size, depth=0):
         carrier = small < .85 * size and any(
             not c.piece and c.size >= .85 * size and c.text.isalnum() and -.15 * size <= left - c.x1 <= .5 * size
             and (.4 * size < c.base - bar[2] <= .9 * size or .05 * size <= bar[2] - c.base <= .6 * size) for c in pool)  # raised or lowered on its own line, not a neighbour line
-        pool.append(Ch(left, right, min(c.top for c in top), max(c.bottom for c in bottom), bar[2] + .25 * small if carrier else axis,
-                       small if carrier else size, f'{wrapped(up)}/{wrapped(down)}', not carrier))
+        # or it follows a script that stands on the same raised line (the minus of e^{−π/4}): it is one character of that script,
+        # of the script's size (a fraction in a script is set one level smaller than the script round it)
+        sibling = None if carrier or small >= .85 * size else next(
+            (c for c in sorted(pool, key=lambda c: -c.x1) if not c.piece and c.size < .85 * size and -.15 * size <= left - c.x1 <= .5 * size
+             and abs(c.base - (bar[2] + .25 * small)) <= .35 * size), None)
+        pool.append(Ch(left, right, min(c.top for c in top), max(c.bottom for c in bottom), bar[2] + .25 * small if carrier or sibling else axis,
+                       sibling.size if sibling else small if carrier else size, f'{wrapped(up)}/{wrapped(down)}', not (carrier or sibling)))
         pool[-1].texty = words_left(top + bottom)
         if bar in bars:
             bars.remove(bar)
@@ -823,7 +828,9 @@ def unsure(text, line, pool, size, base, x0, x1, inline=False):
         low = limit.group(1).strip('{}')
         if re.search(r'[=∈<≤→]', low) and not re.match(r'[A-Za-z](?:_\{?\w+\}?)?[=∈<≤→]', low):
             return True  # the lower limit of a sum holds more than "i=1": a letter of the row above came with it
-    letters = re.sub(r'[_^][^{}\s_^]', '', bare)  # a one-character script ends the word before it: W_as_i is W, s
+    # a braced script ends the word before it when that is one or two letters (D^{−1/2}AD^{−1/2}: variables); behind a longer run of
+    # letters it is taken out and the pieces join (orm_{γE}y is a fragment of a word)
+    letters = re.sub(r'[_^][^{}\s_^]', '', re.sub(r'[_^]\{[^{}]*\}', '', re.sub(r'(?<![A-Za-z])([A-Za-z]{0,2})[_^]\{[^{}]*\}', r'\1 ', text)))
     if any(len(w) >= 4 and not (w.startswith('if') and len(w) <= 4) and w not in KNOWN_WORDS and not any(k in w for k in KNOWN_WORDS if len(k) >= 3)
            for w in (re.sub(r'^(?:d[xyzstuvw])+(?=[A-Za-z])', '', w) for w in re.findall(r'[A-Za-z]+', letters))):
         return True  # a fragment of a word, or a word the formula does not use
@@ -960,7 +967,7 @@ def equation_text(page):
             text = group(line, size)[1]
             numbered = re.match(r'\d+:', text)
             text = re.sub(r'^\d+:\s*', '', text)  # the number of a line of an algorithm
-            if (statement or numbered) and not any(c.piece for c in segment) and re.search(r'[A-Za-z]{2}', re.sub('|'.join(sorted(FUNCTIONS, key=len, reverse=True)), '', text)):
+            if (statement or numbered) and not any(c.piece for c in segment) and not fractional and re.search(r'[A-Za-z]{2}', re.sub('|'.join(sorted(FUNCTIONS, key=len, reverse=True)), '', text)):
                 continue  # a statement, or a numbered line of an algorithm, with words in it is pseudo-code
             if len(plain(text)) < 4:
                 continue
