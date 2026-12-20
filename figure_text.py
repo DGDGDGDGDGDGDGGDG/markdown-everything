@@ -370,6 +370,34 @@ def negative_powers(page, area):
     return [text for _, _, text in sorted(found, key=lambda f: (round(f[1] / 4), f[0]))]
 
 
+def negative_ticks(page, area):
+    """Tick labels such as -1.2 whose minus sign is a drawn bar just before the number (the text layer holds only
+    "1.2"): written out with the sign, in the order they stand on the page."""
+    bars = []
+    for d in page.get_drawings():
+        r = d['rect']
+        if d.get('fill') is not None and d.get('color') is None and len(d['items']) in (1, 4) and r.height <= 1.2 and 1.2 <= r.width <= 8 \
+                and all(i[0] in ('re', 'l') for i in d['items']):
+            bars.append(r)
+    found = []
+    for block in page.get_text('dict')['blocks']:
+        for line in block.get('lines', []):
+            if abs(line['dir'][0]) < .5:
+                continue
+            for span in line['spans']:
+                x0, y0, x1, y1 = span['bbox']
+                text = span['text'].strip()
+                if not re.fullmatch(r'\d+(\.\d+)?', text) or not (area[0] - LABEL_REACH <= (x0 + x1) / 2 <= area[2] + LABEL_REACH
+                                                                   and area[1] - LABEL_REACH <= (y0 + y1) / 2 <= area[3] + LABEL_REACH):
+                    continue
+                height = y1 - y0
+                minus = [b for b in bars if 0 <= x0 - b.x1 <= .4 * height and
+                         y0 + .25 * height <= (b.y0 + b.y1) / 2 <= y1 - .25 * height]
+                if len(minus) == 1:
+                    found.append((x0, y0, '-' + text))
+    return [text for _, _, text in sorted(found, key=lambda f: (round(f[1] / 4), f[0]))]
+
+
 def word_count(page, area, others=()):
     """Words in short lines (labels, not prose) in or just around the area."""
     return sum(len(f[4].split()) for f in _fragments(page, area, LABEL_REACH, others) if len(f[4].split()) <= 4)

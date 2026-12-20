@@ -104,6 +104,7 @@ def fix_text(text):
         text = PRIVATE.sub(lambda m: symbol_char(ord(m.group())) or m.group(), text)
     if MOJIBAKE.search(text):
         text = MOJIBAKE.sub(lambda m: unmojibake(m.group()), text)
+    text = re.sub(r'(?<=\d)\u00a5(?=\$)', '\u2013', text)  # a dash between two dollar amounts, drawn on the code of the yen sign
     text = text.replace('\u2206', '\u0394')  # the increment sign TeX fonts give a capital delta
     return text.replace('\u223c=', '\u2245')  # LaTeX draws \\cong as a tilde and an equals sign
 
@@ -265,7 +266,7 @@ def close_ligature_gaps(text, letters, vocabulary_text):
     tokens = text.split(' ')
     out = []
     for token in tokens:
-        if out and re.fullmatch(r'[A-Za-z]{2,}', token) and re.fullmatch(r'[A-Za-z]{2,}', out[-1]):
+        if out and re.fullmatch(r'[A-Za-z]{2,}', token) and re.fullmatch(r'[A-Za-z]+', out[-1]):
             for ligature in letters:
                 if (out[-1] + ligature + token).casefold() in words:
                     out[-1] += ligature + token
