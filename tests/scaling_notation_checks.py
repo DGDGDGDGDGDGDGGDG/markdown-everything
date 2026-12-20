@@ -59,6 +59,47 @@ class ScriptFractionChecks(unittest.TestCase):
             page.draw_line((78, 57.5), (86, 57.5), width=.4)
         self.assertNotIn('x^a/b', ''.join(lines(draw)))
 
+    def test_minus_and_small_fraction_form_one_exponent(self):
+        def draw(page):
+            x = put(page, 20, 60, 'depends on ')
+            x = put(page, x, 60, 'D', 'Helvetica-Oblique')
+            x = put(page, x + 1, 55, '-', 'helv', 7.7)
+            page.insert_text((x + 1, 52), '1', fontsize=5, fontname='helv')
+            page.insert_text((x + 1, 57.5), '2', fontsize=5, fontname='helv')
+            page.draw_line((x, 53), (x + 5, 53), width=.4)
+            put(page, x + 8, 60, ' and so on, as predicted in the paper')
+        found = ''.join(lines(draw))
+        self.assertNotIn('-^', found)
+        self.assertIn('D^-1/2', found)
+
+    def test_fraction_beside_a_letter_on_the_line_above_is_not_a_script(self):
+        def draw(page):
+            put(page, 20, 46, 'the overall dimensionality of the representation', size=10)  # ends right above the bracket
+            x = put(page, 20, 60, 'the representation drops to ', size=10)
+            x = put(page, x, 60, '(', size=10)
+            page.insert_text((x + 1, 56), 'd', fontsize=7, fontname='Helvetica-Oblique')
+            page.insert_text((x + 1, 64.5), '2', fontsize=7, fontname='helv')
+            page.draw_line((x, 57), (x + 5.6, 57), width=.4)
+            x = put(page, x + 7, 60, ')', size=10)
+            page.insert_text((x, 54), '2', fontsize=7, fontname='helv')
+            x = put(page, x + 5, 60, 'k', 'Helvetica-Oblique', 10)
+            put(page, x, 60, ' resulting in less expressive networks', size=10)
+        for line in lines(draw):
+            self.assertNotIn('(^', line)
+            self.assertIn('(d/2)', line)
+
+
+class MergedRowsChecks(unittest.TestCase):
+    def test_lines_merged_from_two_rows_are_dropped(self):
+        for bad in ['((|τ|)/(2|^{πk/|δ2|})) e^{−0.1065}', 'if|τ|<3/(3/22)(πδ)^2,']:
+            self.assertTrue(equation_layout.unsafe_line(bad), bad)
+        for good in ['x=|τ|^{k/2}e^{-1}', 'y=3/(2+3/2)', 'x=(a)/(b)']:
+            self.assertFalse(equation_layout.unsafe_line(good), good)
+
+    def test_set_7_page_does_not_write_the_merged_rows(self):
+        # the equation reader on a page with a big brace: no line holds a bar followed by a script with a bar in it
+        self.assertTrue(equation_layout.unsafe_line('a=((|t|)/(2|^{pk/|d2|}))'))
+
 
 class MixedNotationScorerChecks(unittest.TestCase):
     def test_flat_letters_in_a_fact_with_subscript_marks(self):
@@ -68,8 +109,34 @@ class MixedNotationScorerChecks(unittest.TestCase):
         self.assertFalse(heldout_score.found('x_i = 3', 'y=3', False))
 
     def test_continued_line_without_its_left_side(self):
-        self.assertTrue(heldout_score.found('K = ∫ f(x) dx', '=∫f(x)dx', False))
-        self.assertFalse(heldout_score.found('K = ∫ f(x) dx', 'K=∫g(x)dx', False))
+        self.assertTrue(heldout_score.found('K = ∫ f(x) dx', '=∫f(x)dx', False, 'formula'))
+        self.assertFalse(heldout_score.found('K = ∫ f(x) dx', 'K=∫g(x)dx', False, 'formula'))
+
+    def test_left_side_left_out_only_for_formulas_and_line_starts(self):
+        self.assertFalse(heldout_score.found('k = 640', 'batch size = 640', False, 'chart'))
+        self.assertFalse(heldout_score.found('K = a+b', 'L = a+b', False, 'formula'))
+        self.assertFalse(heldout_score.found('K = a+b', 'the sum is = a+b', False, 'formula'))
+        self.assertTrue(heldout_score.found('K = a+b', 'x\n= a+b', False, 'formula'))
+        self.assertTrue(heldout_score.found('K = a+b', 'x\n- = a+b', False, 'formula'))
+
+    def test_underscore_in_a_name_is_not_a_subscript_mark(self):
+        self.assertFalse(heldout_score.found('batch_norm', 'batch normalization', False))
+        self.assertTrue(heldout_score.found('batch_norm', 'batch_norm', False))
+        self.assertTrue(heldout_score.found('A_t = Gg/E[Gg]', 'A_{t}=G_g/E[G_g]', False))
+
+    def test_minus_and_comparison_stay_inside_a_product_numerator(self):
+        for left, right in [('(1 - D(x))/2', '1 - D(x)/2'), ('(1 − D(x))/2', '1 − D(x)/2'),
+                            ('(a ± b(x))/2', 'a ± b(x)/2'), ('(a ≤ b(x))/2', 'a ≤ b(x)/2'),
+                            ('(a, b(x))/2', 'a, b(x)/2')]:
+            self.assertFalse(heldout_score.found(left, right, False), left)
+
+    def test_relaxed_rules_are_counted(self):
+        heldout_score.MIXED_MATCHES.clear()
+        self.assertTrue(heldout_score.found('((p(X)(1-D))/(1-p))/E', '(p(X)(1-D)/(1-p))/E', False))
+        self.assertTrue(heldout_score.found('(a)(b)·c', '(a)(b)c', False))
+        self.assertTrue(heldout_score.found('m^nev_g', 'm_g^nev', False))
+        self.assertEqual(len(heldout_score.MIXED_MATCHES), 3)
+        heldout_score.MIXED_MATCHES.clear()
 
     def test_raised_label_before_lowered_label(self):
         self.assertEqual(heldout_score.normalise('m^nev_g,t(X)'), heldout_score.normalise('m_{g,t}^{nev}(X)'))

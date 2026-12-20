@@ -2756,6 +2756,20 @@ def visual_rows(found):
     return [sorted(row, key=lambda w: w[0]) for _, row in rows]
 
 
+def run_in_words(row):
+    """The words of a row with those that are set a word space apart joined: one cell's words (Inception V3, Street (1 km))
+    stay together instead of falling into columns of their own. Two figures side by side stay two cells."""
+    out = []
+    for w in row:
+        if out and w[0] - out[-1][2] <= .35 * max(w[3] - w[1], out[-1][3] - out[-1][1]) \
+                and not (NUMBER.fullmatch(w[4]) and NUMBER.fullmatch(out[-1][4])):
+            p = out[-1]
+            out[-1] = (p[0], min(p[1], w[1]), w[2], max(p[3], w[3]), p[4] + ' ' + w[4]) + tuple(p[5:])
+        else:
+            out.append(w)
+    return out
+
+
 def blank_cell_rows(rows):
     """Rows of a table of figures whose empty cells would be lost when each row is written on a line: the columns come
     from the gaps between the words of the rows of figures, and every row is then written cell by cell with ' | ',
@@ -2763,6 +2777,7 @@ def blank_cell_rows(rows):
     three to sixteen columns, one word to a cell, at least six rows of figures."""
     leader = lambda w: set(w[4]) == {'\ufffd'}  # a dotted leader fills the place of a blank cell, it is not a cell
     rows = [[w for w in row if not leader(w)] for row in rows]
+    rows = [run_in_words(row) for row in rows]
     figure = lambda row: sum(bool(NUMBER.fullmatch(w[4])) for w in row) >= 3
     body = [k for k, row in enumerate(rows) if figure(row)]
     if len(body) < 6:

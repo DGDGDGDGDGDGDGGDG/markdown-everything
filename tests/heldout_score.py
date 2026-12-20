@@ -39,7 +39,9 @@ LATEX = {
 }
 
 
-def normalise(s, keep_sub=True, keep_sup=True):
+def normalise(s, keep_sub=True, keep_sup=True, strict=False, names=False):
+    # strict: leave out the rules that only relax the spelling of a formula (reorder, product brackets, dot);
+    # names: keep the underscore inside an identifier (batch_norm) when subscript marks are dropped
     # typesetting variants of one sign: the superscript digits, the Greek capitals for sum and product, the transpose sign
     s = s.replace('²', '^2').replace('³', '^3').replace('¹', '^1').replace('⊤', 'T')
     s = unicodedata.normalize('NFKC', s)
@@ -61,7 +63,8 @@ def normalise(s, keep_sub=True, keep_sup=True):
     # script written before a lowered one
     s = re.sub(r'(_(?:\{[^{}]*\}|[^{}\s^_]))\^\{([′\'])([^{}]*)\}', r"\2\1^{\3}", s)
     s = re.sub(r'\^(\{[^{}]*\}|[^{}\s^_])_(\{[^{}]*\}|[^{}\s^_])', r'_\2^\1', s)
-    s = re.sub(r'\^([a-z]{2,})_([\w,]+)', r'_\2^\1', s)  # a multi-letter raised label before a lowered one (m^nev_g,t,δ)
+    if not strict:
+        s = re.sub(r'\^([a-z]{2,})_([\w,]+)', r'_\2^\1', s)  # a multi-letter raised label before a lowered one (m^nev_g,t,δ)
     s = re.sub(r'\^\{?\*\}?', '', s)
     # a prime written after the scripts (θ_0^′) is the prime before them (θ′_0)
     s = re.sub(r"(_(?:\{[^{}]*\}|[^{}\s^_]))\^\{?([′'])\}?", r"\2\1", s)
@@ -71,12 +74,16 @@ def normalise(s, keep_sub=True, keep_sup=True):
     term = r"[\w√_^']+"
     s = re.sub(r'(?<![\w)\]])\((' + term + r')\)(?=/)', r'\1', s)
     # a numerator that is a product of single-level brackets and terms (p_g(X)(1-D)(1-G)) needs no brackets of its own
-    atoms = r"(?:[^()+\-/=<>_^{}]|[_^]\{[^{}]*\}|[_^]\w)*"
+    atoms = r"(?:[^()+\-−–—‐‑±∓≤≥≠,/=<>_^{}]|[_^]\{[^{}]*\}|[_^]\w)*"
     product = atoms + r"(?:\([^()]*\)" + atoms + r")+"
-    s = re.sub(r'(?<![\w)\]])\((' + product + r')\)(?=/)', r'\1', s)
+    if not strict:
+        s = re.sub(r'(?<![\w)\]])\((' + product + r')\)(?=/)', r'\1', s)
     s = re.sub(r'(?<![\w)\]])\((' + term + '/' + term + r')\)(?![\w^_(\[√])', r'\1', s)  # (J/2) and J/2: a bracketed fraction of single terms
     s = re.sub(r'(?<=/)\((' + term + r')\)(?![\w^_(\[√])', r'\1', s)
-    s = re.sub(r'(?<=[)\]])\s*·\s*(?=[\w(\[])', '', s)  # a dot between two bracketed factors is a product sign that the page may not print
+    if not strict:
+        s = re.sub(r'(?<=[)\]])\s*·\s*(?=[\w(\[])', '', s)  # a dot between two bracketed factors is a product sign that the page may not print
+    if names and not keep_sub:
+        s = re.sub(r'(?<![\w^_])([a-z]{2,}(?:_[a-z]{2,})+)(?![\w])', lambda m: m.group(1).replace('_', '‗'), s)
     s = re.sub(r'[−–—‐‑]', '-', s)
     s = re.sub(r'[′’‘`]', "'", s).replace('∼', '~')
     s = re.sub(r'[“”]', '"', s)
@@ -89,7 +96,7 @@ def normalise(s, keep_sub=True, keep_sup=True):
 MIXED_MATCHES = []  # facts met only by the mixed-notation rule, reported in the summary
 
 
-def found(expected, text, table):
+def found(expected, text, table, category=''):
     if table and '|' in expected:
         up = '^' in normalise(expected)  # a flat cell ("10-4") is met by a raised figure in the output
         pattern = '.*?'.join(re.escape(normalise(c, True, up)) for c in expected.split('|'))
@@ -101,17 +108,26 @@ def found(expected, text, table):
     keep_up = '^' in normalise(expected)
     norm_text = normalise(text, keep, keep_up)
     if normalise(expected, keep, keep_up) in norm_text:
+        # met only because the spelling of the formula was relaxed (reorder, product brackets, dot): counted separately
+        if normalise(expected, keep, keep_up, strict=True) not in normalise(text, keep, keep_up, strict=True):
+            MIXED_MATCHES.append(expected)
         return True
     # a fact typed with some subscript marks (ATT^nev_ipw) and some flat letters (Gg, pg) mixes two notations; the
     # subscript marks are then dropped on both sides, as they already are for a fact typed flat throughout
-    if keep and normalise(expected, False, keep_up) in normalise(text, False, keep_up):
+    # (an underscore inside a name, batch_norm, is not a subscript mark and stays)
+    if keep and normalise(expected, False, keep_up, names=True) in normalise(text, False, keep_up, names=True):
         MIXED_MATCHES.append(expected)
         return True
-    # a fact for a continued line of a displayed equation names the left side the page leaves out (K = ... for "= ...")
+    # a fact for a continued line of a displayed equation names the left side the page leaves out (K = ... for "= ...");
+    # only a formula fact, and only an output line that itself starts with "="
     lead = re.match(r'\s*[A-Za-z]\s*=(?!=)', expected)
-    if lead and normalise(expected[lead.end() - 1:], False, keep_up) in normalise(text, False, keep_up):
-        MIXED_MATCHES.append(expected)
-        return True
+    if lead and category == 'formula':
+        rest = normalise(expected[lead.end() - 1:], False, keep_up)
+        for line in text.splitlines():
+            line = re.sub(r'^\s*(?:[-*]\s+)?\$?\s*', '', line)  # a list marker or a math sign before the line
+            if line.startswith('=') and rest in normalise(line, False, keep_up):
+                MIXED_MATCHES.append(expected)
+                return True
     # A fact copied from a page that ends in a line-end hyphen ('combi-') is
     # satisfied when the converter joined the word ('combination').
     # The next letter must be lower case, and a stem that ends in a compound prefix ('self-')
@@ -152,7 +168,7 @@ def main():
         text = record['markdown']
         flagged = bool(record['reasons'])
         for fact in case['expected']:
-            ok = found(fact, text, case['category'] == 'table')
+            ok = found(fact, text, case['category'] == 'table', case['category'])
             tally[case['category']][0] += ok
             tally[case['category']][1] += 1
             if not ok:
@@ -165,7 +181,7 @@ def main():
     print(f'{label} TOTAL: {ok}/{n} = {100 * ok / n:.0f}%   '
           f'missed {len(missed)}, of which on unflagged pages {len(silent)}')
     if MIXED_MATCHES:
-        print(f'{label} met only by the mixed-notation rule (scorer share): {len(MIXED_MATCHES)}')
+        print(f'{label} met only by the relaxed rules (mixed notation, left side left out, reorder, product brackets, dot): {len(MIXED_MATCHES)}')
     (out / 'missed.json').write_text(json.dumps(
         [{'case': c, 'page_flagged': f, 'fact': x} for c, f, x in missed], ensure_ascii=False, indent=1),
         encoding='utf-8')
