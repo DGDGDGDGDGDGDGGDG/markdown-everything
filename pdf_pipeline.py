@@ -235,6 +235,7 @@ def ocr_chart_block(result, where, content):
 
 
 FIGURE_REASON = 'text inside a drawn figure (axis titles, tick labels, legend, boxes) rebuilt label by label; verify against the page'
+PLACED_NOTE = '\n(a number in square brackets is placed by the logarithmic scale between two read ones; it was not read from the page)'
 FIGURE_OCR_REASON = 'labels of a drawn figure had no text layer and were read by OCR; verify against the page'
 
 
@@ -243,13 +244,16 @@ def outlined_numbers(page, area):
     import numpy
     known = [item[0] for item in page._chars() if item[0].c != '\ufffd']
     image = numpy.asarray(page.get_pixmap(matrix=pdfengine.Matrix(outline_digits.ZOOM, outline_digits.ZOOM)).image.convert('L'))
-    lines = []
+    lines = []  # [centre height, run, words]: labels of different axes never share a line, even at the same height
     for item in outline_digits.read(page, area, figure_text.LABEL_REACH, known, image):
-        if lines and abs(lines[-1][0] - (item[1] + item[3]) / 2) < 2:
-            lines[-1][1].append(item[4])
+        word = '[%s]' % item[4] if item[6] else item[4]  # a number placed by the fitted scale is shown as such, not as read
+        for line in lines:
+            if line[1] == item[5] and abs(line[0] - (item[1] + item[3]) / 2) < 2:
+                line[2].append(word)
+                break
         else:
-            lines.append([(item[1] + item[3]) / 2, [item[4]]])
-    return [' '.join(words) for _, words in lines]
+            lines.append([(item[1] + item[3]) / 2, item[5], [word]])
+    return [' '.join(words) for _, _, words in lines]
 
 
 def add_figure_text(page, n, output, content, tables, reasons, regions, get_ocr, ligatures=()):
@@ -258,22 +262,23 @@ def add_figure_text(page, n, output, content, tables, reasons, regions, get_ocr,
         plots = [r[0] for r in structure.chart_regions(page)[0]]
         areas = figure_text.figure_areas(page, [t['bbox'] for t in tables if t.get('bbox')])
         charted = [any(figure_text._inside(a, p) > .3 for p in plots) for a in areas]
+        base = content  # the labels of one figure are never held as already written by the label block of another figure
         for number, (area, plotted) in enumerate(zip(areas, charted), 1):
             # a chart whose values were read from its shapes keeps its own labels; only the text it has not written is added
             if figure_text.word_count(page, area, areas) >= figure_text.OUTLINED_WORDS:
-                labels = [textlayer.close_ligature_gaps(l, ligatures, content) for l in figure_text.figure_labels(page, area, areas)]
-                numbers = novel_labels(outlined_numbers(page, area), content)
-                labels = novel_labels(labels, content) + numbers + novel_labels(figure_text.negative_powers(page, area), content)
+                labels = [textlayer.close_ligature_gaps(l, ligatures, base) for l in figure_text.figure_labels(page, area, areas)]
+                numbers = novel_labels(outlined_numbers(page, area), base)
+                labels = novel_labels(labels, base) + numbers + novel_labels(figure_text.negative_powers(page, area), base)
                 if len(labels) >= 2 or numbers:
-                    content += '\n\n[Text inside the figure at the top left (%d, %d), label by label; verify against the page]\n' % (area[0], area[1]) + '\n'.join('- ' + l for l in labels)
+                    content += '\n\n[Text inside the figure at the top left (%d, %d), label by label; verify against the page]\n' % (area[0], area[1]) + '\n'.join('- ' + l for l in labels) + PLACED_NOTE * any('[' in l for l in numbers)
                     if FIGURE_REASON not in reasons:
                         reasons.append(FIGURE_REASON)
                 continue
             if plotted:
                 continue  # no OCR for a plot the shape reader has handled
-            drawn = novel_labels(outlined_numbers(page, area), content)
+            drawn = novel_labels(outlined_numbers(page, area), base)
             if drawn:
-                content += '\n\n[Numbers the figure at the top left (%d, %d) draws as outlined shapes, read by their shape; verify against the page]\n' % (area[0], area[1]) + '\n'.join('- ' + l for l in drawn)
+                content += '\n\n[Numbers the figure at the top left (%d, %d) draws as outlined shapes, read by their shape; verify against the page]\n' % (area[0], area[1]) + '\n'.join('- ' + l for l in drawn) + PLACED_NOTE * any('[' in l for l in drawn)
                 if FIGURE_REASON not in reasons:
                     reasons.append(FIGURE_REASON)
             clip = pdfengine.Rect(*area)
@@ -286,7 +291,7 @@ def add_figure_text(page, n, output, content, tables, reasons, regions, get_ocr,
                 lines = [l for l in lines if not any(re.sub(r'\W', '', t).lower().startswith(re.sub(r'\W', '', l).lower())
                                                      and len(re.sub(r'\W', '', l)) >= 6 and l != t for t in turned)]  # a cut title
                 lines += turned
-            lines = novel_labels(lines, content)
+            lines = novel_labels(lines, base)
             if len(lines) >= 2:
                 regions.append({'image': region.name, 'bbox': list(clip)})
                 content += '\n\n[Text inside the figure at the top left (%d, %d), read by OCR; verify against the page]\n' % (area[0], area[1]) + '\n'.join('- ' + l for l in lines)
@@ -307,6 +312,12 @@ def novel_labels(labels, content):
     (a tick number) is held that way only by a line of figure-like pieces, never by a sentence or a heading.
     """
     lines = [re.sub(r'<[^>]+>', '', line).split() for line in content.splitlines()]
+    # a chart summary line ("- Vertical axis values, top to bottom: 30, 25, 20") holds its numbers as a list after a colon:
+    # the list is a short line of its own, its separators are no part of the numbers
+    for line in list(lines):
+        text = ' '.join(line)
+        if ': ' in text:
+            lines.append([w.strip(',;:') for w in text.split(': ', 1)[1].split()])
     have = {''.join(words) for words in lines}
     short = [words for words in lines if 0 < len(words) <= 14]
     figure_like = [words for words in short if all(re.fullmatch(r'[^A-Za-z]*[A-Za-z]{0,3}[^A-Za-z]*', w) for w in words)]
