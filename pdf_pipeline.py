@@ -1027,7 +1027,11 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=()):
             cases = [empty_set(line) for line in cases]
             equations = [empty_set(line) for line in equations]
             whole_equations = [empty_set(line) for line in whole_equations]
-            content = structure.join_hyphenated(textlayer.joined_entries(textlayer.fix_text(content)))
+            content = textlayer.joined_entries(textlayer.fix_text(content))
+            try:
+                content = structure.join_hyphenated(content)
+            except Exception as exc:  # a tidy-up step never costs the page: keep the text with its line-end hyphens
+                reasons.append(f'Could not rejoin hyphenated line ends: {exc}')
             markdown.append(f'## Page {n}\n\n{content}')
             if tables and not table_found:
                 reasons.append('table detected; verify structure and values')

@@ -1876,8 +1876,9 @@ def join_hyphenated(text):
         if at >= 0 and same_column and line[:1].islower() and out[at][-1:] == '-' and not out[at].lstrip().startswith(('|', '#', '-', '*', '>', '<')):
             tail = re.search(r'([A-Za-z]{2,})-$', out[at])
             word = line.split(' ', 1)[0]
-            core = re.match(r'[a-z]+', word).group()
-            if tail and tail.group(1).casefold() not in KEEP_HYPHEN and '-' not in word and re.fullmatch(r'[a-z][A-Za-z0-9]*(?:=\S*|[.,;:)!?]*)', word) \
+            core = re.match(r'[a-z]+', word)  # a lowercase first letter may be a Greek or accented one: no core, no join
+            core = core.group() if core else None
+            if core and tail and tail.group(1).casefold() not in KEEP_HYPHEN and '-' not in word and re.fullmatch(r'[a-z][A-Za-z0-9]*(?:=\S*|[.,;:)!?]*)', word) \
                     and (tail.group(1).casefold() in PLAIN_PREFIXES or core not in KEEP_AFTER_HYPHEN):
                 out[at] = out[at][:-1] + line
                 del out[at + 1:]
@@ -2258,6 +2259,9 @@ def filled_down(rows):
         texts = [r[c] for r in rows if r[c]]
         if not texts or any(number.match(t) for t in texts) or not rows[0][c]:
             continue
+        # labels on most rows (Male, Female, then a row with none) are not one label carried over several rows: a blank is a blank
+        if len(texts) * 2 > sum(sum(bool(number.match(x)) for x in r[first:]) * 2 >= width - first for r in rows):
+            continue
         last = ''
         for r in rows:
             if r[c]:
@@ -2311,7 +2315,12 @@ def plain_rule_tables(rules, found, height, chars):
             continue
         lines = line_groups(body, height * .45)
         # a line of one run is a group name, not a row of cells: it takes no part in finding the columns
-        sections = [l for l in lines if len(runs_of(l['items'], height)) == 1]
+        def is_section(line):
+            runs = runs_of(line['items'], height)
+            # a title set across the table (three words or more, no figure in it) with a unit word off to its left is one too
+            return len(runs) == 1 or (len(runs) == 2 and not any(c.isdigit() for w in line['items'] for c in w[4])
+                                      and max(len(r[4].split()) for r in runs) >= 3)
+        sections = [l for l in lines if is_section(l)]
         lines = [l for l in lines if l not in sections]
         steps = range(int(left), int(right) + 2)
         crossing = len(lines) // 10
@@ -2858,7 +2867,14 @@ def same_baseline_lines(lines, scripts_apart=False):
             if scripts_apart and len(b[4]) <= 3 and b[3] - b[1] <= .85 * (a[3] - a[1]) and gap <= .3 * height:
                 continue
             if gap >= -1 and re.fullmatch(r'[.\u2026\u00b7 ]{3,}', a[4]) and b[0] > a[2] and not re.fullmatch(r'[.\u2026\u00b7 ]+', b[4]):
-                parent[root(owner[tuple(b[:4])])] = root(owner[tuple(a[:4])])  # a dotted leader runs on to its figure
+                # a dotted leader runs on to its figure; a figure far off, or across the margin that the other lines of the
+                # leader's column stop at, is in the next column
+                if gap <= 12 * height:
+                    rights = sorted(right for key, (left, right) in extent.items()
+                                    if left <= a[0] <= right and not any(set(w[4]) <= set('.\u2026\u00b7 ') and len(w[4]) >= 3 for w in lines[key]))
+                    margin = rights[len(rights) // 2] if rights else None
+                    if margin is None or a[2] < margin - 1.5 * height or gap <= .6 * height:
+                        parent[root(owner[tuple(b[:4])])] = root(owner[tuple(a[:4])])
                 continue
             if gap > 2.3 * height or gap < -1:
                 continue
