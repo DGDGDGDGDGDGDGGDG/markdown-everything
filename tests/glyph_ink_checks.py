@@ -29,11 +29,15 @@ class GlyphInkChecks(unittest.TestCase):
         self.assertTrue(tall)
         self.assertGreater(max(c.bottom - c.top for c in tall), 25)
 
-    def test_sum_sign_keeps_the_box_the_limit_reading_was_set_for(self):
+    def test_sum_sign_sits_on_the_math_axis_of_its_outline(self):
         page = pdfengine.open(str(DATA / 'formula_layout_probe.pdf'))[0]
         sums = [c for c in equation_layout.page_chars(page) if c.text == '∑']
         self.assertTrue(sums)
-        self.assertLess(max(c.bottom - c.top for c in sums), 8)
+        for c in sums:
+            self.assertFalse(c.floating)
+            self.assertGreater(c.bottom - c.top, 8)
+            # TeX centres a large operator on the axis, a quarter of its size above the text baseline
+            self.assertAlmostEqual(c.base - (c.top + c.bottom) / 2, .25 * c.size, delta=.3)
 
 
 if __name__ == '__main__':

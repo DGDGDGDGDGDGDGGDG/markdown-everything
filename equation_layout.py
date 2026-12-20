@@ -87,6 +87,7 @@ def stacked_pieces(chars, big):
 
 def page_chars(page):
     chars, big, fonts, dropped, pieces = [], set(), {}, [], []
+    inks, inked = {}, []  # outline boxes of the large operators
     for block in page.get_text('rawdict')['blocks']:
         for line in block.get('lines', []):
             if abs(line['dir'][0] - 1) > .01 or abs(line['dir'][1]) > .01:
@@ -105,9 +106,13 @@ def page_chars(page):
                             pieces.append((TALL_PIECES[value], dropped[-1], span['size']))
                         continue  # a piece of a tall bracket
                     b = c['bbox']
-                    if structure.large_symbol_font(span['font']) and c.get('ink') and value not in OPERATORS:
+                    if structure.large_symbol_font(span['font']) and c.get('ink') and value in OPERATORS:
+                        inked.append(c['ink'])
+                    elif structure.large_symbol_font(span['font']) and c.get('ink'):
                         b = (b[0], c['ink'][1], b[2], c['ink'][3])  # a big sign hangs far below its font's box (sum, integral, tall bracket): its own outline gives the height
                     item = (structure.pdfengine.Rect(b), value, span['size'], c['origin'])
+                    if inked and value in OPERATORS:
+                        inks[id(item)] = inked.pop()
                     fonts[(round(b[0], 1), round(c['origin'][1], 1))] = span['font']
                     chars.append(item)
                     if structure.large_symbol_font(span['font']) and value != '√':
@@ -118,6 +123,12 @@ def page_chars(page):
         r, v, s, o = item
         ch = Ch(r.x0, r.x1, r.y0, r.y1, o[1], s, v)
         ch.floating = id(item) in big and id(item) not in placed
+        if ch.floating and id(item) in inks:
+            # TeX centres a large operator on the math axis (a quarter of its size above the baseline): its outline gives the baseline
+            ink = inks[id(item)]
+            ch.x0, ch.x1, ch.top, ch.bottom = ink[0], ink[2], ink[1], ink[3]  # (the font's own width is often missing for these signs)
+            ch.base = (ink[1] + ink[3]) / 2 + .25 * s
+            ch.floating = False
         ch.font = fonts.get((round(r.x0, 1), round(o[1], 1)), '')
         if ch.text in OPERATORS and ch.text not in '∫∮' and ch.x1 - ch.x0 < .9 * s and ch.floating:
             ch.x1 = ch.x0 + 1.05 * s  # a sign whose font lacks widths: the printed sign is about an em wide
