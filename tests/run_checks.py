@@ -19,6 +19,7 @@ CHECKS = (
     'web_checks.py',
     'pdf_adversarial_checks.py', 'sheet_adversarial_checks.py',
     'surface_adversarial_checks.py', 'fallback_adversarial_checks.py', 'thin_image_ocr_checks.py', 'ocr_engine_checks.py', 'optional_ocr_checks.py', 'ocr_prepare_checks.py', 'medium_escalation_checks.py', 'scan_resolution_checks.py', 'plain_rule_table_checks.py', 'set7_table_checks.py', 'noisy_columns_checks.py', 'table_script_checks.py', 'drawn_underscore_checks.py', 'ocr_reading_order_checks.py', 'thin_rule_checks.py', 'review_fix_2_checks.py', 'split_script_cell_checks.py', 'column_page_checks.py', 'text_layer_checks.py', 'text_layer_repair_checks.py', 'non_pdf_gap_checks.py', 'shape_reading_checks.py', 'outline_label_checks.py', 'line_join_checks.py', 'tall_bracket_checks.py', 'margin_slug_checks.py', 'inline_word_space_checks.py',
+    'glyph_ink_checks.py',
 )
 
 
