@@ -65,8 +65,39 @@ def unmojibake(run):
     return fixed if plausible and len(fixed) < len(run) else run
 
 
+LEADER = re.compile(r'[ \t]*(?:\ufffd[ \t]?){3,}')
+
+
+def without_leaders(text):
+    """A run of three or more unreadable characters is a dotted leader line (a row label dotted out to its figures),
+    whose dot glyph has no character value: one space replaces it."""
+    return LEADER.sub(' ', text)
+
+
+def joined_entries(text):
+    """A numbered entry (a Roman numeral and two spaces, then a title ending in a bracketed part range) that breaks
+    across lines is one line again, whatever lies between: 'I  Office of ... for' / 'Grants (Parts 2' ... '199)'."""
+    entry = re.compile(r'[IVXLC]+ {2}\S')
+    lines, out, i = text.split('\n'), [], 0
+    while i < len(lines):
+        line = lines[i]
+        if entry.match(line) and not line.rstrip().endswith(')'):
+            j = i + 1
+            while j < len(lines) and not lines[j].strip():
+                j += 1
+            nxt = lines[j] if j < len(lines) else ''
+            if nxt.rstrip().endswith(')') and not entry.match(nxt) and not nxt.isupper() and len(nxt) < 90:
+                out.append(re.sub(r' {2,}', ' ', line.rstrip() + ' ' + nxt.strip()))
+                i = j + 1
+                continue
+        out.append(line)
+        i += 1
+    return '\n'.join(out)
+
+
 def fix_text(text):
     """Private-use symbol codes and mojibake in a string, repaired where a table says what they are."""
+    text = without_leaders(text)
     if PRIVATE.search(text):
         text = PRIVATE.sub(lambda m: symbol_char(ord(m.group())) or m.group(), text)
     if MOJIBAKE.search(text):

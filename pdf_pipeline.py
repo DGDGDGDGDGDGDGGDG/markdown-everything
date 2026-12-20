@@ -475,6 +475,9 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=()):
             attachments.append('Embedded attachment (not opened or extracted): ' + json.dumps(
                 {key: info.get(key) for key in ('name', 'filename', 'ufilename', 'desc', 'size')}, ensure_ascii=False))
         layers = document.get_ocgs()
+        # a layer that is switched off can hide content; layers that are all on (a printer's marks layer, say) hide none,
+        # so the table and layout readers run as on any page, though the text still comes from the original page
+        hiding_layers = {key: v for key, v in layers.items() if not v.get('on')} if layers else {}
         image_placements, candidates = decorations.discover(document)
         approved = set(ignore_decoration)
         unknown = approved - {item['id'] for item in candidates}
@@ -535,6 +538,11 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=()):
             reasons = []
             ligatures = set()
             metadata = []
+            if nonvisible_metadata and all(item.startswith('Off-page') for item in nonvisible_metadata):
+                # print-shop slug lines in the margin outside the page box: kept as a note, but they hide nothing,
+                # so the table and layout readers run as on any other page
+                metadata.extend(nonvisible_metadata)
+                nonvisible_metadata = []
             if nonvisible_metadata:
                 reasons.append('non-painted or off-page PDF source text separated from visible body; inspect saved extras and original')
                 metadata.extend(nonvisible_metadata)
@@ -627,26 +635,26 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=()):
             table_found = False
             ocr_found = []
             tables, rejected = structure.checked_tables(page)
-            if nonvisible_metadata or layers:
+            if nonvisible_metadata or hiding_layers:
                 tables = []  # raw table/format supplements can reintroduce hidden glyphs
-            if normalized_orientation and not (nonvisible_metadata or layers) and structure.number_table(page):
+            if normalized_orientation and not (nonvisible_metadata or hiding_layers) and structure.number_table(page):
                 rows, _ = structure.page_text(page, tables, horizontal_only=True)
                 content = '[Native numeric table rows after orientation normalization; verify column headers and values]\n\n' + rows
                 if rotated_text:
                     content += '\n\n[Sideways marginal source text, separate from numeric rows]\n' + '\n'.join(rotated_text)
-            elif not (nonvisible_metadata or layers) and not tables and structure.number_table(page) and structure.figure_rows_scattered(page, content):
+            elif not (nonvisible_metadata or hiding_layers) and not tables and structure.number_table(page) and structure.figure_rows_scattered(page, content):
                 # The first reading wrote a page of figure rows one column at a time: read each row whole instead.
                 before = content
                 content, _ = structure.page_text(page, tables)
                 if content != before:
                     reasons.append('figure rows rebuilt from the page, one row to a line; first reading wrote them by columns; verify values')
-            if not (nonvisible_metadata or layers) and not tables and structure.highlighted_prose(page) and re.search(r'^\s*\|?.*\|.*\n\s*\|?\s*:?-{3,}', content, re.MULTILINE):
+            if not (nonvisible_metadata or hiding_layers) and not tables and structure.highlighted_prose(page) and re.search(r'^\s*\|?.*\|.*\n\s*\|?\s*:?-{3,}', content, re.MULTILINE):
                 # MarkItDown can turn inline highlight boxes into table cells even
                 # when the independent grid detector finds no table. Rebuild the
                 # page's prose in geometric order before appending OCR and extras.
                 content, _ = structure.page_text(page, [])
                 reasons.append('inline highlights were misread as a table; prose rebuilt in reading order, verify visually')
-            if not (nonvisible_metadata or layers):
+            if not (nonvisible_metadata or hiding_layers):
                 content = structure.tidy_tables(content, page, tables)
                 content = structure.joined_run_ins(content, page)
                 ruled = [t for t in tables if t.get('rule') and not t.get('plain')]  # a plain one is added below the text
@@ -667,7 +675,7 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=()):
                     reasons.append('table detected; verify structure and values')
             except Exception:
                 reasons.append('table detection failed; review layout if relevant')
-            if '\ufffd' in text:
+            if '\ufffd' in textlayer.without_leaders(text):
                 reasons.append('replacement characters in extracted text')
             content = structure.repair_cmex_codes(page, content)
             content = textlayer.fix_text(content)
@@ -694,7 +702,7 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=()):
             pipe_rows = len(re.findall(r'^\s*\|', content, re.MULTILINE))
             # Words run together (no spaces) show the first extractor lost the line layout on this page.
             run_together = any(word.lower() not in text.lower() for word in re.findall(r'[A-Za-z]{25,}', content))
-            if (not (nonvisible_metadata or layers) and pipe_rows >= 6
+            if (not (nonvisible_metadata or hiding_layers) and pipe_rows >= 6
                     and ((((not tables and not table_found) or detected_rows * 4 <= pipe_rows) and (has_superscript or math_symbols or equation or '(cid:' in content))
                          or (run_together and pipe_rows >= 2 * detected_rows))):
                 # No independent detector sees a table (or the words ran together), but the first extractor wrote many table rows
@@ -710,7 +718,7 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=()):
                     content += ('\n\n[Table rows kept from the first reading: regular rows whose every word is on the page; verify against the page]\n\n'
                                 + '\n\n'.join(kept_tables))
                     reasons.append('table rows of the first reading kept beside the rebuilt text')
-            if (not (nonvisible_metadata or layers or rtl or rotated_text or normalized_orientation or extraction_error)
+            if (not (nonvisible_metadata or hiding_layers or rtl or rotated_text or normalized_orientation or extraction_error)
                     and not tables and len(text.split()) >= 10):
                 # Last check between the two readers: keep the better one, or flag the page when each is better somewhere.
                 # A page with a table detected is only judged when it is set in two columns of prose, where the first
@@ -763,7 +771,7 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=()):
             regions = []
             table_alternative = None
             reading_order_alternative = None
-            if (table_found or order_disagreement) and not layers and not nonvisible_metadata:
+            if (table_found or order_disagreement) and not hiding_layers and not nonvisible_metadata:
                 try:
                     # The page from its own words, with the checked tables set as Markdown.
                     alternative = structure.page_text(page, [{**t, 'rule': True} for t in tables], markdown=True)[0]
@@ -784,7 +792,7 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=()):
             if styled and not reasons:
                 note = '\n'.join(styled)
                 content += '\n\n[Styled text on this page; colour or bold may carry meaning]\n' + note[:2000]
-            if hidden_text or layers:
+            if hidden_text or hiding_layers:
                 fractions = []
             else:
                 try:
@@ -798,7 +806,7 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=()):
                 reasons.append('possible equation: stacked fraction in a table cell, written as (top)/(bottom); verify it visually')
             if any(t.get('refilled') for t in tables):
                 reasons.append('table grid kept although its cell text differed from the page words; cells were refilled from the words by position; verify cell text')
-            if hidden_text or layers:
+            if hidden_text or hiding_layers:
                 operators = []
             else:
                 try:
@@ -808,7 +816,7 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=()):
                     reasons.append(f'Could not check for sums and limits: {exc}')
             if operators:
                 reasons.append('possible equation: sum, product or limit with limits above and below; verify it visually')
-            if hidden_text or layers:
+            if hidden_text or hiding_layers:
                 cases = []
             else:
                 try:
@@ -818,7 +826,7 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=()):
                     reasons.append(f'Could not check for brace layouts: {exc}')
             if cases:
                 reasons.append('possible equation: large brace with rows (cases); verify it visually')
-            if hidden_text or layers:
+            if hidden_text or hiding_layers:
                 equations = []
             else:
                 try:
@@ -828,7 +836,7 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=()):
                     reasons.append(f'Could not check for numbered or split equations: {exc}')
             if equations:
                 reasons.append('possible equation: numbered or split over lines; verify it visually')
-            if hidden_text or layers:
+            if hidden_text or hiding_layers:
                 whole_equations = []
             else:
                 try:
@@ -928,13 +936,13 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=()):
                     reasons.append(f'Local OCR not run: requested page is unread, {MISSING}')
                 except Exception as exc:
                     reasons.append(f'Local OCR unavailable or failed: {exc}')
-            source_blocks = [] if (nonvisible_metadata or layers) else [block for block in structure.indented_source_blocks(page) if block not in content]
+            source_blocks = [] if (nonvisible_metadata or hiding_layers) else [block for block in structure.indented_source_blocks(page) if block not in content]
             if source_blocks:
                 content += '\n\n[Supplemental monospaced source text; leading spacing estimated from font advances. Verify against the page; original tab widths are unknown]\n'
                 for source_block in source_blocks:
                     fence = '`' * max(3, max((len(m.group()) + 1 for m in re.finditer(r'`+', source_block)), default=3))
                     content += '\n' + fence + '\n' + source_block + '\n' + fence + '\n'
-            positioned = [] if (hidden_text or layers) else structure.superscript_lines(page)
+            positioned = [] if (hidden_text or hiding_layers) else structure.superscript_lines(page)
             if positioned:
                 content = structure.mark_in_place(content, positioned)
                 content += ('\n\n[Supplemental source text with superscripts and subscripts marked; lines may be incomplete. Verify full formulas against the page]\n'
@@ -957,7 +965,7 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=()):
             if cases:
                 content += ('\n\n[Large brace with rows, written as { row ; row }, columns of a row separated by |; verify against the page]\n'
                             + '\n'.join('- ' + line for line in cases))
-            if not (hidden_text or layers):
+            if not (hidden_text or hiding_layers):
                 try:
                     charts = structure.chart_labels(page, tables)
                 except Exception as exc:
@@ -976,7 +984,7 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=()):
                     content += '\n\n' + '\n'.join(block)
                 if drawn:
                     reasons.append('chart values read from vector shapes and axis scale; verify against the page')
-            if not (hidden_text or layers):
+            if not (hidden_text or hiding_layers):
                 content = add_figure_text(page, n, output, content, tables, reasons, regions, get_ocr, ligatures)
             content = structure.drop_pie_ocr_lines(structure.drop_empty_tables(content))
             for table in tables:
@@ -998,7 +1006,7 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=()):
             cases = [empty_set(line) for line in cases]
             equations = [empty_set(line) for line in equations]
             whole_equations = [empty_set(line) for line in whole_equations]
-            content = structure.join_hyphenated(textlayer.fix_text(content))
+            content = structure.join_hyphenated(textlayer.joined_entries(textlayer.fix_text(content)))
             markdown.append(f'## Page {n}\n\n{content}')
             if tables and not table_found:
                 reasons.append('table detected; verify structure and values')
@@ -1006,7 +1014,7 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=()):
                     image_name = f'page-{n}.png'
                     page.get_pixmap(matrix=pdfengine.Matrix(1.5, 1.5), alpha=False).save(str(output / image_name))
             words_only, columns = structure.page_text(page, tables)
-            if nonvisible_metadata or layers:
+            if nonvisible_metadata or hiding_layers:
                 words_only = text
             words_only = empty_set(words_only)
             if any(t['covered'] for t in tables):
@@ -1014,7 +1022,7 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=()):
             if structure.number_table(page):
                 reasons.append('table of figures read row by row; verify values')
             extra = (['order'] if columns else []) + (['table'] if rejected else [])
-            notes = ([] if (nonvisible_metadata or layers) else structure.style_notes(page)) + metadata
+            notes = ([] if (nonvisible_metadata or hiding_layers) else structure.style_notes(page)) + metadata
             notes += ['Superscript/subscript text: ' + line for line in positioned]
             notes += ['Stacked fraction: ' + line for line in fractions]
             notes += ['Sum, product or limit: ' + line for line in operators]
