@@ -371,6 +371,13 @@ def negative_powers(page, area):
 
 
 def negative_ticks(page, area):
+    try:
+        return _negative_ticks(page, area)
+    except Exception:  # optional: a figure without its bar-minus ticks is still read
+        return []
+
+
+def _negative_ticks(page, area):
     """Tick labels such as -1.2 whose minus sign is a drawn bar just before the number (the text layer holds only
     "1.2"): written out with the sign, in the order they stand on the page."""
     bars = []

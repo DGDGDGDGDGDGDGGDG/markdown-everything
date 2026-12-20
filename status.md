@@ -1,6 +1,10 @@
 # Project status
 
-Updated: 20 December 2026, set 10 table and layout fixes.
+Updated: 20 December 2026, review fixes for PRs 57 and 58.
+
+## Review fixes for PRs 57 and 58 (20 December 2026)
+
+Rules only, none tied to a page. (1) `structure.wrapped_item_labels` crashed (IndexError) on a numbered row holding only figures after its number when an indented line without figures followed; such a row is now skipped, and the optional steps that run after the first reading (`wrapped_item_labels`, `joined_run_ins`), the zebra, leader, loose and corner table readers, `plain_rule_tables` and `figure_text.negative_ticks` can no longer cost a page: a failing step is skipped (the page notes it) and the page is read without it. (2) `loose_tables` refuses a block with a relation sign (`=`, `<`, `>`, and similar) ending a run to the left of the figures: a displayed matrix beside `A =` is a formula. (3) `leader_tables` takes no heading unless a heading word stands over the figure column and no dotted line is among the heading words (a title such as "Contents" was the header), and refuses a block with another dotted line between its first and last rows (a contents list with longer titles was moved out of order). Check: `tests/set58_review_checks.py`.
 
 ## Set 10 table and layout fixes (20 December 2026)
 
