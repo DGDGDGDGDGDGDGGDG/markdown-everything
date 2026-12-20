@@ -829,8 +829,9 @@ def unsure(text, line, pool, size, base, x0, x1, inline=False):
         if re.search(r'[=∈<≤→]', low) and not re.match(r'[A-Za-z](?:_\{?\w+\}?)?[=∈<≤→]', low):
             return True  # the lower limit of a sum holds more than "i=1": a letter of the row above came with it
     # a braced script ends the word before it when that is one or two letters (D^{−1/2}AD^{−1/2}: variables); behind a longer run of
-    # letters it is taken out and the pieces join (orm_{γE}y is a fragment of a word)
-    letters = re.sub(r'[_^][^{}\s_^]', '', re.sub(r'[_^]\{[^{}]*\}', '', re.sub(r'(?<![A-Za-z])([A-Za-z]{0,2})[_^]\{[^{}]*\}', r'\1 ', text)))
+    # letters it is taken out and the pieces join (orm_{γE}y is a fragment of a word); so do two lowercase letters before it
+    # (th^{e}ory) and two lowercase letters after it (Wx_{i}yz) the pieces of a word that a script was set in the middle of
+    letters = re.sub(r'[_^][^{}\s_^]', '', re.sub(r'[_^]\{[^{}]*\}', '', re.sub(r'(?<![A-Za-z])((?![a-z]{2}[_^])[A-Za-z]{0,2})[_^]\{[^{}]*\}(?!(?!d[xyzstuvw])[a-z]{2})', r'\1 ', text)))
     if any(len(w) >= 4 and not (w.startswith('if') and len(w) <= 4) and w not in KNOWN_WORDS and not any(k in w for k in KNOWN_WORDS if len(k) >= 3)
            for w in (re.sub(r'^(?:d[xyzstuvw])+(?=[A-Za-z])', '', w) for w in re.findall(r'[A-Za-z]+', letters))):
         return True  # a fragment of a word, or a word the formula does not use
@@ -907,6 +908,17 @@ def unsafe_line(text, inline=False):
     return False
 
 
+def dangling(text):
+    """True when the text ends on a piece after a comma outside every bracket that holds no relation sign (a cut condition)."""
+    depth, last = 0, None
+    for i, c in enumerate(re.sub(r'[_^]\{[^{}]*\}', '', text)):
+        depth += c in '([{' and 1 or c in ')]}' and -1 or 0
+        if c == ',' and depth == 0:
+            last = i
+    tail = re.sub(r'[_^]\{[^{}]*\}', '', text)[last + 1:] if last is not None else ''
+    return last is not None and not any(c in RELATIONS for c in tail)
+
+
 def sound_prefix(line, pool, size, base, x0):
     """The part of a displayed line that stands left of its last relation sign, when the whole line is not safe to write.
 
@@ -919,7 +931,11 @@ def sound_prefix(line, pool, size, base, x0):
         part = [c for c in members if c.x1 <= sign.x0 + .1 * size]
         if not any(c.text in RELATIONS for c in part if not c.piece and c.size >= .85 * size):
             continue
+        if sign.text in '→←⇒⇔∈':
+            continue  # a limit arrow or a membership is a condition, not a chain link: the part before it is not a statement of its own
         text = group(part, size)[1]
+        if dangling(text):
+            continue  # "f(x)=1/x,x" of "f(x)=1/x,x≠0": the cut fell inside a condition
         if len(plain(text)) >= 6 and not unsure(text, part, pool, size, base, x0, sign.x0) and not unsafe_line(text):
             return text
     return None
