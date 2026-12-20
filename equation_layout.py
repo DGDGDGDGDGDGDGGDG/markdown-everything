@@ -907,6 +907,24 @@ def unsafe_line(text, inline=False):
     return False
 
 
+def sound_prefix(line, pool, size, base, x0):
+    """The part of a displayed line that stands left of its last relation sign, when the whole line is not safe to write.
+
+    A chain a = b = c is also the statement a = b, so a tail that cannot be trusted (a dotted letter, a stray mark, a
+    caption beside the line) is cut at the sign in front of it; the part kept must pass every check on its own, and be
+    a statement with a relation of its own. Nothing is written when no such part exists."""
+    members = sorted(line, key=lambda c: c.x0)
+    signs = [c for c in members if c.text in RELATIONS and not c.piece and c.size >= .85 * size]
+    for sign in reversed(signs[1:]):
+        part = [c for c in members if c.x1 <= sign.x0 + .1 * size]
+        if not any(c.text in RELATIONS for c in part if not c.piece and c.size >= .85 * size):
+            continue
+        text = group(part, size)[1]
+        if len(plain(text)) >= 6 and not unsure(text, part, pool, size, base, x0, sign.x0) and not unsafe_line(text):
+            return text
+    return None
+
+
 def equation_text(page):
     """Whole lines of the page's displayed equations: [(top of the line, text)], in reading order of the page."""
     chars = page_chars(page)
@@ -975,6 +993,9 @@ def equation_text(page):
                 continue  # no fraction, root or big sign in it, and words: running text, not a formula
             joined = joined_statements(text)
             if unsure(re.sub(r' (?:and|or) ', ' ', joined) if joined != text else text, line, pool, size, base, x0, x1) or unsafe_line(joined):
+                kept = sound_prefix(line, pool, size, base, x0)
+                if kept:
+                    result.append((base, kept))
                 continue
             result.append((base, joined))
     for base, run in inline:
