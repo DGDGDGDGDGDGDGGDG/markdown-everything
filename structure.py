@@ -289,6 +289,42 @@ def mark_in_tables(content, marked):
     return '\n'.join(out)
 
 
+NOTE_HEADINGS = ('[Supplemental source text with superscripts', '[Stacked fractions on this page', '[Sums, products and limits',
+                 '[Equations with their numbers', '[Displayed equations read as whole lines', '[Large brace with rows')
+
+
+def drop_repeated_notes(content):
+    """Leave out of the notes under a page each line the text above already holds, written the same way.
+
+    A note is there to add what the running text lost. A line that stands in the text as it is, marks and all,
+    adds nothing; a note left with no line goes with its heading.
+    """
+    lines = content.split('\n')
+    notes, at = [], 0
+    while at < len(lines):
+        if lines[at].startswith(NOTE_HEADINGS):
+            end = at + 1
+            while end < len(lines) and lines[end].startswith('- '):
+                end += 1
+            notes.append((at, end))
+            at = end
+        else:
+            at += 1
+    if not notes:
+        return content
+    noted = {i for start, end in notes for i in range(start, end)}
+    body = ' ' + ' '.join(' '.join(line for i, line in enumerate(lines) if i not in noted).split()) + ' '
+    drop = set()
+    for start, end in notes:
+        repeated = {i for i in range(start + 1, end) if ' ' + ' '.join(lines[i][2:].split()) + ' ' in body}
+        drop |= repeated
+        if len(repeated) == end - start - 1:
+            drop.add(start)
+            if start and not lines[start - 1].strip():
+                drop.add(start - 1)  # the blank line that set the note apart
+    return '\n'.join(line for i, line in enumerate(lines) if i not in drop)
+
+
 def join_fractions(content, fractions):
     # Replace a fraction's scattered lines with "(top)/(bottom)" where that is certain.
     for fraction in fractions:

@@ -71,8 +71,9 @@ def stacked_pieces(chars, big):
     out, placed = [], set()
     for item in chars:
         r, v, s, o = item
-        twin = next((k for k in out if id(k) in big and id(item) in big and k[1] == v and v in '|‖'
-                     and abs(k[0].x0 - r.x0) < 1 and k[0].y0 - 1 <= r.y1 and r.y0 <= k[0].y1 + 1), None)
+        # only a tall bar looks for its other half: asking this of every glyph pair made full pages slow
+        twin = next((k for k in out if id(k) in big and k[1] == v and abs(k[0].x0 - r.x0) < 1
+                     and k[0].y0 - 1 <= r.y1 and r.y0 <= k[0].y1 + 1), None) if id(item) in big and v in '|‖' else None
         if twin is None:
             out.append(item)
             continue
