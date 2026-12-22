@@ -57,6 +57,10 @@ TEX_CODES = {
 # One typesetter's math set (fonts named AdvP + six hex digits) puts brackets, plus and equals on other codes.
 PI_FONT = re.compile(r'(?:[A-Z]{6}\+)?AdvP[0-9A-F]{6}$')
 PI_CODES = {'ð': '(', 'Þ': ')', 'þ': '+', '¼': '='}
+BAR_PI_FONT = re.compile(r'(?:[A-Z]{6}\+)?AdvP4C4E74$')  # the set's sign font with the vertical bar on the code of "j"
+# TeX's symbol font has no small letters: without a character map, its delimiters arrive as the letters on their codes.
+CMSY_FONT = re.compile(r'(?:[A-Z]{6}\+)?(?:CMSY|CMBSY|cmsy)\d*$')
+CMSY_CODES = {'f': '{', 'g': '}', 'h': '⟨', 'i': '⟩', 'j': '|', 'k': '‖'}
 # The same typesetter's italic text font (AdvTT + eight hex digits + .I) carries the slash on the code of the equals sign;
 # its equals signs are all in the math set above, and the slash is half an em wide where an equals sign is three quarters.
 SLASH_FONT = re.compile(r'(?:[A-Z]{6}\+)?AdvTT[0-9a-f]{8}\.I$')
@@ -150,6 +154,58 @@ def with_password_prompt(run, password, name):
         if not typed:
             raise
         return run(typed)
+
+
+TALL = frozenset('bdfhklABCDEFGHIJKLMNOPRSTUVWXYZ0123456789')
+
+
+def _size_by_ink(result, tiny):
+    """Give each glyph of a bitmap font the size and width its outline shows, in place of the stated ones.
+
+    The size is taken per font from how far its tall letters rise above the baseline; a letter is as wide as the step
+    to the next one when that step is no more than a letter's own width, so that a word space stays a space."""
+    rise = {}
+    for index, face in tiny:
+        char = result[index][0]
+        rise.setdefault(face, []).append((char.c in TALL, char.y - char.ink[1]))
+    sizes = {}
+    for face, found in rise.items():
+        tall = sorted(height for is_tall, height in found if is_tall)
+        sizes[face] = tall[len(tall) // 2] / .69 if tall else max(height for _, height in found) / .69
+    for index, face in tiny:
+        old, mode, sequence = result[index]
+        size = max(sizes[face], 1.0)
+        width = max(old.ink[2] - old.x, 0) + .08 * size
+        if index + 1 < len(result):
+            after = result[index + 1][0]
+            step = after.x - old.x
+            if abs(after.y - old.y) < .2 * size and 0 < step <= width + .14 * size:
+                width = step
+        char = pdftext.Char(old.c, old.origin, width, size, old.font, old.flags, old.color, old.dir, .75, -.25, old.wmode)
+        char.object, char.ink = old.object, old.ink
+        result[index] = (char, mode, sequence)
+
+
+def _split_ligatures(result, named):
+    """A ligature just named becomes its letters, sharing its width, as a ligature PDFium names does."""
+    named = {id(char) for char in named if len(char.c) == 1 and ord(char.c) in LIGATURES}
+    if not named:
+        return
+    split = []
+    for item in result:
+        old, mode, sequence = item
+        if id(old) not in named:
+            split.append(item)
+            continue
+        letters = LIGATURES[ord(old.c)]
+        step = old.advance / len(letters)
+        for n, letter in enumerate(letters):
+            start = (old.x + old.dir[0] * step * n, old.y + old.dir[1] * step * n)
+            char = pdftext.Char(letter, start, step, old.size, old.font, old.flags, old.color, old.dir, old.ascender,
+                                old.descender, old.wmode)
+            char.object = old.object
+            split.append((char, mode, sequence))
+    result[:] = split
 
 
 class Document:
@@ -505,6 +561,7 @@ class Page:
         pending = 0
         drift = {}  # per text object: how far PDFium's widths for a standard font have pushed it off
         shared = None  # (text object, origin, first index) of letters PDFium split out of one glyph
+        tiny = []  # (index in result, font object, ink box) of glyphs from fonts whose stated size means nothing
         for i in range(textpage.count_chars()):
             if raw.FPDFText_IsGenerated(textpage, i) == 1:
                 continue
@@ -531,6 +588,10 @@ class Page:
                 value = tex[code]
             elif code == 0x3e and TRANSPOSE_FONT.search(font[0]):
                 value = '\u22a4'  # the transpose sign (\top) stands on the code of ">" in TeX symbol fonts, which have no greater-than
+            elif chr(code) in CMSY_CODES and CMSY_FONT.match(font[0]):
+                value = CMSY_CODES[chr(code)]
+            elif code == 0x6a and BAR_PI_FONT.match(font[0]):
+                value = '|'
             elif chr(code) in PI_CODES and PI_FONT.match(font[0]):
                 value = PI_CODES[chr(code)]
             elif chr(code) in GPO_CODES and GPO_FONT.match(font[0]):
@@ -600,12 +661,20 @@ class Page:
                 if len(value) == 1 and raw.FPDFText_GetCharBox(textpage, i, ink_l, ink_r, ink_b, ink_t):
                     char.ink = tuple(self._to_page.rect((ink_l.value, ink_b.value, ink_r.value, ink_t.value)))
                 result.append((char, mode, char.object))
-        self._name_unmapped(result)
+                # A bitmap (Type 3) font may state its size in pixels: the glyph is many times taller than "one em".
+                if char.ink and size < 2 and char.ink[3] - char.ink[1] > 2.5 * size:
+                    face = raw.FPDFTextObj_GetFont(obj)
+                    tiny.append((len(result) - 1, ctypes.addressof(face.contents)))
+        if tiny:
+            _size_by_ink(result, tiny)
+        self._name_unmapped(result, {index for index, _ in tiny})
         return textlayer.repair_chars(result), set(objects)
 
-    def _name_unmapped(self, result):
-        """Give characters PDFium reported as U+FFFD the glyph their code stands for in the font (see glyphcodes)."""
-        lost = [item[0] for item in result if item[0].c == '\ufffd']
+    def _name_unmapped(self, result, bitmap=frozenset()):
+        """Give characters PDFium reported as U+FFFD the glyph their code stands for in the font (see glyphcodes), and
+        likewise the control characters a bitmap font's faulty character map puts in place of letters."""
+        lost = [item[0] for n, item in enumerate(result)
+                if item[0].c == '\ufffd' or (n in bitmap and item[0].c < ' ')]
         if not lost:
             return
         catalog = self.parent.catalog
@@ -625,6 +694,7 @@ class Page:
                             best = gap, text
             if best:
                 char.c = best[1]
+        _split_ligatures(result, lost)
         self._name_by_shape(result)
 
     def _name_by_shape(self, result):

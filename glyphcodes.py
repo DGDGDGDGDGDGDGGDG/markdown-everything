@@ -84,12 +84,27 @@ class Recorder(PDFLayoutAnalyzer):
         return super().render_char(matrix, font, fontsize, scaling, rise, cid, ncs, graphicstate)  # its width moves the pen
 
 
+# The ligature codes of TeX's text encoding (T1), which its bitmap fonts often leave out of the character map.
+T1_LIGATURES = {27: '\ufb00', 28: '\ufb01', 29: '\ufb02', 30: '\ufb03', 31: '\ufb04'}
+
+
+def bitmap_letter(font, cid):
+    """A Type 3 font's code that its character map gives as a control character or not at all: the letter its
+    encoding names, or the ligature TeX puts on that code; '' for anything else."""
+    letter = getattr(font, 'cid2unicode', {}).get(cid, '')
+    if len(letter) == 1 and letter.isascii() and letter.isalpha():
+        return letter
+    return T1_LIGATURES.get(cid, '')
+
+
 def char_for(recorder, font, cid):
     """What a code of a font stands for, '' when it cannot be told."""
     try:
         text = font.to_unichr(cid)
     except Exception:
         text = ''
+    if type(font).__name__ == 'PDFType3Font' and (not text or text < ' '):
+        return bitmap_letter(font, cid)
     if text and text not in BAD and not text.startswith('(cid'):
         return text
     base = str(getattr(font, 'basefont', '') or '')
@@ -113,5 +128,5 @@ def recovered(page_object, rotated=0):
     for font, x, y, cid in recorder.seen:
         text = char_for(recorder, font, cid)
         if text:
-            found.append((str(getattr(font, 'basefont', '')).split('+')[-1], x + mx, y + my, text))
+            found.append((str(getattr(font, 'basefont', None) or '').split('+')[-1], x + mx, y + my, text))
     return found

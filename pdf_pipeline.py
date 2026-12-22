@@ -858,7 +858,8 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=(), password=
             run_together = any(word.lower() not in text.lower() for word in re.findall(r'[A-Za-z]{25,}', content))
             if (not (nonvisible_metadata or hiding_layers) and pipe_rows >= 6
                     and ((((not tables and not table_found) or detected_rows * 4 <= pipe_rows) and (has_superscript or math_symbols or equation or '(cid:' in content))
-                         or (run_together and pipe_rows >= 2 * detected_rows))):
+                         or (run_together and pipe_rows >= 2 * detected_rows)
+                         or structure.columns_mixed(page, content))):
                 # No independent detector sees a table (or the words ran together), but the first extractor wrote many table rows
                 # around formulas (and sometimes (cid:N) codes for symbols). Use the page's own text in
                 # reading order and keep the first reading beside it.
@@ -870,7 +871,7 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=(), password=
                 if own:  # a block of the first reading that the page's own tables already hold is not kept again
                     held = structure.words(' '.join(c for t in own for row in [t['header'], *t['rows']] for c in row))
                     kept_tables = [k for k in kept_tables if sum((structure.words(k) - held).values()) > .3 * sum(structure.words(k).values())]
-                reasons.append(coded('table', f'first extractor wrote table rows that do not match the page (no table detected, or words run together); text rebuilt in reading order, '
+                reasons.append(coded('table', f'first extractor wrote table rows that do not match the page (no table detected, words run together, or columns mixed); text rebuilt in reading order, '
                                f'first reading saved as {original_name}; verify visually'))
                 if kept_tables:
                     content += ('\n\n[Table rows kept from the first reading: regular rows whose every word is on the page; verify against the page]\n\n'
