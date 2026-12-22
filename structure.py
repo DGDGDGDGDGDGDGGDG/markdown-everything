@@ -2195,6 +2195,20 @@ def group_rows(row, height):
     return rows
 
 
+def open_ends(uprights, left, right, first, last):
+    """(top, bottom) that rules between columns reach beyond the outer horizontal rules; None for an end they do not.
+
+    A table may leave out the rule above its heading or under its last rows. Two or more upright rules must cross
+    the outer rule and end level with each other."""
+    from banded_tables import joined_uprights
+    lines = [u for u in joined_uprights(uprights) if left + 3 < u[0] < right - 3]
+    def level(ends, furthest):
+        near = [end for end in ends if abs(end - furthest(ends)) <= 3] if ends else []
+        return furthest(near) if len(near) >= 2 else None
+    return (level([y0 for _, y0, y1 in lines if y0 < first - 6 and y1 > first + 4], min),
+            level([y1 for _, y0, y1 in lines if y0 < last - 4 and y1 > last + 6], max))
+
+
 def rule_tables(page, placed=None):
     """Tables set between horizontal rules with no vertical lines, whose cells run over several lines.
 
@@ -2232,6 +2246,18 @@ def rule_tables(page, placed=None):
     chars = None
     for run in runs:
         left, right = min(r[0] for r in run), max(r[1] for r in run)
+        # A table with rules between its columns may have none above its heading or under its last rows.
+        above, below = open_ends(uprights, left, right, run[0][2], run[-1][2])
+        # Only a heading or the last rows may stand outside: a longer reach is a table that the horizontal rules
+        # merely head, whose rows the other readers follow.
+        reach = max(run[-1][2] - run[0][2], 60)  # a few rows, where the ruled part is only a double line
+        above = above if above and run[0][2] - above <= reach else None
+        below = below if below and below - run[-1][2] <= reach else None
+        ruled = run
+        if above:
+            run = [(left, right, above), *run]
+        if below:
+            run = [*run, (left, right, below)]
         region = pdfengine.Rect(left - 3, run[0][2], right + 3, run[-1][2])
         inside = [w for w in found if region.contains(centre(w)) and w[3] - w[1] > 2]
         if len(run) == 2:
@@ -2244,7 +2270,14 @@ def rule_tables(page, placed=None):
             continue
         chars = math_chars(page) if chars is None else chars
         try:
-            result += plain_rule_tables(run, found, median(w[3] - w[1] for w in inside), chars)
+            height = median(w[3] - w[1] for w in inside)
+            tables = plain_rule_tables(run, found, height, chars)
+            # The open ends count only when one table then runs from end to end; a part of it is left to the
+            # reader of column rules, as the rules as printed are.
+            if len(run) != len(ruled) and not (len(tables) == 1 and tables[0]['bbox'][1] <= run[0][2]
+                                               and tables[0]['bbox'][3] >= run[-1][2]):
+                tables = plain_rule_tables(ruled, found, height, chars) if len(ruled) >= 3 else []
+            result += tables
         except Exception:  # an optional reader never costs the page
             continue
     for run in runs:
