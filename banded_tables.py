@@ -110,10 +110,11 @@ def ruled_columns(page, placed, upright, flat):
     found = []
     uprights = [u for u in joined_uprights(upright) if u[2] - u[1] > 30]
     used_rules = set()
-    for first in uprights:
+    for first, group in [*stepped_rules(placed, uprights), *((u, None) for u in uprights)]:
         if id(first) in used_rules:
             continue
-        group = [u for u in uprights if abs(u[1] - first[1]) <= 4 and abs(u[2] - first[2]) <= 4]
+        stepped = group is not None
+        group = group or [u for u in uprights if abs(u[1] - first[1]) <= 4 and abs(u[2] - first[2]) <= 4]
         if len(group) < 2 or any(id(u) in used_rules for u in group):
             continue
         used_rules.update(id(u) for u in group)
@@ -152,6 +153,8 @@ def ruled_columns(page, placed, upright, flat):
         inner = edges[1:-1] if len(edges) >= 3 and not (left < edges[0] - 8) else edges
         # the outer rules are the sides of the table; every rule between them parts two columns
         cut = across[0][0] if across else None
+        if stepped:  # the heading is everything above the first dotted row label
+            cut = min(w[1] for w in labels if re.search(r'[.\u2026\ufffd]$', w[4]))
         head = [l for l in lines if cut is not None and l['y'] < cut] or lines[:1]
         body = [l for l in lines if l not in head]
         def one_row(l):
@@ -218,10 +221,30 @@ def ruled_columns(page, placed, upright, flat):
     return found
 
 
+def stepped_rules(placed, uprights):
+    """(first rule, rules) for tables whose column rules end together but start at different heights.
+
+    Under nested headings, the rule between two sub-columns starts lower than the rule between their groups.
+    Such a set is believed only where leader dots run the row labels out to the first rule.
+    """
+    found, taken = [], set()
+    for first in sorted(uprights, key=lambda u: u[1]):
+        if id(first) in taken:
+            continue
+        group = [u for u in uprights if abs(u[2] - first[2]) <= 4 and id(u) not in taken]
+        if len(group) < 4 or max(u[1] for u in group) - min(u[1] for u in group) <= 4:
+            continue
+        if not dotted_labels(placed, min(u[0] for u in group), max(u[1] for u in group), first[2]):
+            continue
+        taken.update(id(u) for u in group)
+        found.append((first, group))
+    return found
+
+
 def dotted_labels(placed, edge, top, bottom):
     """The words of row labels left of a table's first rule, when at least three of them are dotted out to it."""
     left = [w for w, _ in placed if top < (w[1] + w[3]) / 2 < bottom and w[2] <= edge + 2 and w[4].strip()]
-    ends = [w for w in left if edge - w[2] <= 12 and re.search(r'[.\u2026\ufffd]{4,}$', w[4])]
+    ends = [w for w in left if edge - w[2] <= 12 and re.search(r'[.\u2026\ufffd]{4,}$|^\ufffd$', w[4])]
     return left if len(ends) >= 3 else []
 
 
