@@ -3,22 +3,20 @@
 // page's policy, which allows no other site, and a failure could not be reported.
 const PYODIDE = 'https://cdn.jsdelivr.net/pyodide/v314.0.8/full/pyodide.mjs';
 
-const MODULES = [
-  'convert.py', 'office.py', 'sheets.py', 'docx_reader.py', 'pptx_reader.py',
-  'xlsx_reader.py', 'conversion_metadata.py', 'web_convert.py',
-  'flagcodes.py', 'picture_text.py', 'positions.py',
-];
-
 async function start() {
   const { loadPyodide } = await import(PYODIDE);
   const pyodide = await loadPyodide();
   await pyodide.loadPackage(['beautifulsoup4', 'pillow']);
   pyodide.FS.mkdirTree('/app');
   pyodide.FS.mkdirTree('/upload');
-  await Promise.all(MODULES.map(async (name) => {
+  const load = async (name) => {
     const response = await fetch(`py/${name}`);
     if (!response.ok) throw new Error(`Could not load ${name} (HTTP ${response.status})`);
-    pyodide.FS.writeFile(`/app/${name}`, await response.text());
+    return response.text();
+  };
+  // serve.py writes this list when it builds the folder.
+  await Promise.all(JSON.parse(await load('modules.json')).map(async (name) => {
+    pyodide.FS.writeFile(`/app/${name}`, await load(name));
   }));
   pyodide.runPython("import sys; sys.path.insert(0, '/app'); import web_convert");
   return pyodide;
