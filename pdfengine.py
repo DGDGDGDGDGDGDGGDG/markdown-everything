@@ -62,6 +62,11 @@ PI_CODES = {'ð': '(', 'Þ': ')', 'þ': '+', '¼': '='}
 SLASH_FONT = re.compile(r'(?:[A-Z]{6}\+)?AdvTT[0-9a-f]{8}\.I$')
 
 
+# The US government printer's sign font (BGsddV) carries the plus and minus of signed figures on the codes of ∂ and ¥.
+GPO_FONT = re.compile(r'(?:[A-Z]{6}\+)?BGsddV\d*$')
+GPO_CODES = {'∂': '+', '¥': '−'}
+
+
 TRANSPOSE_FONT = re.compile(r'(?:^|\+)(?:CMSY|txsys)', re.IGNORECASE)
 
 
@@ -528,6 +533,8 @@ class Page:
                 value = '\u22a4'  # the transpose sign (\top) stands on the code of ">" in TeX symbol fonts, which have no greater-than
             elif chr(code) in PI_CODES and PI_FONT.match(font[0]):
                 value = PI_CODES[chr(code)]
+            elif chr(code) in GPO_CODES and GPO_FONT.match(font[0]):
+                value = GPO_CODES[chr(code)]
             elif code == 0x3d and SLASH_FONT.match(font[0]):
                 value = '/'
             elif code == 0 and font[0].startswith('CMEX'):
