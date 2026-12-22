@@ -75,6 +75,27 @@ def without_leaders(text):
     return LEADER.sub(' ', text)
 
 
+# A tall bracket drawn in pieces reaches the text as one private-use code per piece (Adobe's Symbol codes, which TeX's
+# large-symbol font also gets). The top piece stands for the bracket and the other pieces add nothing.
+TOPS = {'\uf8eb': '(', '\uf8ee': '[', '\uf8f1': '{', '\uf8f6': ')', '\uf8f9': ']', '\uf8fc': '}',
+        '\uf8e8': '\u00ae', '\uf8e9': '\u00a9', '\uf8ea': '\u2122'}
+PIECE = re.compile('[\uf8e5-\uf8fe]')
+
+
+def whole_brackets(text):
+    """Each bracket built from pieces written once; a line or list entry that held only further pieces goes."""
+    if not PIECE.search(text):
+        return text
+    out = []
+    for line in text.split('\n'):
+        if PIECE.search(line):
+            line = PIECE.sub(lambda m: TOPS.get(m.group(), ''), line)
+            if line.strip() in ('', '-'):
+                continue
+        out.append(line)
+    return '\n'.join(out)
+
+
 def joined_entries(text):
     """A numbered entry (a Roman numeral and two spaces, then a title ending in a bracketed part range) that breaks
     across lines is one line again, whatever lies between: 'I  Office of ... for' / 'Grants (Parts 2' ... '199)'."""

@@ -17,6 +17,7 @@ from markitdown import MarkItDown
 sys.path.insert(0, str(Path(__file__).parent))  # bundled Python does not add this
 import cross_check
 import equation_layout
+import headings
 import outline_digits
 import textlayer
 import figure_text
@@ -260,6 +261,9 @@ def outlined_numbers(page, area):
     return [' '.join(words) for _, _, words in lines]
 
 
+DOT_LEFTOVERS = re.compile(r'(?:\s*\ufffd)+\s*$')  # what is left of a row's dot leader whose dot has no character value
+
+
 def add_figure_text(page, n, output, content, tables, reasons, regions, get_ocr, ligatures=(), pictured_text=None):
     """Append the labels of each drawn figure on the page, rebuilt from the text layer or, if outlined, read by OCR.
 
@@ -275,6 +279,7 @@ def add_figure_text(page, n, output, content, tables, reasons, regions, get_ocr,
             if figure_text.word_count(page, area, areas) >= figure_text.OUTLINED_WORDS:
                 labels = [textlayer.close_ligature_gaps(l, ligatures, base) for l in figure_text.figure_labels(page, area, areas)]
                 numbers = novel_labels(outlined_numbers(page, area), base)
+                labels = [l for l in (DOT_LEFTOVERS.sub('', l) for l in labels) if l]
                 labels = novel_labels(labels, base) + numbers + novel_labels(figure_text.negative_powers(page, area), base) \
                     + novel_labels(figure_text.negative_ticks(page, area), base)
                 if len(labels) >= 2 or numbers:
@@ -574,6 +579,7 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=(), password=
                   f'{document.page_count} MB (--image-format jpg is smaller).')
         outline = document.outline()
         sections = section_paths(outline, document.page_count)
+        page_lines, wide_pages = [], 0  # without bookmarks the section names come from the headings on the pages
         attachments = []
         for attachment_index in range(document.embfile_count()):
             info = document.embfile_info(attachment_index)
@@ -603,6 +609,12 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=(), password=
             ignored_ids = sorted({value for (pn, _), value in ignored.items() if pn == n})
             if page.rotation:  # same appearance, but text positions then read the right way up
                 page.remove_rotation()
+            if not outline:
+                try:
+                    wide_pages += page.rect.width > page.rect.height * 1.2
+                    page_lines.append(headings.lines_of(page))
+                except Exception:  # section names are extra: they never cost the page
+                    page_lines.append([])
             normalized_orientation = False
             shown_size = (page.rect.width, page.rect.height)
             turn_back = None  # maps a box of a page turned here back to the page as it is shown
@@ -1194,6 +1206,7 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=(), password=
                 content = structure.join_hyphenated(content)
             except Exception as exc:  # a tidy-up step never costs the page: keep the text with its line-end hyphens
                 reasons.append(coded('other', f'Could not rejoin hyphenated line ends: {exc}'))
+            content = textlayer.whole_brackets(content)
             markdown.append(f'## Page {n}\n\n{content}')
             if tables and not table_found:
                 reasons.append(coded('table', 'table detected; verify structure and values'))
@@ -1201,7 +1214,7 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=(), password=
             words_only, columns = structure.page_text(page, tables)
             if nonvisible_metadata or hiding_layers:
                 words_only = text
-            words_only = empty_set(words_only)
+            words_only = textlayer.whole_brackets(empty_set(words_only))
             if any(t['covered'] for t in tables):
                 reasons.append(coded('table', 'a pop-up box overlaps the table; verify which words belong to it'))
             if structure.number_table(page):
@@ -1217,6 +1230,7 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=(), password=
             notes += ['Monospaced source text (verify spacing):\n' + block for block in source_blocks]
             notes += [f'Review policy: explicitly ignored reviewed margin-image candidate {identifier}'
                       for identifier in ignored_ids]
+            notes = [note for note in map(textlayer.whole_brackets, notes) if note]
             page_record = structure.record(n, words_only, tables, reasons, notes,
                                            ocr_found, f'## Page {n}\n\n{content}', extra)
             page_record['ignored_decorations'] = ignored_ids
@@ -1232,6 +1246,9 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=(), password=
             except Exception as exc:  # positions are an extra: the page itself is never lost for them
                 page_record.update(lines=[], table_row_boxes={})
                 print(f'Page {n}: could not place the lines on the page: {exc}', file=sys.stderr)
+            for table in page_record['tables']:
+                table['header'], *table['rows'] = [[textlayer.whole_brackets(cell) if cell else cell for cell in row]
+                                                   for row in [table['header'], *table['rows']]]
             if page_images == 'all':
                 image_name = page_picture()
             if link_pages and image_name:  # in the Markdown file only; page records stay plain text
@@ -1245,6 +1262,14 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=(), password=
             records.append({**extras, 'page': n, 'reasons': reasons, 'flags': page_record['flags'],
                             'flag_details': page_record['flag_details'], 'section': section, 'sections': sections[n - 1], 'image': image_name, 'regions': regions, 'table_alternative': table_alternative, 'reading_order_alternative': reading_order_alternative, 'error': extraction_error,
                             'ignored_decorations': ignored_ids})
+    section_source = 'bookmarks' if outline else None
+    found = [] if outline else headings.outline(page_lines, slides=wide_pages * 2 > len(page_lines))
+    if found:
+        section_source = 'headings'
+        sections = section_paths(found, len(page_lines))
+        for entry in records + structured:
+            paths = sections[entry['page'] - 1]
+            entry.update(section=paths[-1] if paths else [], sections=paths)
     # One entry per page, so page text is never split apart by searching for headings.
     (output / 'pages.json').write_text(json.dumps(structured), encoding='utf-8')
     if outline:
@@ -1252,6 +1277,7 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=(), password=
     (output / 'extracted.md').write_text('\n\n'.join(markdown), encoding='utf-8')
     (output / 'report.json').write_text(json.dumps({'source': str(source), 'pages': records,
                                                    'outline': [{'level': level, 'title': title, 'page': index + 1} for level, title, index in outline],
+                                                   'section_source': section_source,
                                                    'decorations': candidates, 'warning': 'Heuristics cannot guarantee completeness; visual content can be missed.'}, indent=2), encoding='utf-8')
     conversion_metadata.write_metadata(output, source, 'pdf', 'extracted.md', 'pages')
     if unread_pages:
