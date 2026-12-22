@@ -1187,6 +1187,8 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=(), password=
                     reasons.append(coded('diagram', 'arrows between diagram boxes read from the drawing; verify against the page'))
             if unread_pictures and picture_text.UNREAD_REASON not in reasons:
                 reasons.append(picture_text.UNREAD_REASON)
+            if not tables:
+                content = structure.unjustify_tables(content)
             content = structure.drop_pie_ocr_lines(structure.drop_empty_tables(content))
             for table in tables:
                 native_table = native_table_markdown(table)

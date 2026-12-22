@@ -1755,6 +1755,22 @@ def wrapped_item_labels(content, page):
     return '\n'.join(lines)
 
 
+FUNCTION_WORDS = frozenset('a an and are as at be been by for from in is it its of on or shall such that the this to was were which with'.split())
+
+
+def justified_prose(rows):
+    """True when the filled cells of a table's rows read as running text: many cells to a row, each a word or two,
+    hardly a bare figure among them, and the small words of English sentences all through."""
+    cells = [c for row in rows for c in row]
+    if len(rows) < 2 or len(cells) < 4 * len(rows):
+        return False
+    words = [w for c in cells for w in c.split()]
+    bare = sum(bool(re.fullmatch(r'[$(]?[-+\u2013\u2212]?[\d,.]+[%)]?', c)) for c in cells)
+    small = sum(w.strip('.,;:()\u2018\u2019\u201c\u201d').lower() in FUNCTION_WORDS for w in words)
+    return (sorted(len(c.split()) for c in cells)[len(cells) // 2] <= 2 and bare <= .15 * len(cells)
+            and small >= .18 * len(words))
+
+
 def tidy_tables(content, page, tables):
     """Repair three table mistakes in the first extractor's Markdown, moving words but never changing them.
 
@@ -2218,6 +2234,12 @@ def rule_tables(page, placed=None):
         left, right = min(r[0] for r in run), max(r[1] for r in run)
         region = pdfengine.Rect(left - 3, run[0][2], right + 3, run[-1][2])
         inside = [w for w in found if region.contains(centre(w)) and w[3] - w[1] > 2]
+        if len(run) == 2:
+            # booktabs whose middle rule runs under the value columns only (the label column has no sub-heading)
+            part = [b for b in drawn_bars(page) if run[0][2] + 3 < b[2] < run[1][2] - 3 and left - 3 <= b[0] and b[1] <= right + 3
+                    and b[1] - b[0] >= .4 * (right - left) and abs(b[1] - right) <= 12]
+            if len(part) == 1:
+                run = [run[0], part[0], run[1]]
         if len(run) < 3 or len(inside) < 8:
             continue
         chars = math_chars(page) if chars is None else chars
@@ -2904,6 +2926,10 @@ def figure_rows(found):
                for row in visual_rows(found))
 
 
+LEADER_WORD = re.compile(r'[.\u2026\u00b7]{4,}')
+FIGURE_CELL = re.compile(r'[-+\u2013\u2212]?[\[(]?\d[\d,.]*[)\]]?')
+
+
 def same_baseline_lines(lines, scripts_apart=False):
     """Join PDF lines that are one printed line: a style change (bold run, italic run) can start a new PDF line
     in the middle of a printed line, which reading by columns would then take for a column of its own.
@@ -2944,8 +2970,19 @@ def same_baseline_lines(lines, scripts_apart=False):
                     in_column = bool(re.fullmatch(r'[\u2013\u2212-]?[\[(]?\d[\d,.]*[)\]]?', b[4])) and sum(
                         abs(w[0] - b[0]) < 1.5 and abs(w[1] - b[1]) > height / 2 and bool(re.fullmatch(r'[\u2013\u2212-]?[\[(]?\d[\d,.]*[)\]]?', w[4]))
                         for w in every) >= 2
+                    # (a signed figure ends where the other figures of its column end)
+                    in_column = in_column or b[4][:1] in '+-\u2013\u2212' and bool(FIGURE_CELL.fullmatch(b[4])) and sum(
+                        abs(w[2] - b[2]) < 1.5 and abs(w[1] - b[1]) > height / 2 and bool(FIGURE_CELL.fullmatch(w[4]))
+                        for w in every) >= 2
                     if margin is None or a[2] < margin - 1.5 * height or gap <= .6 * height or in_column:
                         parent[root(owner[tuple(b[:4])])] = root(owner[tuple(a[:4])])
+                continue
+            if height < gap <= 12 * height and FIGURE_CELL.fullmatch(a[4]) and FIGURE_CELL.fullmatch(b[4]) \
+                    and any(w[2] <= a[0] and LEADER_WORD.fullmatch(w[4]) for w in row) \
+                    and sum(abs(w[2] - b[2]) < 1.5 and abs(w[1] - b[1]) > height / 2 and bool(FIGURE_CELL.fullmatch(w[4]))
+                            for w in every) >= 2:
+                # a further column of figures in a table whose labels run on by dotted leaders (a change column)
+                parent[root(owner[tuple(b[:4])])] = root(owner[tuple(a[:4])])
                 continue
             if gap > 2.3 * height or gap < -1:
                 continue
@@ -4160,14 +4197,42 @@ def chart_labels(page, tables=()):
     return result
 
 
+def unjustify_tables(content):
+    """A fully justified paragraph whose wide word spaces were taken for column gaps comes out as a table: write each
+    of its rows as one line again."""
+    out, block = [], []
+    for line in content.split('\n') + [None]:
+        if line is not None and line.lstrip().startswith('|'):
+            block.append(line)
+            continue
+        if block:
+            rule = [bool(re.fullmatch(r'\s*\|(\s*:?-+:?\s*\|)+\s*', b)) for b in block]
+            rows = [[c.strip() for c in re.split(r'(?<!\\)\|', b.strip().strip('|')) if c.strip()]
+                    for b, r in zip(block, rule) if not r]
+            out.extend([' '.join(row) for row in rows if row] if any(rule) and justified_prose(rows) else block)
+            block = []
+        if line is not None:
+            out.append(line)
+    return '\n'.join(out)
+
+
 def drop_empty_tables(content):
-    """Markdown tables that hold only a heading row (no data row) are removed: they say nothing the page text lacks."""
+    """Markdown tables that hold only a heading row (no data row) are not tables. The row is removed when its words
+    stand elsewhere on the page too, and written as a plain line when they do not (the first line of a paragraph
+    that the first reader took for a table's heading)."""
     lines = content.split('\n')
     out, i = [], 0
+    bare = lambda i: (i + 1 < len(lines) and lines[i].lstrip().startswith('|')
+                      and re.fullmatch(r'\s*\|(\s*:?-{3,}:?\s*\|)+\s*', lines[i + 1])
+                      and not (i + 2 < len(lines) and lines[i + 2].lstrip().startswith('|')))
+    elsewhere = None
     while i < len(lines):
-        if (i + 1 < len(lines) and lines[i].lstrip().startswith('|')
-                and re.fullmatch(r'\s*\|(\s*:?-{3,}:?\s*\|)+\s*', lines[i + 1])
-                and not (i + 2 < len(lines) and lines[i + 2].lstrip().startswith('|'))):
+        if bare(i):
+            if elsewhere is None:
+                elsewhere = words('\n'.join(line for line in lines if not line.lstrip().startswith('|')))
+            heading = ' '.join(c.strip() for c in re.split(r'(?<!\\)\|', lines[i].strip().strip('|')) if c.strip())
+            if words(heading) - elsewhere:
+                out.append(heading)
             i += 2
             while out and out[-1] == '' and i < len(lines) and lines[i] == '':
                 i += 1
