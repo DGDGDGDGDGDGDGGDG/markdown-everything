@@ -9,6 +9,7 @@ the command. The server only hands out files; it has no way to receive one.
 import argparse
 import functools
 import http.server
+import json
 import shutil
 from pathlib import Path
 
@@ -16,6 +17,8 @@ WEB = Path(__file__).resolve().parent
 ROOT = WEB.parent
 DIST = WEB / 'dist'
 PAGE = ('index.html', 'style.css', 'app.js', 'worker.js')
+# The only list of what the page loads; the worker reads it from the built folder.
+# tests/web_checks.py fails when one of these imports a module that is not accounted for.
 MODULES = ('convert.py', 'office.py', 'sheets.py', 'docx_reader.py', 'pptx_reader.py',
            'xlsx_reader.py', 'conversion_metadata.py',
            'flagcodes.py', 'picture_text.py', 'positions.py')
@@ -34,6 +37,8 @@ def build():
     for name in MODULES:
         shutil.copy2(ROOT / name, DIST / 'py' / name)
     shutil.copy2(WEB / 'web_convert.py', DIST / 'py' / 'web_convert.py')
+    names = [*MODULES, 'web_convert.py']
+    (DIST / 'py' / 'modules.json').write_text(json.dumps(names), encoding='utf-8')
     return DIST
 
 

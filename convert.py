@@ -11,7 +11,6 @@ from urllib.parse import quote
 
 PIPELINE = Path(__file__).with_name('pdf_pipeline.py')
 sys.path.insert(0, str(PIPELINE.parent))  # bundled Python does not add this
-import pdfengine
 from flagcodes import coded
 LEGACY_WORD = ('.doc', '.odt', '.rtf')  # read as .docx copies made by LibreOffice
 STRUCTURED = ('.docx', *LEGACY_WORD, '.pptx', '.ppt', '.xlsx', '.xlsm', '.xls', '.csv', '.tsv')
@@ -43,6 +42,7 @@ def new_folder(source):
 
 
 def convert_pdf(source, ocr_pages=(), password=None, pictures=None):
+    import pdfengine  # the PDF reader, which the browser page does without
     folder = new_folder(source)
     try:
         from pdf_pipeline import extract_pdf
@@ -399,6 +399,7 @@ def main(argv=None):
     sys.stdout.reconfigure(errors='replace')
     parser = argparse.ArgumentParser(description='Convert files to Markdown beside their originals.')
     parser.add_argument('files', nargs='*', help='one or more source files')
+    import pdfengine
     import vlm
     parser.add_argument('--ocr-pages', nargs='+', default=[], metavar='PAGES',
                         help='also run local OCR on these whole PDF pages, flagged or not (3 8-12, or all)')
