@@ -13,11 +13,14 @@ NAMED = {'abstract', 'introduction', 'background', 'related work', 'methods', 'm
          'discussion', 'conclusion', 'conclusions', 'references', 'bibliography', 'acknowledgments',
          'acknowledgements', 'appendix', 'contents', 'summary', 'preface', 'foreword'}
 CAPTION = re.compile(r'(?:figure|fig\.|table|algorithm|listing|chart|box|source|note)\b', re.IGNORECASE)
+BOLD = r'bold|medi|black|heavy|CMBX|SFBX|CMBSY|CMMIB|txb|rtxb'
+NUMBER_ALONE = re.compile(r'(?:\d{1,2}(?:\.\d{1,2}){0,3}|[IVX]{1,5}|[A-H])\.?')
 MOST_PER_PAGE = 6  # a document with more on average is read wrongly: large type that is not headings
 
 
 def lines_of(page):
-    """[(text, size, bold, y as a share of the page height, block number)] for the upright lines, pieces on one baseline joined."""
+    """[(text, size, bold, y as a share of the page height, block number, italic)] for the upright lines, pieces on one
+    baseline joined."""
     pieces = []
     for block in page.get_text('dict')['blocks']:
         for line in block.get('lines', ()):
@@ -26,30 +29,61 @@ def lines_of(page):
                 continue
             letters = sum(len(s['text'].strip()) for s in spans)
             bold = sum(len(s['text'].strip()) for s in spans
-                       if s['flags'] & 16 or re.search(r'bold|medi|black|heavy|CMBX|SFBX', s['font'], re.IGNORECASE))
+                       if s['flags'] & 16 or re.search(BOLD, s['font'], re.IGNORECASE))
+            italic = sum(len(s['text'].strip()) for s in spans if s['flags'] & 2)
             # the largest letters, as small capitals set most of a heading smaller than its first letters
             size = max((s['size'] for s in spans if any(c.isalnum() for c in s['text'])), default=spans[0]['size'])
             pieces.append([line['bbox'], ' '.join(''.join(s['text'] for s in line['spans']).split()),
-                           size, bold > letters * .8, block['number']])
+                           size, bold > letters * .8, block['number'], italic > letters * .8])
     joined = []
-    for box, text, size, bold, number in pieces:
+    for box, text, size, bold, number, italic in pieces:
         last = joined[-1] if joined else None
-        # a section number set apart from its title reaches the page as two pieces of one baseline
-        if last and abs(last[0][3] - box[3]) < 2 and 0 <= box[0] - last[0][2] < 3 * size and len(last[1]) <= 12:
+        # a section number set apart from its title reaches the page as two pieces of one baseline, and so do the
+        # words of a justified bold heading
+        if last and abs(last[0][3] - box[3]) < 2 and 0 <= box[0] - last[0][2] < (
+                4 if NUMBER_ALONE.fullmatch(last[1]) else 3) * size and (
+                len(last[1]) <= 12 or bold and last[3] and last[4] == number and NUMBERED.match(last[1])
+                and box[0] - last[0][2] < 1.5 * size):
             joined[-1] = [(last[0][0], min(last[0][1], box[1]), box[2], max(last[0][3], box[3])),
-                          f'{last[1]} {text}', size, bold, number]
+                          f'{last[1]} {text}', size, bold, number, italic]
         else:
-            joined.append([box, text, size, bold, number])
+            joined.append([box, text, size, bold, number, italic])
     height = page.rect.height or 1
-    return [(text, round(size * 2) / 2, bold, box[1] / height, number) for box, text, size, bold, number in joined]
+    return [(text, round(size * 2) / 2, bold, box[1] / height, number, italic)
+            for box, text, size, bold, number, italic in joined]
 
 
-def _title_like(text):
+def _title_like(text, numbered_bold=False):
+    """numbered_bold: a bold line that starts with a section number may hold the signs of a formula (H → ZZ, A > 0)."""
     words = text.split()
     letters = sum(c.isalpha() for c in text)
     return (3 <= len(text) <= 90 and len(words) <= 12 and letters >= 3
-            and letters >= .6 * len(text.replace(' ', '')) and not text.endswith((',', ';', ':', '.', '-'))
-            and not CAPTION.match(text) and not re.search(r'[=<>@|\ufffd]|https?:|\.{4}| {0}\d{4}$', text))
+            and letters >= (.4 if numbered_bold else .6) * len(text.replace(' ', ''))
+            and not text.endswith((',', ';', ':', '.', '-')) and not CAPTION.match(text)
+            and not re.search(r'[=@|\ufffd]|https?:|\.{4}| {0}\d{4}$' if numbered_bold else
+                              r'[=<>@|\ufffd]|https?:|\.{4}| {0}\d{4}$', text))
+
+
+def _unwrapped(lines):
+    """The lines of one page with each numbered bold heading that runs over two or three lines made one line."""
+    result, index = [], 0
+    while index < len(lines):
+        text, size, bold, y, block, *style = lines[index]
+        index += 1
+        if bold and NUMBERED.match(text):
+            for _ in range(2):
+                if index >= len(lines) or lines[index][1:3] != (size, bold) or lines[index][4] != block \
+                        or NUMBERED.match(lines[index][0]) or len(text) > 90:
+                    break
+                more = lines[index][0]
+                if text.endswith('-'):  # "Net-" then "works" is one word; "Batch-" then "Normalized" keeps its hyphen
+                    text = (text[:-1] if more[:1].islower() else text) + more
+                else:
+                    text = f'{text} {more}'
+                index += 1
+                text = text.rstrip('.')  # a full stop closes some wrapped headings
+        result.append((text, size, bold, y, block, *style))
+    return result
 
 
 def _plain(title):
@@ -61,7 +95,7 @@ def slide_outline(pages, body, repeated):
     there (a title slide, a part divider) its plainly larger line. A title no larger than the text still counts."""
     result = []
     for index, lines in enumerate(pages):
-        fits = [(text.rstrip(':'), size, y, block) for text, size, _, y, block in lines
+        fits = [(text.rstrip(':'), size, y, block) for text, size, _, y, block, *_ in lines
                 if .01 < y < .9 and size >= body - .25 and _title_like(text.rstrip(':')) and not repeated(text)]
         top = [f for f in fits if f[2] < .2] or [f for f in fits if f[1] >= body * 1.15]
         if not top:
@@ -98,11 +132,14 @@ def outline(pages, slides=False):
         return slide_outline(pages, body, repeated)
     found = []  # (page index, block, number, title, size)
     for index, lines in enumerate(pages):
-        for text, size, bold, y, block in lines:
+        for text, size, bold, y, block, *style in _unwrapped(lines):
             number = NUMBERED.match(text)
             number = number.group().rstrip('.:') if number else ''
+            # an italic line numbered in two or more parts ("4.1. Event selection") is a lower heading
+            italic = bool(style and style[0]) and '.' in number
             # a few styles set bold numbered headings a point smaller than the text
-            if not .04 < y < .93 or size < body - (1.25 if number and bold else .25) or not _title_like(text):
+            if not .04 < y < .93 or size < body - (1.25 if number and bold else .25) \
+                    or not _title_like(text, bool(number and bold)):
                 continue
             key = re.sub(r'\d+', '', text).strip().lower()
             if repeated(text) and not NUMBERED.match(text):
@@ -114,7 +151,7 @@ def outline(pages, slides=False):
                 continue
             # capitals mark a heading set at body size: "III. FIELD EQUATIONS", "3.1 VISION TRANSFORMER"
             capitals = text.upper() == text and ('.' in number or number != '' and set(number) <= set('IVX'))
-            if not (large or number and (bold or size >= body * 1.05) or capitals or bold and key in NAMED):
+            if not (large or number and (bold or italic or size >= body * 1.05) or capitals or bold and key in NAMED):
                 continue
             found.append((index, block, number, text, size))
     # a contents page lists the headings that follow it: the later one is the section
