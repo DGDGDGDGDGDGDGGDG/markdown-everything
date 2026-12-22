@@ -29,6 +29,7 @@ M = '{http://schemas.openxmlformats.org/officeDocument/2006/math}'
 MC = '{http://schemas.openxmlformats.org/markup-compatibility/2006}'
 A14 = '{http://schemas.microsoft.com/office/drawing/2010/main}'
 PKG = '{http://schemas.openxmlformats.org/package/2006/relationships}'
+P14 = '{http://schemas.microsoft.com/office/powerpoint/2010/main}'
 
 TABLE = 'http://schemas.openxmlformats.org/drawingml/2006/table'
 CHART = 'http://schemas.openxmlformats.org/drawingml/2006/chart'
@@ -658,6 +659,8 @@ class Deck:
             raise ValueError('This PowerPoint file uses a form this reader does not read (such as Strict Open XML).')
         self.default_style = presentation.find(P + 'defaultTextStyle')
         rels = package.rels(main)
+        sections = {item.get('id'): section.get('name', '') for section in presentation.iter(P14 + 'section')
+                    for item in section.iter(P14 + 'sldId')}
         self.slides, self.missing = [], []
         for item in presentation.iter(P + 'sldId'):
             rel = rels.get(item.get(R + 'id'))
@@ -665,6 +668,7 @@ class Deck:
                 self.missing.append(item.get(R + 'id'))
                 continue
             self.slides.append(Slide(self, len(self.slides) + 1, rel.target))
+            self.slides[-1].section = sections.get(item.get('id'), '')
 
     def read(self, part):
         return self.package.data(part)

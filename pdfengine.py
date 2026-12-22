@@ -146,6 +146,26 @@ class Document:
             return 'Encrypt' not in type(exc).__name__ and 'Password' not in type(exc).__name__
         return False
 
+    def outline(self, limit=2000):
+        """[(level, title, page index)] from the bookmarks; [] when there are none or they cannot be read.
+
+        Entries with no title or no page in this document are left out, and at most `limit` are kept."""
+        found = []
+        if self.pdf is None:
+            return found
+        try:
+            for item in self.pdf.get_toc():
+                target = item.get_dest()
+                index = target.get_index() if target is not None else None
+                title = ' '.join(item.get_title().split())
+                if title and index is not None and 0 <= index < len(self.pdf):
+                    found.append((item.level, title, index))
+                    if len(found) >= limit:
+                        break
+        except Exception:  # damaged bookmarks must not lose the document
+            return []
+        return found
+
     # -- catalogue ---------------------------------------------------------------------------------------
     @property
     def catalog(self):

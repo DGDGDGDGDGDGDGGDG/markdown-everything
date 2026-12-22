@@ -460,6 +460,23 @@ def sharper_reading(engine, page, path):
     return ocr_prepare.scaled(result, 1.5 / scale), turned
 
 
+def section_paths(outline, pages):
+    """For each page, the titles of the bookmarks in force on it, outermost first ([] before the first one)."""
+    starts, stack, paths = {}, [], []
+    for level, title, index in outline:
+        starts.setdefault(index, []).append((level, title))
+    for index in range(pages):
+        for level, title in starts.get(index, []):
+            stack = [entry for entry in stack if entry[0] < level] + [(level, title)]
+        paths.append([title for _, title in stack])
+    return paths
+
+
+def contents_block(outline):
+    """The bookmarks as a nested list with page numbers."""
+    return '## Contents\n\n' + '\n'.join(f"{'  ' * level}- {title} (page {index + 1})" for level, title, index in outline)
+
+
 def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=()):
     """Extract a PDF and write the existing page-review files; return page records.
 
@@ -502,6 +519,8 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=()):
             raise ValueError('PDF is damaged and required structural repair; conversion refused because pages or content may be missing.')
         if not document.page_count:
             raise ValueError('PDF contains no pages.')
+        outline = document.outline()
+        sections = section_paths(outline, document.page_count)
         attachments = []
         for attachment_index in range(document.embfile_count()):
             info = document.embfile_info(attachment_index)
@@ -1084,14 +1103,19 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=()):
             page_record = structure.record(n, words_only, tables, reasons, notes,
                                            ocr_found, f'## Page {n}\n\n{content}', extra)
             page_record['ignored_decorations'] = ignored_ids
+            page_record['section'] = sections[n - 1]
             structured.append(page_record)
             records.append({'page': n, 'reasons': reasons, 'flags': page_record['flags'],
-                            'flag_details': page_record['flag_details'], 'image': image_name, 'regions': regions, 'table_alternative': table_alternative, 'reading_order_alternative': reading_order_alternative, 'error': extraction_error,
+                            'flag_details': page_record['flag_details'], 'section': sections[n - 1], 'image': image_name, 'regions': regions, 'table_alternative': table_alternative, 'reading_order_alternative': reading_order_alternative, 'error': extraction_error,
                             'ignored_decorations': ignored_ids})
     # One entry per page, so page text is never split apart by searching for headings.
     (output / 'pages.json').write_text(json.dumps(structured), encoding='utf-8')
+    if outline:
+        markdown.insert(0, contents_block(outline))
     (output / 'extracted.md').write_text('\n\n'.join(markdown), encoding='utf-8')
-    (output / 'report.json').write_text(json.dumps({'source': str(source), 'pages': records, 'decorations': candidates, 'warning': 'Heuristics cannot guarantee completeness; visual content can be missed.'}, indent=2), encoding='utf-8')
+    (output / 'report.json').write_text(json.dumps({'source': str(source), 'pages': records,
+                                                   'outline': [{'level': level, 'title': title, 'page': index + 1} for level, title, index in outline],
+                                                   'decorations': candidates, 'warning': 'Heuristics cannot guarantee completeness; visual content can be missed.'}, indent=2), encoding='utf-8')
     conversion_metadata.write_metadata(output, source, 'pdf', 'extracted.md', 'pages')
     if unread_pages:
         print(f'{len(unread_pages)} page(s) have scans or pictures that were not read: {MISSING}.')
