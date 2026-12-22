@@ -65,15 +65,18 @@ def _shifted(grid, dy, dx):
     return out
 
 
-def _overlap(a, b):
-    """Shared ink over all ink (0 to 1) when the two pictures lie best against each other, give or take a cell."""
-    best = 0.
+def _closest(grids, pictures):
+    """Shared ink over all ink (0 to 1) of every grid with every picture, each pair lying best against each other,
+    give or take a cell. Counting shared cells is a matrix product, so hundreds of letters are compared at once."""
+    lost = np.stack(grids).reshape(len(grids), -1).astype(np.float32)
+    ink = lost.sum(1)[:, None]
+    best = np.zeros((len(grids), len(pictures)))
     for dy in (-1, 0, 1):
         for dx in (-1, 0, 1):
-            both = np.logical_and(a, _shifted(b, dy, dx)).sum()
-            either = np.logical_or(a, _shifted(b, dy, dx)).sum()
-            if either:
-                best = max(best, both / either)
+            held = np.stack([_shifted(p, dy, dx) for p in pictures]).reshape(len(pictures), -1).astype(np.float32)
+            both = lost @ held.T
+            # whole counts, divided in double precision: the same scores as comparing one pair at a time
+            np.maximum(best, both.astype(np.float64) / np.maximum(ink + held.sum(1) - both, 1), out=best)
     return best
 
 
@@ -92,7 +95,7 @@ def recognise(image, lost, known):
     pictures = [(key[0], grid) for key, grids in held.items() for grid in grids]
     if not pictures:
         return {}
-    clusters = []  # (grid, [chars])
+    clusters = []  # (grid, [chars], font)
     named = {}
     for char in lost:
         grid = _grid(image, char, widths.get(id(char), LAST_WIDTH * char.size))
@@ -103,12 +106,21 @@ def recognise(image, lost, known):
                 named[id(char)] = ' '
             continue
         clusters.append([grid, [char], char.font])
+    if not clusters:
+        return _without_leaders(named, lost + known)
+    letters = sorted({letter for letter, _ in pictures}, key=[letter for letter, _ in pictures].index)
+    columns = [[i for i, (held_letter, _) in enumerate(pictures) if held_letter == letter] for letter in letters]
+    # the same shape drawn many times is compared once
+    distinct = {}
+    for grid, _, _ in clusters:
+        distinct.setdefault(grid.tobytes(), grid)
+    rows = {key: row for row, key in enumerate(distinct)}
+    grids = list(distinct.values())
+    best = np.concatenate([_closest(grids[i:i + 512], [picture for _, picture in pictures])
+                           for i in range(0, len(grids), 512)])
+    by_letter = np.stack([best[:, c].max(1) for c in columns], 1)
     for grid, chars, _ in clusters:
-        scores = {}
-        for letter, picture in pictures:
-            score = _overlap(grid, picture)
-            if score > scores.get(letter, 0):
-                scores[letter] = score
+        scores = {letter: float(score) for letter, score in zip(letters, by_letter[rows[grid.tobytes()]]) if score > 0}
         ranked = sorted(scores.items(), key=lambda item: -item[1])
         if not ranked or ranked[0][1] < MINIMUM_OVERLAP:
             continue
