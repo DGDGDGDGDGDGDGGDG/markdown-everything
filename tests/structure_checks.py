@@ -51,11 +51,11 @@ order = pdf[0]['text']
 positions = [order.find(w) for w in ('Prioritising', 'Must', 'mustsecond', 'Should', 'shouldsecond', 'Could', 'Wont', 'wontsecond')]
 checks = {
     'four columns read one at a time': positions == sorted(positions) and -1 not in positions and 'order' in pdf[0]['flags'],
-    'table header and rows': pdf[1]['tables'] == [{'header': ['State', 'Action'], 'rows': [['HighTemp', 'Alert'], ['Normal', 'Log']]}],
+    'table header and rows': pdf[1]['tables'] == [{'id': 'p2-t1', 'header': ['State', 'Action'], 'rows': [['HighTemp', 'Alert'], ['Normal', 'Log']]}],
     'table flag code': 'table' in pdf[1]['flags'],
     'colour note kept out of text': 'colour' not in pdf[2]['text'] and any('redword' in n for n in pdf[2]['notes']),
     'markdown field matches extracted.md': all(p['markdown'].strip() in (tmp / 'a/extracted.md').read_text(encoding='utf-8') for p in pdf),
-    'slide record': slides[0]['tables'] == [{'header': ['H1', 'H2'], 'rows': [['V1', 'V2']]}] and 'SlideTitle' in slides[0]['text']
+    'slide record': slides[0]['tables'] == [{'id': 'p1-t1', 'header': ['H1', 'H2'], 'rows': [['V1', 'V2']]}] and 'SlideTitle' in slides[0]['text']
                     and 'SpokenNote' not in slides[0]['text'] and 'speaker notes: SpokenNote' in slides[0]['notes'],
     'slide PDF copy': (tmp / 'd/d.pdf').exists(),
 }
@@ -113,7 +113,7 @@ again = numbered('NEWVALUE', tmp / 'n')
 copy = pymupdf.open(tmp / 'n/n.pdf')
 moved = again[2]['text']
 checks.update({
-    'pop-up words kept out of cells': hard[0]['tables'] == [{'header': ['Field', 'Value'], 'rows': [['Name', 'Order'], ['Actor', 'Buyer']]}]
+    'pop-up words kept out of cells': hard[0]['tables'] == [{'id': 'p1-t1', 'header': ['Field', 'Value'], 'rows': [['Name', 'Order'], ['Actor', 'Buyer']]}]
                                       and 'Popup' in hard[0]['text'] and 'Footer words' in hard[0]['text'],
     'rotated page reads top down': 0 <= hard[1]['text'].find('Heading') < hard[1]['text'].find('Body'),
     'side by side figure tables stay apart': '0 .1 .2 .3 .4\n1 .1' in hard[2]['text'],
