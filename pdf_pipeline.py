@@ -498,13 +498,15 @@ def contents_block(outline):
     return '## Contents\n\n' + '\n'.join(f"{'  ' * level}- {title} (page {index + 1})" for level, title, index in outline)
 
 
-def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=()):
+def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=(), password=None):
     """Extract a PDF and write the existing page-review files; return page records.
 
     Paths are accepted as strings or Path objects. Reviewed decoration IDs apply only
     to this invocation; unknown IDs raise ValueError. No model review is performed.
     ocr_pages (numbers, ranges such as "8-12" or "all") also runs local OCR on those whole
     pages, flagged or not; an invalid page raises ValueError.
+    password opens a protected PDF; a missing or wrong one raises pdfengine.PasswordError.
+    It is never written to the output folder.
     The extraction summary is printed just as it is for the command-line workflow.
     """
     source, output = Path(source), Path(output)
@@ -537,13 +539,16 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=()):
         threshold = float(os.environ.get('MARKDOWN_OCR_CONFIDENCE', LOW_CONFIDENCE))
     except ValueError:
         raise ValueError('MARKDOWN_OCR_CONFIDENCE must be a number between 0 and 1') from None
-    with pdfengine.open(source) as document, tempfile.TemporaryDirectory() as tmp:
+    with pdfengine.open(source, password=password) as document, tempfile.TemporaryDirectory() as tmp:
         if document.needs_pass:
-            raise ValueError('PDF is password protected; supply an unlocked copy.')
+            raise pdfengine.PasswordError(pdfengine.PASSWORD_WRONG if document.wrong_password
+                                          else pdfengine.PASSWORD_NEEDED)
         if document.is_repaired:
             raise ValueError('PDF is damaged and required structural repair; conversion refused because pages or content may be missing.')
         if not document.page_count:
             raise ValueError('PDF contains no pages.')
+        if document.restricted:
+            print('This PDF restricts printing or copying but needs no password; converted as usual.')
         outline = document.outline()
         sections = section_paths(outline, document.page_count)
         attachments = []
@@ -1178,11 +1183,15 @@ def main(argv=None):
     parser.add_argument('--ignore-decoration', action='append', default=[], metavar='ID',
                         help='skip a reviewed repeated margin-image candidate (repeat for multiple IDs)')
     add_ocr_option(parser)
+    pdfengine.add_password_option(parser)
     vlm.add_options(parser)
     args = parser.parse_args(argv)
     vlm.check_options(parser, args)
+    password = pdfengine.password_from_env(parser, args.password_env)
     try:
-        extract_pdf(args.pdf, args.output, ignore_decoration=args.ignore_decoration, ocr_pages=args.ocr_pages)
+        pdfengine.with_password_prompt(
+            lambda given: extract_pdf(args.pdf, args.output, ignore_decoration=args.ignore_decoration,
+                                      ocr_pages=args.ocr_pages, password=given), password, args.pdf.name)
     except (ValueError, RuntimeError, pdfengine.FileDataError, pdfengine.EmptyFileError) as exc:
         if str(exc).startswith(('unknown decoration ID(s) for this PDF:', 'Invalid page or range')):
             parser.error(str(exc))

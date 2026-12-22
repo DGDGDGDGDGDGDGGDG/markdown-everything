@@ -5,8 +5,11 @@ document catalogue (annotations, form fields, links, layers); pdfplumber's line-
 finds tables. All positions are in page space: the page as displayed, origin top left, y downwards.
 """
 import ctypes
+import getpass
 import math
+import os
 import re
+import sys
 import unicodedata
 from pathlib import Path
 from types import SimpleNamespace
@@ -88,11 +91,11 @@ def _standard_name(name):
     return f'Times-{style}' if style else 'Times-Roman'
 
 
-def open(source=None, *args, stream=None, **kwargs):  # noqa: A001 - callers write pdfengine.open(path)
+def open(source=None, *args, stream=None, password=None, **kwargs):  # noqa: A001 - callers write pdfengine.open(path)
     if source == 'pdf' and args:
         stream = args[0]
         source = None
-    return Document(source, stream)
+    return Document(source, stream, password)
 
 
 def _text(value):
@@ -104,9 +107,52 @@ def _text(value):
     return '' if value is None else str(value)
 
 
+class PasswordError(ValueError):
+    """A protected PDF that was given no password, or the wrong one."""
+
+
+PASSWORD_NEEDED = ('PDF is password protected; run `convert` or `pdf` with --password-env NAME '
+                   '(an environment variable holding the password), or supply an unlocked copy.')
+PASSWORD_WRONG = 'The password does not open this PDF.'
+
+
+def add_password_option(parser):
+    parser.add_argument('--password-env', metavar='NAME',
+                        help='environment variable holding the password of a protected PDF '
+                             '(without it, a terminal asks)')
+
+
+def password_from_env(parser, name):
+    """The password held in the named environment variable, or None when no name was given."""
+    if name is None:
+        return None
+    if name not in os.environ:
+        parser.error(f'--password-env: the environment variable {name!r} is not set')
+    return os.environ[name]
+
+
+def with_password_prompt(run, password, name):
+    """run(password); if the file needs one, none was given and there is a terminal, ask once and run again."""
+    try:
+        return run(password)
+    except PasswordError:
+        if password is not None or sys.stdin is None or not sys.stdin.isatty():
+            raise
+        try:
+            typed = getpass.getpass(f'Password for {name}: ')
+        except (EOFError, KeyboardInterrupt):
+            typed = ''
+        if not typed:
+            raise
+        return run(typed)
+
+
 class Document:
-    def __init__(self, source=None, stream=None):
+    def __init__(self, source=None, stream=None, password=None):
         self.needs_pass = False
+        self.wrong_password = False
+        self.password = password
+        self.restricted = False  # encrypted for permissions only: opens without a password
         self.is_repaired = False
         self._catalog = None
         self._pages = {}
@@ -127,12 +173,14 @@ class Document:
         if not self._data:
             raise EmptyFileError('cannot open empty file')
         try:
-            self.pdf = pdfium.PdfDocument(self._data)
+            self.pdf = pdfium.PdfDocument(self._data, password=password)
         except pdfium.PdfiumError as exc:
             if 'password' in str(exc).lower():
                 self.needs_pass, self.pdf = True, None
+                self.wrong_password = password is not None
                 return
             raise FileDataError(f'cannot open document: {exc}') from None
+        self.restricted = raw.FPDF_GetSecurityHandlerRevision(self.pdf) != -1 and not password
         self.is_repaired = self._damaged()
         if not self.is_repaired and self.pdf.get_formtype():
             self.pdf.init_forms()
@@ -141,7 +189,7 @@ class Document:
         """True when the cross-reference table cannot be read as written."""
         import io
         try:
-            CatalogDocument(PDFParser(io.BytesIO(self._data)), fallback=False)
+            CatalogDocument(PDFParser(io.BytesIO(self._data)), self.password or '', fallback=False)
         except Exception as exc:
             return 'Encrypt' not in type(exc).__name__ and 'Password' not in type(exc).__name__
         return False
@@ -174,7 +222,7 @@ class Document:
             self._catalog = False
             if self._data is not None:
                 try:
-                    document = CatalogDocument(PDFParser(io.BytesIO(self._data)))
+                    document = CatalogDocument(PDFParser(io.BytesIO(self._data)), self.password or '')
                     from pdfminer.pdfpage import PDFPage
                     self._catalog = (document, list(PDFPage.create_pages(document)))
                 except Exception as exc:  # reported by the caller that needed it
@@ -419,7 +467,7 @@ class Page:
 
     def _covered_text(self, seen):
         """The text objects (by drawing order) that PDFium left out, read from a second copy of the page."""
-        copy = Document(stream=self.parent._data) if self.parent._data is not None else None
+        copy = Document(stream=self.parent._data, password=self.parent.password) if self.parent._data is not None else None
         if copy is None:
             return []
         page = copy[self.number]
