@@ -6,6 +6,8 @@ Usage:
   inbox.py [folder] --done 3 4   mark list items as checked
 
 The folder defaults to "Convert Inbox" on the Desktop. The list is "To check.md" inside it.
+A password-protected PDF is listed, not converted: convert it with `convert --password-env NAME`
+and check the item off, or drop an unlocked copy in.
 A file that fails to convert is tried again: on every one-off run, and by the watcher after the
 RETRY_DELAYS. Marking its list item as checked stops the retries until the file changes.
 """
@@ -20,6 +22,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))  # bundled Python does not add this
 import convert
+import pdfengine
 
 LIST = 'To check.md'
 STATE = 'inbox-state.json'
@@ -128,16 +131,20 @@ def scan(folder, wait=False, retries=None):
                 elif attempts > len(RETRY_DELAYS) or time.monotonic() < due:
                     continue
         print(f'Converting {source.name} ...', flush=True)
+        protected = False
         try:
             output, check, flags = convert.convert_file(source)
         except Exception as exc:
             output, check = None, None
+            protected = isinstance(exc, pdfengine.PasswordError)
             flags = [{'where': 'File', 'reason': f'{FAILED}{exc}', 'view': None}]
         record(folder, source.name, digest, output, check, flags)
         print(f'  {len(flags)} item(s) to check later', flush=True)
         if retries is not None:
             if output:
                 retries.pop(source.name, None)
+            elif protected:  # trying again cannot help until the file is replaced
+                retries[source.name] = (digest, len(RETRY_DELAYS) + 1, 0)
             else:
                 delay = RETRY_DELAYS[attempts] if attempts < len(RETRY_DELAYS) else 0
                 retries[source.name] = (digest, attempts + 1, time.monotonic() + delay)

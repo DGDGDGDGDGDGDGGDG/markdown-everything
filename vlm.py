@@ -100,6 +100,10 @@ def page_pdf(folder, meta):
     if meta['source']['type'] == 'pdf' and source.is_file():
         if meta['source'].get('sha256') and sha256_file(source) != meta['source']['sha256']:
             return None  # the original changed since conversion; do not crop a different document
+        import pdfengine
+        with pdfengine.open(source) as document:
+            if document.needs_pass:  # review has no password: use the pictures saved at conversion
+                return None
         return source
     return None
 
