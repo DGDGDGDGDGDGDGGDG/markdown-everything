@@ -2,6 +2,10 @@
 
 Updated: 22 December 2026, ruled and labelled tables, accent signs, twelfth set.
 
+## Statistics pages with two tables (23 December 2026)
+
+Rules only, none tied to a page, for monthly statistics pages: a table's column rules are no longer absorbed by those of another table on the same page; many narrow columns are read where dotted labels vouch for them; group headings are written over every column they span; a title set across the columns in mid-table is a row of its own; small print the page does not show is left out of headings; two tables of one page are no longer discarded for disagreeing with the grid finder; a table is no longer appended a second time because the text marks a note figure. On 8 development pages, number rows held in one table row went from 184 to 229 of 234. All 18 held-out and equation sets score the same as before (OCR off); across them, lines of the text layer not found in the output went from 550 to 554 (table heading words now written by column). No new unseen set was scored.
+
 ## Tables ruled in pieces, label-and-text tables, accent signs (22 December 2026)
 
 Set 12 (25 new born-digital pages from 14 arXiv papers and 11 government documents, pages picked at random, OCR off) scored 433/513 before any fix. 41 of the 80 misses are chart labels that exist only inside pictures; without them it is 433/472. Fixes from it: column rules drawn as one short piece per row now count; row labels dotted out to the first rule, and figures past the last one, join the table; a column of labels beside running text, parted by rules, is one row per label; a frame that swallows the prose between two tables is dropped; accent signs printed over the next letter are joined to it. OCR off, all sets once: set 12 463/513, set 7 570/607 (was 569), set 3 88/140, set 4 490/560, set 5 215/414, set 6 411/612, set 8 784/841, set 9 537/559, set 10 815/867, set 11 455/486, eq-dev 95/102, eq-fresh 73/102. Set 12 is now a development set. ROADMAP reviewed.

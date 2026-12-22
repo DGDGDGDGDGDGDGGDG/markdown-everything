@@ -54,8 +54,9 @@ def joined_uprights(upright):
     lines = []
     for x, a, b in sorted(upright):
         for line in lines:
-            if abs(line[0] - x) <= 3 and a - line[2] <= 16:
-                line[2] = max(line[2], b)
+            # pieces of two tables on one page, a hair apart in x, sort in either order: only near ones join
+            if abs(line[0] - x) <= 3 and a - line[2] <= 16 and line[1] - b <= 16:
+                line[1], line[2] = min(line[1], a), max(line[2], b)
                 break
         else:
             lines.append([x, a, b])
@@ -93,13 +94,56 @@ def cells_of(items, edges, height):
     return [structure.clean(' '.join(w[4] for w in cell)) for cell in row]
 
 
-def head_cells(items, edges, height):
+def unseen(page, word):
+    """True for text the page holds but does not show (a print-shop slug clipped away): every pixel row of its box is
+    one colour, blank or crossed by a horizontal rule, which no visible letter leaves it."""
+    shot = page.get_pixmap(matrix=pdfengine.Matrix(3, 3), clip=pdfengine.Rect(word[:4]))
+    pixels, size = shot.samples, len(shot.samples) // shot.height
+    step = size // shot.width
+    return all(len({pixels[i + k:i + k + step] for k in range(0, size, step)}) == 1 for i in range(0, len(pixels), size))
+
+
+def group_name(line, edges, upright, height):
+    """A title set across columns in the body of a table, where their rules break off for it."""
+    items = line['items']
+    if len(items) < 2 or len(structure.runs_of(items, height)) != 1:
+        return False
+    left, right = min(w[0] for w in items), max(w[2] for w in items)
+    crossed = [e for e in edges if left < e < right]
+    return len(crossed) >= 2 and not any(abs(x - e) <= 1.5 and a < line['y'] < b for e in crossed for x, a, b in upright)
+
+
+def marks_joined(lines, height):
+    """Heading lines with each raised note mark on the line of the word it follows: "funds rate 7", not "funds 7 rate"."""
+    lines = [list(l['items']) for l in lines]
+    marks = [w for l in lines for w in l if w[3] - w[1] < .85 * height and re.fullmatch(r'[\d,*]{1,5}', w[4])]
+    for mark in sorted(marks, key=lambda w: w[0]):  # in reading order, so a second mark follows the first
+        # the word ending where the mark starts, the one it shares the most height with
+        left = [(min(w[3], mark[3]) - max(w[1], mark[1]), n, w) for n, l in enumerate(lines) for w in l
+                if w[5:8] != mark[5:8] and -1 <= mark[0] - w[2] <= 2]
+        if left:
+            shared, n, owner = max(left, key=lambda p: p[0])
+            if shared > 0:
+                for l in lines:
+                    l[:] = [w for w in l if w[5:8] != mark[5:8]]
+                lines[n].append((mark[0], owner[1], mark[2], owner[3], *mark[4:]))  # read after its word, not above it
+    return [{'items': l} for l in lines if l]
+
+
+def head_cells(items, edges, height, rules=()):
+    """One row of heading cells. A heading spreads over the columns between the rules drawn beside it at its height."""
     bounds = [-1e9, *edges, 1e9]
     row = [[] for _ in bounds[1:]]
     for r in structure.runs_of(sorted(items, key=lambda w: w[0]), height * .4):
         covered = [i for i, (a, b) in enumerate(zip(bounds, bounds[1:])) if min(r[2], b) - max(r[0], a) > .4 * (r[2] - r[0])]
         if len(covered) < 2:
             covered = [sum((r[0] + r[2]) / 2 > e for e in edges)]
+        middle, level = (r[0] + r[2]) / 2, (r[1] + r[3]) / 2
+        beside = [x for x, a, b in rules if a < level < b]
+        if beside:
+            left = max((x for x in beside if x < middle), default=-1e9)
+            right = min((x for x in beside if x > middle), default=1e9)
+            covered = [i for i, (a, b) in enumerate(zip(bounds, bounds[1:])) if a >= left - 1 and b <= right + 1] or covered
         for i in covered:
             row[i].append(r[4])
     return [structure.clean(' '.join(c)) for c in row]
@@ -118,11 +162,13 @@ def ruled_columns(page, placed, upright, flat):
         if len(group) < 2 or any(id(u) in used_rules for u in group):
             continue
         used_rules.update(id(u) for u in group)
+        rules = group if stepped else ()
         edges = sorted(u[0] for u in group)
         top, bottom = min(u[1] for u in group), max(u[2] for u in group)
         # many columns are believed only where leader dots run the row labels out to the first one
-        if min(b - a for a, b in zip(edges, edges[1:])) < 25 or len(edges) > 10 and not (
-                len(edges) <= 16 and dotted_labels(placed, edges[0], top, bottom)):
+        narrowest = min(b - a for a, b in zip(edges, edges[1:]))
+        dotted = (narrowest < 25 or len(edges) > 10) and dotted_labels(placed, edges[0], top, bottom)
+        if narrowest < (20 if dotted else 25) or len(edges) > 10 and not (len(edges) <= 20 and dotted):
             continue  # rules this close or this many are a chart's grid, not columns
         left, right = edges[0], edges[-1]
         across = [f for f in flat if top - 2 < f[0] < bottom + 2 and f[1] <= left + 8 and f[2] >= right - 8
@@ -142,6 +188,9 @@ def ruled_columns(page, placed, upright, flat):
         if len(inside) < 8 or len({w[5:8] for w in inside}) != len(inside):
             continue
         height = median(w[3] - w[1] for w in inside)
+        # small print the page does not show: one blank word tells for its line (another may lie over visible text)
+        hidden = {w[5:7] for w in inside if w[3] - w[1] <= .7 * height and unseen(page, w)}
+        inside = [w for w in inside if w[5:7] not in hidden or w[3] - w[1] > .7 * height]
         lines = structure.line_groups(inside, height * .45)
         if len(lines) < 3:
             continue
@@ -154,12 +203,15 @@ def ruled_columns(page, placed, upright, flat):
         # the outer rules are the sides of the table; every rule between them parts two columns
         cut = across[0][0] if across else None
         if stepped:  # the heading is everything above the first dotted row label
-            cut = min(w[1] for w in labels if re.search(r'[.\u2026\ufffd]$', w[4]))
+            dotted_tops = [w[1] for w in labels or dotted_labels(placed, edges[0], top, bottom) if re.search(r'[.\u2026\ufffd]$', w[4])]
+            cut = min(dotted_tops, default=cut)
         head = [l for l in lines if cut is not None and l['y'] < cut] or lines[:1]
+        while stepped and len(head) > 1 and group_name(head[-1], inner, upright, height):
+            head = head[:-1]  # a title over the first rows, not part of the column headings
         body = [l for l in lines if l not in head]
         def one_row(l):
             # a single run of words crossing the column rules, between horizontal rules, is a group name
-            if len(across) > 1 and len(structure.runs_of(l['items'], height)) == 1 and len(l['items']) > 1 \
+            if stepped and group_name(l, inner, upright, height) or len(across) > 1 and len(structure.runs_of(l['items'], height)) == 1 and len(l['items']) > 1 \
                     and any(min(w[0] for w in l['items']) < e < max(w[2] for w in l['items']) for e in inner):
                 return [structure.clean(' '.join(w[4] for w in sorted(l['items'], key=lambda w: w[0])))] + [''] * len(inner)
             return cells_of(l['items'], inner, height)
@@ -214,10 +266,12 @@ def ruled_columns(page, placed, upright, flat):
         counted = [r for r in rows if r not in sections]
         if len(counted) < 2 or sum(bool(c) for r in counted for c in r) < .85 * len(counted) * columns:
             continue
-        heads = [head_cells(l['items'], inner, height) for l in head]
-        header = [structure.clean(' '.join(h[i] for h in heads if h[i])) for i in range(columns)]
+        def header_of(lines, beside):
+            heads = [head_cells(l['items'], inner, height, beside) for l in lines]
+            return [structure.clean(' '.join(h[i] for h in heads if h[i])) for i in range(columns)]
+        header = header_of(marks_joined(head, height) if stepped else head, rules)
         found.append({'header': header, 'rows': rows, 'bbox': list(region), 'words': {w[5:8] for w in inside},
-                      'covered': False, 'fractions': 0, 'rule': True})
+                      'covered': False, 'fractions': 0, 'rule': True, **({'stepped': True, 'unspread': header_of(head, ())} if stepped else {})})
     return found
 
 
