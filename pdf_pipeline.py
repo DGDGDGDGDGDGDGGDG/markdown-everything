@@ -13,6 +13,7 @@ from pathlib import Path
 from flagcodes import coded, codes as flag_codes, details as flag_details
 
 from markitdown import MarkItDown
+import pdfminer.layout
 
 sys.path.insert(0, str(Path(__file__).parent))  # bundled Python does not add this
 import cross_check
@@ -31,6 +32,28 @@ import decorations
 import conversion_metadata
 from pages import parse_pages
 from ocr_guard import MISSING, OcrNotInstalled, load_engine
+
+
+def _stable_box_grouping():
+    """Make pdfminer, which reads for MarkItDown, give one page the same text order on every run.
+
+    It breaks ties between equally distant text boxes by their memory address. Here id() inside its layout module
+    numbers the boxes in the order it first meets them instead.
+    """
+    group = pdfminer.layout.LTLayoutContainer.group_textboxes
+
+    def in_reading_order(self, laparams, boxes):
+        order = {}
+        pdfminer.layout.id = lambda box: order.setdefault(id(box), len(order))
+        try:
+            return group(self, laparams, boxes)
+        finally:
+            del pdfminer.layout.id
+
+    pdfminer.layout.LTLayoutContainer.group_textboxes = in_reading_order
+
+
+_stable_box_grouping()
 
 
 def tokens(text):
