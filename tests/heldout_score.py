@@ -16,7 +16,7 @@ in a 'table' case, 'cell|cell|cell' that must sit in order on one row.
 Reports recall per category and, separately, the facts that were missed on
 pages the converter did NOT flag for review: those are silent losses. Also
 reports how many neighbouring lines of the text layer the output splits apart,
-since a fact can be found on a page whose columns are mixed.
+since a fact can be found on a page whose columns are mixed, and how many lines it does not hold at all.
 """
 import json
 import re
@@ -145,11 +145,32 @@ def found(expected, text, table, category=''):
     return False
 
 
+def lost_lines(pdf, markdowns):
+    """(lost, checked): prose lines of the PDF's text layer of which neither half is anywhere in the output.
+
+    broken_neighbours leaves these out: it judges only pairs whose two lines are both there. A line that the
+    converter joins, hyphenates differently or writes around a symbol still has one of its halves.
+    """
+    def bare(s):
+        return re.sub(r'[^a-z0-9]', '', unicodedata.normalize('NFKC', re.sub(r'<[^>]+>', '', s)).lower())
+
+    lost = checked = 0
+    for page, markdown in zip(pypdfium2.PdfDocument(str(pdf)), markdowns):
+        text = bare(markdown)
+        for line in page.get_textpage().get_text_range().replace('\ufffe', '-').replace('\x02', '-').splitlines():
+            if len(re.findall('[A-Za-z]{2,}', line)) >= 3:
+                half = bare(line)
+                half = half[:len(half) // 2], half[len(half) // 2:]
+                checked += 1
+                lost += not any(h in text for h in half)
+    return lost, checked
+
+
 def broken_neighbours(pdf, markdowns):
     """(broken, checked): neighbouring prose lines of the PDF's text layer that are no longer neighbours in the output.
 
-    A reading-order measure that needs no facts: columns written line by line across the page, or a line that is
-    lost in the middle of a paragraph, break such pairs. The text layer's order is not always the reading order, so
+    A reading-order measure that needs no facts: columns written line by line across the page break such pairs.
+    Lines missing from the output are not counted here (see lost_lines). The text layer's order is not always the reading order, so
     a page with many broken pairs is to be looked at, not taken as wrong. markdowns: one text per page of the PDF.
     """
     def bare(s):
@@ -180,7 +201,7 @@ def main():
     if not reuse:
         shutil.rmtree(out, ignore_errors=True)
     pages = {}
-    broken = checked = 0
+    broken = checked = lost = lines = 0
     for source, entry in manifest.items():
         folder = out / Path(entry['file']).stem
         if reuse:
@@ -192,6 +213,8 @@ def main():
             pages[(source, page)] = record
         b, c = broken_neighbours(root / entry['file'], [r['markdown'] for r in records])
         broken, checked = broken + b, checked + c
+        b, c = lost_lines(root / entry['file'], [r['markdown'] for r in records])
+        lost, lines = lost + b, lines + c
     tally = defaultdict(lambda: [0, 0])
     missed, silent = [], []
     for case in truth:
@@ -214,6 +237,7 @@ def main():
     if MIXED_MATCHES:
         print(f'{label} met only by the relaxed rules (mixed notation, left side left out, reorder, product brackets, dot): {len(MIXED_MATCHES)}')
     print(f'{label} reading order: {broken} of {checked} neighbouring lines of the text layer split apart')
+    print(f'{label} lost lines: {lost} of {lines} prose lines of the text layer not in the output')
     (out / 'missed.json').write_text(json.dumps(
         [{'case': c, 'page_flagged': f, 'fact': x} for c, f, x in missed], ensure_ascii=False, indent=1),
         encoding='utf-8')

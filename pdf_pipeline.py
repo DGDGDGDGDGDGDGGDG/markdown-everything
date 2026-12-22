@@ -907,6 +907,7 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=(), password=
                                    f'text rebuilt in reading order, first reading saved as {original_name}; verify visually'))
                 elif verdict == 'neither':
                     reasons.append(coded('other', 'the two text readers disagree and neither is clearly better; compare the first reading with the page text and verify visually'))
+            content = structure.repair_bar_codes(page, content)
             if extraction_error:
                 reasons.append(coded('other', 'MarkItDown failed; used PDF text extractor'))
             missing = Counter(tokens(text)) - Counter(tokens(content))
