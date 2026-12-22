@@ -18,6 +18,20 @@ markdown-converter pdf "lecture.pdf" "output" --ocr-pages 4   # also run local O
 - **--vlm-pages** works with review, convert, pdf and office. A requested page is always sent whole (never as a picture crop), with the note that you asked for it. Requested pages are remembered in vlm-review.json, so a later review without the option keeps their additions. Delete vlm-review.json to forget them. For Word, PowerPoint and spreadsheet folders from convert, pages are those of the LibreOffice PDF copy (slides for PowerPoint); the copy is made on demand if nothing was flagged.
 - **--ocr-pages** works with pdf and convert (PDFs only) and needs a new extraction. OCR text the extraction lacks is appended and the page gains a review flag; a page with no new text stays unflagged.
 
+## Page pictures
+
+By default a PDF page gets a picture (`page-N.png` in the check folder) only when it needs a look. `convert` and `pdf` can change that:
+
+~~~powershell
+markdown-converter convert "lecture.pdf" --page-images all --link-pages
+~~~
+
+- `--page-images all` saves every page; `flagged` is the default.
+- `--image-scale` sets the size in multiples of 72 dots per inch (default 1.5, at most 4). `--image-format jpg` makes smaller files. A very large sheet is held to 8000 pixels on its longer side.
+- `--link-pages` shows each saved picture under its page heading in the Markdown.
+
+These change only the pictures. Flags, page text and OCR are the same whatever is chosen.
+
 ## Password-protected PDFs
 
 `convert` and `pdf` take the password from an environment variable you name, or ask for it when run in a terminal. There is no option that takes the password itself, so it does not land in shell history or process lists. It is never written to the output; the output does hold the document's content, unprotected.

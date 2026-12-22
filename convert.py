@@ -7,6 +7,7 @@ import sys
 import tempfile
 import zipfile
 from pathlib import Path
+from urllib.parse import quote
 
 PIPELINE = Path(__file__).with_name('pdf_pipeline.py')
 sys.path.insert(0, str(PIPELINE.parent))  # bundled Python does not add this
@@ -41,11 +42,11 @@ def new_folder(source):
     raise RuntimeError('Could not find an available output folder name.')
 
 
-def convert_pdf(source, ocr_pages=(), password=None):
+def convert_pdf(source, ocr_pages=(), password=None, pictures=None):
     folder = new_folder(source)
     try:
         from pdf_pipeline import extract_pdf
-        extract_pdf(source, folder, ocr_pages=ocr_pages, password=password)
+        extract_pdf(source, folder, ocr_pages=ocr_pages, password=password, **(pictures or {}))
     except Exception as exc:
         if not any(folder.iterdir()):
             folder.rmdir()
@@ -360,11 +361,14 @@ def convert_other(source):
     return text, folder, flags
 
 
-def convert_file(source, ocr_pages=(), keep_folder=False, password=None):
+def convert_file(source, ocr_pages=(), keep_folder=False, password=None, pictures=None):
     """Convert one file; return (Markdown file, check folder, flags)."""
     suffix = source.suffix.casefold()
     if suffix == '.pdf':
-        text, folder, flags = convert_pdf(source, ocr_pages, password)
+        text, folder, flags = convert_pdf(source, ocr_pages, password, pictures)
+        if (pictures or {}).get('link_pages'):  # this Markdown sits beside the folder, not inside it
+            text = re.sub(r'(?m)^(!\[Page \d+\]\()(?=page-\d+\.(?:png|jpg)\)$)',
+                          lambda found: f'{found[1]}{quote(folder.name)}/', text)
     elif suffix in RASTER:
         text, folder, flags = convert_image(source)
     elif suffix in STRUCTURED:
@@ -399,6 +403,8 @@ def main(argv=None):
     parser.add_argument('--ocr-pages', nargs='+', default=[], metavar='PAGES',
                         help='also run local OCR on these whole PDF pages, flagged or not (3 8-12, or all)')
     pdfengine.add_password_option(parser)
+    from pdf_pipeline import add_picture_options, picture_options
+    add_picture_options(parser)
     vlm.add_options(parser)
     args = parser.parse_args(argv)
     vlm.check_options(parser, args)
@@ -416,8 +422,12 @@ def main(argv=None):
             print(f'Working on {source.name} ...', flush=True)
             if args.ocr_pages and source.suffix.casefold() != '.pdf':
                 print('--ocr-pages applies to PDFs only; it is ignored for this file.')
+            pictures = picture_options(args)
+            if pictures and source.suffix.casefold() != '.pdf':
+                print('Page picture options apply to PDFs only; they are ignored for this file.')
             output, folder, flags = pdfengine.with_password_prompt(
-                lambda given: convert_file(source, args.ocr_pages, keep_folder=bool(args.vlm_pages), password=given),
+                lambda given: convert_file(source, args.ocr_pages, keep_folder=bool(args.vlm_pages), password=given,
+                                           pictures=pictures),
                 password, source.name)
             places = ', '.join(dict.fromkeys(f['where'] for f in flags)) or 'nothing'
             print(f'Converted: {source.name}\nSaved: {output}\nTo check later: {places}')
