@@ -2389,7 +2389,11 @@ def rule_tables(page, placed=None):
     for bar in sorted(bars, key=lambda b: b[2]):
         for run in runs:
             last = run[-1]
-            if abs(last[0] - bar[0]) <= 3 and abs(last[1] - bar[1]) <= 3 and bar[2] - last[2] <= page.rect.height * .6:
+            # A table that fills the page may run further under its heading rule, if no column rule crosses the stretch:
+            # booktabs have none, and a page with column rules is left to the readers of those.
+            reach = .8 if len(run) > 1 and not any(bar[0] - 3 <= x <= bar[1] + 3 and y0 < bar[2] and y1 > last[2]
+                                                   for x, y0, y1 in uprights) else .6
+            if abs(last[0] - bar[0]) <= 3 and abs(last[1] - bar[1]) <= 3 and bar[2] - last[2] <= page.rect.height * reach:
                 run.append(bar)
                 break
         else:
