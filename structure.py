@@ -4195,8 +4195,23 @@ def ocr_chart(result):
     return (chart_lines(roles), [l[4] for l in roles['prose']]) if roles else ([], [])
 
 
+NOTE_KINDS = (('speaker notes: ', 'speaker_notes'), ('comment: ', 'comment'), ('link: ', 'link'),
+              ('underlined: ', 'underlined'))
+
+
+def note_items(notes):
+    """The note strings with a fixed kind each: speaker_notes, comment, link, underlined, hidden_slide or other."""
+    items = []
+    for note in notes:
+        kind, text = next(((kind, note[len(prefix):]) for prefix, kind in NOTE_KINDS if note.startswith(prefix)),
+                          ('hidden_slide' if note == 'hidden slide' else 'other', note))
+        items.append({'kind': kind, 'text': text})
+    return items
+
+
 def record(number, text, tables, reasons, notes, ocr, markdown, extra_flags=()):
     codes = flag_codes(reasons)
     codes += [c for c in extra_flags if c not in codes]
-    return {'page': number, 'text': text, 'tables': [{'header': t['header'], 'rows': t['rows']} for t in tables],
-            'flags': codes, 'flag_details': flag_details(reasons, number), 'reasons': reasons, 'notes': notes, 'ocr': ocr, 'markdown': markdown}
+    return {'page': number, 'text': text, 'tables': [{'id': f'p{number}-t{i}', 'header': t['header'], 'rows': t['rows']}
+                                                 for i, t in enumerate(tables, 1)],
+            'flags': codes, 'flag_details': flag_details(reasons, number), 'reasons': reasons, 'notes': notes, 'note_items': note_items(notes), 'ocr': ocr, 'markdown': markdown}

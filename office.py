@@ -596,6 +596,7 @@ def pages(source, out):
             comments = [t for n in z.namelist() if n == 'word/comments.xml'
                         for t in paragraphs(ElementTree.fromstring(z.read(n)))]
         records[0]['notes'] += [f'comment: {c}' for c in comments]
+        records[0]['note_items'] += [{'kind': 'comment', 'text': c} for c in comments]
         records[0]['markdown'] += ''.join(f'\n\n[comment: {c}]' for c in comments)
     else:
         records = slide_records(source, out, flags)

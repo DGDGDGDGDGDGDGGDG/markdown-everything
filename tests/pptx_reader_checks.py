@@ -90,7 +90,7 @@ check(md.startswith('<!-- Slide number: 1 -->\nABOVE the title\n# Plan for TITLE
 check('- Top point\n    - Sub point\n        - Deeper point\n- Back to top\n' in md,
       'body placeholder paragraphs are bullets at their outline levels', md)
 check('- [the site](https://example.com/a%20b)' in md, 'a link keeps its address', md)
-check('FOOTNOTE text\nsecond line\n\n### Notes:\nSay NOTE22 first\nthen the rest' in md,
+check('FOOTNOTE text\nsecond line\n\n### Speaker notes:\nSay NOTE22 first\nthen the rest' in md,
       'line break kept; speaker notes follow the slide', md)
 check('1. Open\n2. Choose\n    a) Option a\n    b) Option b\n3. Save\nPlain closing line' in md,
       'numbered paragraphs count per level; buNone stops a bullet', md)

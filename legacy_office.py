@@ -494,7 +494,7 @@ def read_ppt(source):
             elif lines:
                 parts.append('\n\n'.join(lines))
         if notes.get(slide_id):
-            parts.append('Speaker notes:\n' + '\n'.join(f'- {line}' for line in notes[slide_id]))
+            parts.append('### Speaker notes:\n' + '\n'.join(f'- {line}' for line in notes[slide_id]))
     if not lists.get(0):
         flags.append(flag('File', coded('other', 'no slides were found')))
     if pictures:
