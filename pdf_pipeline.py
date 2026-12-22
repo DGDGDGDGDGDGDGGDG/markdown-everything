@@ -3,6 +3,7 @@ import argparse
 from collections import Counter
 from difflib import SequenceMatcher
 import json
+import os
 import re
 import sys
 import tempfile
@@ -460,6 +461,21 @@ def sharper_reading(engine, page, path):
     return ocr_prepare.scaled(result, 1.5 / scale), turned
 
 
+LOW_CONFIDENCE = 0.9  # mean engine confidence per letter; MARKDOWN_OCR_CONFIDENCE overrides it
+
+
+def ocr_confidence(result, threshold):
+    """The OCR engine's own confidence in one page reading, or None when it read nothing.
+
+    It is not a measure of accuracy, and engines are not comparable with each other."""
+    lines = [(len(text.strip()), float(score)) for _, text, score in result or [] if text.strip()]
+    if not lines:
+        return None
+    return {'mean': round(sum(n * score for n, score in lines) / sum(n for n, _ in lines), 3),
+            'min_line': round(min(score for _, score in lines), 3),
+            'low_lines': sum(score < threshold for _, score in lines), 'lines': len(lines)}
+
+
 def section_paths(outline, pages):
     """For each page, the titles of the bookmarks in force on it, outermost first ([] before the first one)."""
     starts, stack, paths = {}, [], []
@@ -512,6 +528,10 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=()):
         return ocr_engine
 
     records, markdown, structured = [], [], []
+    try:
+        threshold = float(os.environ.get('MARKDOWN_OCR_CONFIDENCE', LOW_CONFIDENCE))
+    except ValueError:
+        raise ValueError('MARKDOWN_OCR_CONFIDENCE must be a number between 0 and 1') from None
     with pdfengine.open(source) as document, tempfile.TemporaryDirectory() as tmp:
         if document.needs_pass:
             raise ValueError('PDF is password protected; supply an unlocked copy.')
@@ -915,6 +935,7 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=()):
                 if view:
                     content += '\n\n[Positions on the page; indentation and placement may carry meaning]\n```\n' + view + '\n```'
             whole_page_ocr_attempted = False
+            ocr_status, confidence = None, None  # set only when the whole page was wanted read
             if reasons:
                 image_name = f'page-{n}.png'
                 page.get_pixmap(matrix=pdfengine.Matrix(1.5, 1.5), alpha=False).save(str(output / image_name))
@@ -923,6 +944,7 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=()):
                     try:
                         result, turned = (sharper_reading(get_ocr(), page, str(output / image_name)) if hidden_text else
                                           ocr_prepare.read_page(get_ocr(), page, str(output / image_name), structure.upright_ocr, pdfengine))
+                        ocr_status, confidence = 'read', ocr_confidence(result, threshold)
                         found_table = structure.ocr_table(result)
                         ocr_found += structure.ocr_entries(result, None if turned else held_text(page, text, 1.5))
                         layer = scan_layer(page, result) if hidden_text else ''
@@ -946,9 +968,11 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=()):
                         if turned:
                             reasons.append(coded('scan', 'scan is turned (sideways or upside down); it was read after turning the picture upright'))
                     except OcrNotInstalled:
+                        ocr_status = 'not_run'
                         content += unread(n, f'Page not read by OCR: it may be a scan. Check {image_name}')
                         reasons.append(coded('scan', f'Local OCR not run: unread scan or short visual page, {MISSING}'))
                     except Exception as exc:
+                        ocr_status = 'failed'
                         reasons.append(coded('scan', f'Local OCR unavailable or failed: {exc}'))
                 elif images:
                     try:
@@ -981,6 +1005,7 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=()):
                 try:
                     result, turned = (sharper_reading(get_ocr(), page, str(output / image_name)) if hidden_text else
                                       ocr_prepare.read_page(get_ocr(), page, str(output / image_name), structure.upright_ocr, pdfengine))
+                    ocr_status, confidence = 'read', ocr_confidence(result, threshold)
                     found_table = structure.ocr_table(result)
                     ocr_found += structure.ocr_entries(result, None if turned else held_text(page, text, 1.5))
                     layer = scan_layer(page, result) if hidden_text else ''
@@ -996,10 +1021,15 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=()):
                         reasons.append(coded('other', 'Requested OCR read text that the extraction does not have; verify against page'))
                         added_by_request.append(n)
                 except OcrNotInstalled:
+                    ocr_status = 'not_run'
                     content += unread(n, f'Requested OCR did not run. Check {image_name}')
                     reasons.append(coded('scan', f'Local OCR not run: requested page is unread, {MISSING}'))
                 except Exception as exc:
+                    ocr_status = 'failed'
                     reasons.append(coded('scan', f'Local OCR unavailable or failed: {exc}'))
+            if confidence and confidence['mean'] < threshold:
+                reasons.append(coded('low_confidence', f"OCR engine confidence is low (mean {confidence['mean']:.2f}); "
+                                     'verify the page against its picture'))
             source_blocks = [] if (nonvisible_metadata or hiding_layers) else [block for block in structure.indented_source_blocks(page) if block not in content]
             if source_blocks:
                 content += '\n\n[Supplemental monospaced source text; leading spacing estimated from font advances. Verify against the page; original tab widths are unknown]\n'
@@ -1104,8 +1134,10 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=()):
                                            ocr_found, f'## Page {n}\n\n{content}', extra)
             page_record['ignored_decorations'] = ignored_ids
             page_record['section'] = sections[n - 1]
+            extras = {key: value for key, value in (('ocr_status', ocr_status), ('ocr_confidence', confidence)) if value}
+            page_record.update(extras)
             structured.append(page_record)
-            records.append({'page': n, 'reasons': reasons, 'flags': page_record['flags'],
+            records.append({**extras, 'page': n, 'reasons': reasons, 'flags': page_record['flags'],
                             'flag_details': page_record['flag_details'], 'section': sections[n - 1], 'image': image_name, 'regions': regions, 'table_alternative': table_alternative, 'reading_order_alternative': reading_order_alternative, 'error': extraction_error,
                             'ignored_decorations': ignored_ids})
     # One entry per page, so page text is never split apart by searching for headings.
