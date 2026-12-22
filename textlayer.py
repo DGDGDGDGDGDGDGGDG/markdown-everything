@@ -134,8 +134,11 @@ def overlaid_accents(spans, words):
             pairs.add(mark + letter)
     if not pairs:
         return {}
+    # an acute sign used as an apostrophe ("Lord\u00b4s") overlaps the next letter as an accent does
+    apostrophe = lambda m: m[0][0] == '\u00b4' and m.start() and m.string[m.start() - 1].isalpha() and re.match(
+        r'(?:s|t|d|m|re|ve|ll)(?![^\W\d_])', m.string[m.start() + 1:])
     join = lambda m: unicodedata.normalize('NFC', {'\u0131': 'i', '\u0237': 'j'}.get(m[0][1], m[0][1]) + OVERLAID[m[0][0]]) \
-        if m[0] in pairs else m[0]
+        if m[0] in pairs and not apostrophe(m) else m[0]
     pattern = re.compile('[' + re.escape(''.join(OVERLAID)) + r'][^\W\d_]')
     return {word: fixed for word in words for fixed in [pattern.sub(join, word)] if fixed != word}
 
@@ -143,7 +146,8 @@ def overlaid_accents(spans, words):
 def composed(text, fixes):
     """The text with each word of overlaid_accents written with its accents joined."""
     for word in sorted(fixes, key=len, reverse=True):
-        text = text.replace(word, fixes[word]).replace(word.replace('`', '\\`'), fixes[word])  # as escaped in a table cell
+        # the spelling escaped for a table cell first, as the plain one is found inside it
+        text = text.replace(word.replace('`', '\\`'), fixes[word]).replace(word, fixes[word])
     return text
 
 

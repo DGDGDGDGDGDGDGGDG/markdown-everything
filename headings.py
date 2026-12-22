@@ -73,7 +73,8 @@ def _unwrapped(lines):
         if bold and NUMBERED.match(text):
             for _ in range(2):
                 if index >= len(lines) or lines[index][1:3] != (size, bold) or lines[index][4] != block \
-                        or NUMBERED.match(lines[index][0]) or len(text) > 90:
+                        or NUMBERED.match(lines[index][0]) or len(text) > 90 \
+                        or lines[index][0].isdigit():  # the page number of a contents entry
                     break
                 more = lines[index][0]
                 if text.endswith('-'):  # "Net-" then "works" is one word; "Batch-" then "Normalized" keeps its hyphen
@@ -142,7 +143,8 @@ def outline(pages, slides=False):
                     or not _title_like(text, bool(number and bold)):
                 continue
             key = re.sub(r'\d+', '', text).strip().lower()
-            if repeated(text) and not NUMBERED.match(text):
+            # a running head may start with a number too ("40 CFR Ch. I"): in the top or bottom margin it is one
+            if repeated(text) and (not NUMBERED.match(text) or not .1 <= y <= .9):
                 continue
             large = size >= body * 1.15
             last = found[-1] if found else None

@@ -2253,33 +2253,34 @@ def rule_tables(page, placed=None):
         reach = max(run[-1][2] - run[0][2], 60)  # a few rows, where the ruled part is only a double line
         above = above if above and run[0][2] - above <= reach else None
         below = below if below and below - run[-1][2] <= reach else None
-        ruled = run
+        ruled, opened = run, run
         if above:
-            run = [(left, right, above), *run]
+            opened = [(left, right, above), *opened]
         if below:
-            run = [*run, (left, right, below)]
-        region = pdfengine.Rect(left - 3, run[0][2], right + 3, run[-1][2])
-        inside = [w for w in found if region.contains(centre(w)) and w[3] - w[1] > 2]
-        if len(run) == 2:
-            # booktabs whose middle rule runs under the value columns only (the label column has no sub-heading)
-            part = [b for b in drawn_bars(page) if run[0][2] + 3 < b[2] < run[1][2] - 3 and left - 3 <= b[0] and b[1] <= right + 3
-                    and b[1] - b[0] >= .4 * (right - left) and abs(b[1] - right) <= 12]
-            if len(part) == 1:
-                run = [run[0], part[0], run[1]]
-        if len(run) < 3 or len(inside) < 8:
-            continue
-        chars = math_chars(page) if chars is None else chars
-        try:
-            height = median(w[3] - w[1] for w in inside)
-            tables = plain_rule_tables(run, found, height, chars)
-            # The open ends count only when one table then runs from end to end; a part of it is left to the
-            # reader of column rules, as the rules as printed are.
-            if len(run) != len(ruled) and not (len(tables) == 1 and tables[0]['bbox'][1] <= run[0][2]
-                                               and tables[0]['bbox'][3] >= run[-1][2]):
-                tables = plain_rule_tables(ruled, found, height, chars) if len(ruled) >= 3 else []
-            result += tables
-        except Exception:  # an optional reader never costs the page
-            continue
+            opened = [*opened, (left, right, below)]
+        # The open ends count only when one table then runs from end to end; otherwise the rules are read as
+        # printed, and a part of a table is left to the reader of column rules.
+        for run in [opened, ruled] if opened != ruled else [ruled]:
+            region = pdfengine.Rect(left - 3, run[0][2], right + 3, run[-1][2])
+            inside = [w for w in found if region.contains(centre(w)) and w[3] - w[1] > 2]
+            if len(run) == 2:
+                # booktabs whose middle rule runs under the value columns only (the label column has no sub-heading)
+                part = [b for b in drawn_bars(page) if run[0][2] + 3 < b[2] < run[1][2] - 3 and left - 3 <= b[0] and b[1] <= right + 3
+                        and b[1] - b[0] >= .4 * (right - left) and abs(b[1] - right) <= 12]
+                if len(part) == 1:
+                    run = [run[0], part[0], run[1]]
+            if len(run) < 3 or len(inside) < 8:
+                continue
+            chars = math_chars(page) if chars is None else chars
+            try:
+                tables = plain_rule_tables(run, found, median(w[3] - w[1] for w in inside), chars)
+            except Exception:  # an optional reader never costs the page
+                continue
+            if run is opened and opened != ruled and not (len(tables) == 1 and tables[0]['bbox'][1] <= run[0][2]
+                                                          and tables[0]['bbox'][3] >= run[-1][2]):
+                continue
+            result += [{**t, 'opened': True} for t in tables] if run is opened and opened != ruled else tables
+            break
     for run in runs:
         if len(run) < 2:
             continue
@@ -2835,6 +2836,10 @@ def checked_tables(page):
             return Counter(re.sub(r'\W', '', ''.join(c for t in tables for row in [t['header'], *t['rows']] for c in row)))
         if overlapping and all((rect + (-3, -3, 3, 3)).contains(pdfengine.Rect(t['bbox'])) for t in overlapping) \
                 and not letters(*overlapping) - letters(table) and letters(table) - letters(*overlapping):
+            good = [t for t in good if t not in overlapping]
+            overlapping = []
+        # Where the open ends of the rules were needed to see a table, the reader of column rules has it first.
+        if overlapping and all(t.get('opened') for t in overlapping) and letters(*overlapping) == letters(table):
             good = [t for t in good if t not in overlapping]
             overlapping = []
         if not overlapping:
