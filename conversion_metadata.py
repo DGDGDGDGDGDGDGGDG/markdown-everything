@@ -9,7 +9,8 @@ from flagcodes import codes
 METADATA = 'conversion.json'
 METADATA_FORMAT = 1
 # Raised when fields are added that another program may rely on. 2: flag codes.
-SCHEMA_VERSION = 2
+# 3: line positions, page size, table row boxes and picture text in pages.json.
+SCHEMA_VERSION = 3
 
 
 class MetadataError(Exception):

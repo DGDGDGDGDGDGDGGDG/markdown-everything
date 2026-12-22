@@ -658,6 +658,9 @@ class Deck:
         if presentation.tag != P + 'presentation':  # Strict Open XML uses other names; reading it would lose everything
             raise ValueError('This PowerPoint file uses a form this reader does not read (such as Strict Open XML).')
         self.default_style = presentation.find(P + 'defaultTextStyle')
+        size = presentation.find(P + 'sldSz')
+        extent = (_int(size.get('cx')), _int(size.get('cy'))) if size is not None else (None, None)
+        self.size = extent if all(extent) else None  # slide width and height in EMU
         rels = package.rels(main)
         sections = {item.get('id'): section.get('name', '') for section in presentation.iter(P14 + 'section')
                     for item in section.iter(P14 + 'sldId')}

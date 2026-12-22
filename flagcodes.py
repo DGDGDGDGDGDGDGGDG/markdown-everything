@@ -5,7 +5,7 @@ created with its code. Messages may be reworded at any time. Codes are never ren
 new ones are only added at the end of CODES.
 """
 
-CODES = ('table', 'diagram', 'image', 'formula', 'scan', 'order', 'other', 'low_confidence')
+CODES = ('table', 'diagram', 'image', 'formula', 'scan', 'order', 'other', 'low_confidence', 'picture_text_left_out')
 
 
 class Reason(str):
