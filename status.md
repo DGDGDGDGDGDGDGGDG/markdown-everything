@@ -1,6 +1,14 @@
 # Project status
 
-Updated: 20 December 2026, review fixes for PRs 57 and 58.
+Updated: 22 December 2026, stable reading order, section headings and open-ended tables.
+
+## Stable reading order, section headings, tables without outer rules (22 December 2026)
+
+(1) The same page could give two outputs: the layout library under the first reader breaks ties between equally distant text boxes by memory address. Boxes are now numbered in the order they are met (30 of 30 runs identical on a page that gave three variants). (2) Section names for PDFs without bookmarks: numbered bold headings that wrap, italic `4.1.` headings, headings holding formula signs or set with symbol fonts, and section numbers set far from their title are now read. On the papers among 17 arXiv files that have bookmarks, 205 of 215 top two level headings are found (183 before). (3) A table with rules between its columns but none under its last rows or above its heading keeps those rows. OCR off, all sets once: set 3 88/140, set 4 490/560, set 5 215/414, set 6 411/612, set 7 569/607, set 8 784/841 (was 780), set 9 537/559, set 10 815/867, set 11 455/486 (was 452), eq-dev 95/102, eq-fresh 73/102. Every set but eq-fresh has been used for fixes. Not fixed: a row label centred over several rows with no rule to show which, and a wrapped heading split over two blocks. ROADMAP reviewed.
+
+## PRs 60 to 73 (21 and 22 December 2026)
+
+Stable flag codes, section names from bookmarks and headings, note kinds and table ids, line positions, picture text, OCR confidence, password-protected PDFs, page picture options, a browser page fix, faster large files, and fixes from the eleventh set. Set 11 (25 new born-digital pages, OCR off) scored 435/486 before any fix from it, 435/469 without its one scanned page. See the pull requests for detail.
 
 ## Review fixes for PRs 57 and 58 (20 December 2026)
 
