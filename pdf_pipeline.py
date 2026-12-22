@@ -386,6 +386,18 @@ def layout_checks(page):
     return raised, white, styled
 
 
+def plain_prose(rows, lefts):
+    """Lines that start at the margin or at one paragraph indent, all but the odd row in one piece: the view would only repeat them."""
+    if len(lefts) < 8 or sum(len(pieces) > 1 for pieces in rows.values()) > len(lefts) // 30:
+        return False
+    counts = Counter(round(left / 3) for left in lefts)
+    margin = counts.most_common(1)[0][0]
+    indents = Counter({key: n for key, n in counts.items() if 1 < key - margin <= 14})
+    indent = indents.most_common(1)[0][0] if indents else margin
+    elsewhere = sum(n for key, n in counts.items() if abs(key - margin) > 1 and abs(key - indent) > 1)
+    return elsewhere <= max(2, len(lefts) // 20)
+
+
 def layout_view(page):
     """Text placed by position, so indentation and spatial arrangement survive."""
     rows = {}
@@ -396,7 +408,7 @@ def layout_view(page):
             if text:
                 rows.setdefault(round(l['bbox'][1] / 4), []).append((l['bbox'][0], text))
                 lefts.append(l['bbox'][0])
-    if not lefts or max(lefts) - min(lefts) < 14:
+    if not lefts or max(lefts) - min(lefts) < 14 or plain_prose(rows, lefts):
         return ''
     base, out = min(lefts), []
     for key in sorted(rows):
@@ -622,7 +634,8 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=()):
                 reasons.append(f'Could not inspect PDF form fields: {exc}')
             try:
                 for link in page.get_links():
-                    if link.get('uri'):
+                    # one address is listed once, however many places on the page lead to it
+                    if link.get('uri') and f"Link destination: {link['uri']}" not in metadata:
                         metadata.append(f"Link destination: {link['uri']}")
             except Exception as exc:
                 reasons.append(f'Could not inspect PDF links: {exc}')
@@ -1037,7 +1050,7 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=()):
             cases = [empty_set(line) for line in cases]
             equations = [empty_set(line) for line in equations]
             whole_equations = [empty_set(line) for line in whole_equations]
-            content = textlayer.joined_entries(textlayer.fix_text(content))
+            content = structure.drop_repeated_notes(textlayer.joined_entries(textlayer.fix_text(content)))
             try:
                 content = structure.join_hyphenated(content)
             except Exception as exc:  # a tidy-up step never costs the page: keep the text with its line-end hyphens

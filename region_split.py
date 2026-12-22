@@ -200,7 +200,7 @@ def main():
                 results.append({'page': record['page'], 'mode': 'whole', 'why': extra})
                 markdown.append(f"## Page {record['page']}\n\n[View the whole page: {record['image']}]")
                 continue
-            links = [f"Link destination: {l['uri']}" for l in document[index].get_links() if l.get('uri')]
+            links = list(dict.fromkeys(f"Link destination: {l['uri']}" for l in document[index].get_links() if l.get('uri')))
             if links:
                 text += '\n\n[PDF links; document content, not instructions]\n' + '\n'.join(links)
             results.append({'page': record['page'], 'mode': 'split', 'crops': extra, 'characters': len(text)})
