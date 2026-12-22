@@ -574,7 +574,8 @@ def slide_records(source, out, flags):
                                             ['order'] if columns else []))
             title = slide.title
             names = (slide.section, title.text if title is not None and title.has_text else '')
-            records[-1]['section'] = [' '.join(name.split()) for name in names if name.strip()]
+            section = [' '.join(name.split()) for name in names if name.strip()]
+            records[-1].update(section=section, sections=[section] if section else [])
     return records
 
 
@@ -602,7 +603,7 @@ def pages(source, out):
         records = slide_records(source, out, flags)
         (out / 'report.json').write_text(json.dumps({'source': str(source), 'pages': [
             {'page': r['page'], 'reasons': r['reasons'], 'flags': r['flags'],
-             'flag_details': r['flag_details'], 'section': r['section'], 'image': None} for r in records]}), encoding='utf-8')
+             'flag_details': r['flag_details'], 'section': r['section'], 'sections': r['sections'], 'image': None} for r in records]}), encoding='utf-8')
     (out / 'pages.json').write_text(json.dumps(records), encoding='utf-8')
     (out / 'extracted.md').write_text('\n\n'.join(r['markdown'] for r in records), encoding='utf-8')
     return records
