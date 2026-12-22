@@ -1872,6 +1872,45 @@ def tolerant_columns(group):
     return left, right, spanning
 
 
+def line_boxes(lines):
+    """One box, with its key, for each of {key: words}."""
+    return [(min(w[0] for w in line), min(w[1] for w in line), max(w[2] for w in line), max(w[3] for w in line), key)
+            for key, line in lines.items()]
+
+
+def set_in_three_columns(page):
+    lines = {}
+    for w in page_words(page):
+        lines.setdefault(w[5:7], []).append(w)
+    return bool(three_columns(line_boxes(lines)))
+
+
+def at_column_gutters(lines):
+    """{key: words} for a page of three columns, with each line cut where it runs on over a gutter.
+
+    A narrow gutter lets the PDF put the words of two columns in one line, which would then pass for a full-width
+    line and end all three columns there. It is cut where a word starts at a left edge of the next column that
+    several other lines share; a heading set across the columns has no word there.
+    """
+    thirds = three_columns(line_boxes(lines))
+    if not thirds:
+        return lines
+    edges = []  # the left edges of the second and of the third column
+    for part in thirds[0][1:]:
+        starts = Counter(round(b[0]) for b in part)
+        edges.append([x for x, n in starts.items() if n >= 5])
+    out = {}
+    for key, line in lines.items():
+        piece, last = 0, None
+        for w in sorted(line, key=lambda w: w[0]):
+            if last and w[0] - last[2] >= 2 and any(last[2] < min(column) <= w[0] + 1 and any(abs(w[0] - x) <= 1 for x in column)
+                                                   for column in edges if column):
+                piece += 1
+            out.setdefault(key if not piece else (key, piece), []).append(w)
+            last = w
+    return out
+
+
 def three_columns(group):
     """Three columns of running text parted by narrow gutters: (the columns, the boxes across them), or None.
 
@@ -1897,7 +1936,8 @@ def three_columns(group):
             spanning.append(b)
         else:
             parts[sum((b[0] + b[2]) / 2 > x for x in cuts)].append(b)
-    if any(len(part) < 15 or sorted(b[2] - b[0] for b in part)[len(part) // 2] < .2 * span for part in parts):
+    # each column holds running text: a list of names may make most lines of one column short, but not all of them
+    if any(sum(b[2] - b[0] >= .2 * span for b in part) < 15 for part in parts):
         return None
     return parts, spanning
 
@@ -3473,6 +3513,44 @@ def joined_run_ins(content, page):
     return '\n'.join(text)
 
 
+FIGURE_CAPTION = re.compile(r'(?:Figure|Fig\.|Table) ?[A-Z]?\.?\d+[:.|]')
+
+
+def side_figure(words, width):
+    """(words of a narrow figure that the body text runs beside, pairs of body lines that follow one another there).
+
+    Found from its caption: it starts in the right half of the page, the text to its left is much wider than it, and
+    no line runs from one into the other. Two columns of equal width are not this.
+    """
+    lines = {}
+    for w in words:
+        lines.setdefault(w[5:7], []).append(w)
+    boxes = line_boxes(lines)
+    side, pairs = set(), set()
+    for x0, y0, x1, y1, key in boxes:
+        first = ' '.join(w[4] for w in sorted(lines[key], key=lambda w: w[0])[:3])
+        if x0 <= .5 * width or x1 - x0 >= .4 * width or not FIGURE_CAPTION.match(first):
+            continue
+        edge = x0 - 3
+        across = [b for b in boxes if b[0] < edge < b[2]]
+        top = max((b[3] for b in across if b[1] < y0), default=0)
+        bottom = min((b[1] for b in across if b[1] > y0), default=float('inf'))
+        within = [b for b in boxes if b[1] >= top - 1 and b[3] <= bottom + 1]
+        beside = sorted((b for b in within if b[2] <= edge and b[2] - b[0] >= .25 * width), key=lambda b: b[1])
+        right = [b for b in within if b[0] >= edge]
+        if len(beside) < 8 or max(b[2] for b in right) - edge > .75 * (edge - min(b[0] for b in beside)):
+            continue
+        # a line that starts between the body and the caption and runs past it is a second column of the page
+        end = sorted(b[2] for b in beside)[len(beside) // 2]
+        if any(end < b[0] < edge < b[2] and b[2] - b[0] >= .25 * width for b in boxes):
+            continue
+        side.update(w for b in right for w in lines[b[4]])
+        text = [' '.join(w[4] for w in sorted(lines[b[4]], key=lambda w: w[0])) for b in beside]
+        pairs.update((a, b) for (a, b, above, below) in zip(text, text[1:], beside, beside[1:])
+                     if below[1] - above[3] < above[3] - above[1])
+    return side, sorted(pairs)
+
+
 def page_text(page, tables, *, horizontal_only=False, markdown=False):
     """The page's own words in reading order. Table rows are kept together."""
     used = set().union(*(t['words'] for t in tables)) if tables else set()
@@ -3482,6 +3560,9 @@ def page_text(page, tables, *, horizontal_only=False, markdown=False):
                    for index, line in enumerate(block.get('lines', []))
                    if line.get('wmode', 0) == 0 and line.get('dir', (1, 0))[0] > .9}
         free = [w for w in free if w[5:7] in allowed]
+    # a figure that the body runs beside is written after the body, not line by line between its lines
+    aside = side_figure(free, page.rect.width)[0]
+    free = [w for w in free if w not in aside]
     lines = {}
     aligned = {}
     figures = number_table(page)
@@ -3562,6 +3643,7 @@ def page_text(page, tables, *, horizontal_only=False, markdown=False):
             else:
                 joined.append(list(line))
         lines = dict(enumerate(joined))
+    lines = at_column_gutters(lines)
     boxes = [(min(w[0] for w in line), min(w[1] for w in line), max(w[2] for w in line), max(w[3] for w in line),
               aligned.get(key) or ' '.join(w[4] for w in line)) for key, line in lines.items()]
     for band in bands:
@@ -3574,9 +3656,11 @@ def page_text(page, tables, *, horizontal_only=False, markdown=False):
             continue
         rows = '\n'.join(' | '.join(cell.replace('\n', ' ') for cell in row) for row in [table['header'], *table['rows']])
         boxes.append((*table['bbox'], rows))
+    beside = '\n'.join(' '.join(w[4] for w in row) for row in visual_rows([w for w in page_words(page) if w in aside]))
     if figures and not bands and not free:  # already one row per line
-        return clean('\n'.join(b[4] for b in boxes)), False
+        return clean('\n'.join([*(b[4] for b in boxes), beside])), False
     items, _ = reading_order(boxes)
+    items += [beside] if beside else []
     # Footers and page numbers sit side by side but do not make the page a column layout.
     columns = reading_order([b for b in boxes if b[1] < page.rect.height * .9])[1]
     return clean('\n'.join(items)), columns

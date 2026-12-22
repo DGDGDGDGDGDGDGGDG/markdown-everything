@@ -44,6 +44,14 @@ def scores(reading, page_text, real_table_rows=0):
     }
 
 
+def parted(reading, pairs):
+    """How many of these pairs of lines that follow one another on the page are not next to each other here."""
+    def bare(text):
+        return re.sub(r'[\W_]', '', re.sub(r'<[^>]+>', '', text))
+    text = bare(reading)
+    return sum(bare(a)[-14:] + bare(b)[:14] not in text for a, b in pairs)
+
+
 def compare(first, second, page_text, real_table_rows=0, joins=()):
     """Return (verdict, first_scores, second_scores).
 

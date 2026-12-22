@@ -716,12 +716,14 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=(), password=
             rotated_lines = [line for line in source_lines if abs(line.get('dir', (1, 0))[1]) > .1 or line.get('dir', (1, 0))[0] < 0]
             rotated_text = [] if nonvisible_metadata else [''.join(s['text'] for s in line['spans']) for line in rotated_lines]
             vertical_native = '' if nonvisible_metadata else vertical_native_text(source_lines)
+            side_note = ''  # sideways lines beside a page of upright text, kept below it
             if rotated_text:
                 reasons.append(coded('order', 'rotated or vertical text present; verify reading direction and table relationships'))
                 if sum(len(t) for t in rotated_text) > len(text.strip()) * .5:
                     content = text
                 else:
-                    content += '\n\n[Rotated/vertical native source text; layout unresolved]\n' + '\n'.join(rotated_text)
+                    side_note = '\n\n[Rotated/vertical native source text; layout unresolved]\n' + '\n'.join(rotated_text)
+                    content += side_note
             if vertical_native and len(vertical_native.replace('\n', '')) > len(text.strip()) * .5:
                 content = vertical_native
                 reasons.append(coded('order', 'explicit vertical CJK writing read top-to-bottom, columns right-to-left; verify layout'))
@@ -877,15 +879,19 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=(), password=
                     content += ('\n\n[Table rows kept from the first reading: regular rows whose every word is on the page; verify against the page]\n\n'
                                 + '\n\n'.join(kept_tables))
                     reasons.append(coded('table', 'table rows of the first reading kept beside the rebuilt text'))
-            if (not (nonvisible_metadata or hiding_layers or rtl or rotated_text or normalized_orientation or extraction_error)
+            body_pairs = structure.side_figure(structure.page_words(page), page.rect.width)[1]
+            if (not (nonvisible_metadata or hiding_layers or rtl or normalized_orientation or extraction_error)
+                    # a page with sideways lines is judged only if they are a note beside three columns of prose or a side figure
+                    and (not rotated_text or side_note and content.endswith(side_note) and (structure.set_in_three_columns(page) or body_pairs))
                     and not tables and len(text.split()) >= 10):
                 # Last check between the two readers: keep the better one, or flag the page when each is better somewhere.
                 # A page with a table detected is only judged when it is set in two columns of prose, where the first
                 # reader may have run across the columns line by line.
+                content = content.removesuffix(side_note)  # both readings are judged without the sideways lines
                 joins = structure.column_joins(page)
                 glued = [t for t in re.findall(r'[A-Za-z\u201c\u201d\u2018\u2019\'",.:;()\-]{24,}', content)
                          if len(re.findall(r'[a-z]', t)) >= 18 and t.lower() not in text.lower()]
-                if table_found and not joins and len(glued) < 3:
+                if table_found and not joins and len(glued) < 3 and not body_pairs:
                     verdict = 'first'
                 else:
                     second_reading, _ = structure.page_text(page, [])
@@ -894,6 +900,10 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=(), password=
                     if table_found and len(glued) < 3 and (cross_check.crossed(content, joins) < 3
                                         or cross_check.crossed(second_reading, joins) * 3 > cross_check.crossed(content, joins)):
                         verdict = 'first'
+                    # the first reading runs a side figure's lines into the body
+                    apart = [cross_check.parted(reading, body_pairs) for reading in (content, second_reading)]
+                    if apart[0] >= 3 and apart[1] * 3 <= apart[0]:
+                        verdict = 'second'
                 if verdict == 'second':
                     original_name = f'page-{n}-first-reading.md'
                     (output / original_name).write_text(content, encoding='utf-8')
@@ -907,6 +917,7 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=(), password=
                                    f'text rebuilt in reading order, first reading saved as {original_name}; verify visually'))
                 elif verdict == 'neither':
                     reasons.append(coded('other', 'the two text readers disagree and neither is clearly better; compare the first reading with the page text and verify visually'))
+                content += side_note
             content = structure.repair_bar_codes(page, content)
             if extraction_error:
                 reasons.append(coded('other', 'MarkItDown failed; used PDF text extractor'))
