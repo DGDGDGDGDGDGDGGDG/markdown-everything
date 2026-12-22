@@ -6,6 +6,7 @@ const PYODIDE = 'https://cdn.jsdelivr.net/pyodide/v314.0.8/full/pyodide.mjs';
 const MODULES = [
   'convert.py', 'office.py', 'sheets.py', 'docx_reader.py', 'pptx_reader.py',
   'xlsx_reader.py', 'conversion_metadata.py', 'web_convert.py',
+  'flagcodes.py', 'picture_text.py', 'positions.py',
 ];
 
 async function start() {
