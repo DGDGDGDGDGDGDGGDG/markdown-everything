@@ -21,6 +21,13 @@ items, columns = structure.reading_order(boxes)
 assert columns and items.index((0, 39)) < items.index((1, 0)) < items.index((1, 39)) < items.index((2, 0))
 
 
+# 1b. The lines that follow one another on such a page include the step from the foot of a column to the next.
+words = [(x, 40 + 10 * i, x + 168, 49 + 10 * i, f'c{c}l{i}', 3 * c, i, 0) for c, x in enumerate((45, 221, 397))
+         for i in range(40)]
+pairs = structure.column_pairs(words)
+assert ('c0l39', 'c1l0') in pairs and ('c1l39', 'c2l0') in pairs and len(pairs) == 119, len(pairs)
+assert structure.column_pairs(words[:80]) == []
+
 # 2. A line that runs on over a gutter is cut where the next column begins; a heading across the page is not.
 def line(x0, x1, y, key):
     return [(x0, y, x1, y + 9, key)]

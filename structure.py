@@ -1885,6 +1885,28 @@ def set_in_three_columns(page):
     return bool(three_columns(line_boxes(lines)))
 
 
+def column_pairs(words):
+    """Pairs of lines that follow one another on a page of three columns: down each column, and from the foot of
+    one to the head of the next. Empty for any other page."""
+    lines = {}
+    for w in words:
+        lines.setdefault(w[5:7], []).append(w)
+    lines = at_column_gutters(lines)
+    thirds = three_columns(line_boxes(lines))
+    if not thirds:
+        return []
+    pairs, ends = [], []
+    for part in thirds[0]:
+        wide = sorted(b[2] - b[0] for b in part)[len(part) // 2] * .6
+        part = sorted(part, key=lambda b: b[1])
+        text = [' '.join(w[4] for w in sorted(lines[b[4]], key=lambda w: w[0])) for b in part]
+        full = [i for i, b in enumerate(part) if b[2] - b[0] >= wide]
+        pairs += [(text[i], text[i + 1]) for i in full
+                  if i + 1 in full and part[i + 1][1] - part[i][3] < part[i][3] - part[i][1]]
+        ends.append((text[full[0]], text[full[-1]]))
+    return pairs + [(foot, head) for (_, foot), (head, _) in zip(ends, ends[1:])]
+
+
 def at_column_gutters(lines):
     """{key: words} for a page of three columns, with each line cut where it runs on over a gutter.
 

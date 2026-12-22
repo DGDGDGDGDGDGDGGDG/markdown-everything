@@ -879,7 +879,8 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=(), password=
                     content += ('\n\n[Table rows kept from the first reading: regular rows whose every word is on the page; verify against the page]\n\n'
                                 + '\n\n'.join(kept_tables))
                     reasons.append(coded('table', 'table rows of the first reading kept beside the rebuilt text'))
-            body_pairs = structure.side_figure(structure.page_words(page), page.rect.width)[1]
+            words = structure.page_words(page)
+            body_pairs = structure.side_figure(words, page.rect.width)[1] or structure.column_pairs(words)
             if (not (nonvisible_metadata or hiding_layers or rtl or normalized_orientation or extraction_error)
                     # a page with sideways lines is judged only if they are a note beside three columns of prose or a side figure
                     and (not rotated_text or side_note and content.endswith(side_note) and (structure.set_in_three_columns(page) or body_pairs))
@@ -900,9 +901,9 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=(), password=
                     if table_found and len(glued) < 3 and (cross_check.crossed(content, joins) < 3
                                         or cross_check.crossed(second_reading, joins) * 3 > cross_check.crossed(content, joins)):
                         verdict = 'first'
-                    # the first reading runs a side figure's lines into the body
+                    # the first reading runs a side figure's lines into the body, or sets the running head between columns
                     apart = [cross_check.parted(reading, body_pairs) for reading in (content, second_reading)]
-                    if apart[0] >= 3 and apart[1] * 3 <= apart[0]:
+                    if apart[0] >= 2 and apart[1] * 3 <= apart[0]:
                         verdict = 'second'
                 if verdict == 'second':
                     original_name = f'page-{n}-first-reading.md'
