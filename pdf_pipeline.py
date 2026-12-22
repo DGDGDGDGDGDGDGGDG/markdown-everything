@@ -64,6 +64,15 @@ def native_table_markdown(table):
     return structure.table_markdown(table)
 
 
+def grid_written(native_table, content):
+    """True when every data row of the grid is already in the text, raised-figure marks aside: the page text marks
+    them, a grid does not (or holds them escaped)."""
+    # only a note mark set off by a space is such a mark; a power or a subscript is part of the value
+    bare = lambda s: ''.join(re.sub(r'(?:\s<su[bp]>\s*|<su[bp]>\s+)([^<]*)</su[bp]>', r' \1', s).split())
+    written = bare(content)
+    return all(bare(row) in written for row in native_table.splitlines()[2:])
+
+
 def ocr_trail(table):
     """Notes and source lines read below a scanned table, as plain text after it."""
     return ''.join('\n\n' + line for line in table.get('trail', []) if line)
@@ -785,6 +794,7 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=(), password=
             if has_graphics:
                 reasons.append(coded('diagram', 'vector graphics may include charts, diagrams or tables'))
             table_found = False
+            written_rows = 0  # table rows the page was rewritten with from its own checked tables
             ocr_found = []
             tables, rejected = structure.checked_tables(page)
             if nonvisible_metadata or hiding_layers:
@@ -822,6 +832,7 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=(), password=
                     original_name = f'page-{n}-first-reading.md'
                     (output / original_name).write_text(content, encoding='utf-8')
                     content, _ = structure.page_text(page, [{**t, 'rule': True} for t in tables], markdown=True)
+                    written_rows = sum(len(t['rows']) + 2 for t in ruled) if all(t.get('stepped') for t in ruled) else 0
                     reasons.append(coded('table', f'table with multi-line cells rebuilt from the page by columns and rows; first reading saved as {original_name}; verify visually'))
             detected_rows = 0
             try:
@@ -856,6 +867,7 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=(), password=
             if has_superscript or math_symbols or equation:
                 reasons.append(coded('formula', 'possible equation or superscript; verify relevant formulas visually'))
             pipe_rows = len(re.findall(r'^\s*\|', content, re.MULTILINE))
+            detected_rows = max(detected_rows, written_rows)  # two tables of one page: one grid is no measure of both
             # Words run together (no spaces) show the first extractor lost the line layout on this page.
             run_together = any(word.lower() not in text.lower() for word in re.findall(r'[A-Za-z]{25,}', content))
             if (not (nonvisible_metadata or hiding_layers) and pipe_rows >= 6
@@ -1230,9 +1242,7 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=(), password=
             content = structure.drop_pie_ocr_lines(structure.drop_empty_tables(content, text))
             for table in tables:
                 native_table = native_table_markdown(table)
-                data_rows = native_table.splitlines()[2:]
-                squashed = ' '.join(content.split())
-                if data_rows and not all(' '.join(row.split()) in squashed for row in data_rows):
+                if not grid_written(native_table, content):
                     content += '\n\n[Supplemental native table grid; verify headers, merged cells and values against the page]\n\n' + native_table
             if positioned:
                 content = structure.mark_in_tables(content, positioned)

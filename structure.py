@@ -3034,7 +3034,8 @@ def checked_tables(page):
         # A table the rules marked only in part (sub-headings, the heading and the last rows lie outside the
         # rules) gives way to one that holds it whole: its letters and digits contain all of the old table's.
         def letters(*tables):
-            return Counter(re.sub(r'\W', '', ''.join(c for t in tables for row in [t['header'], *t['rows']] for c in row)))
+            # a heading written over each column it spans holds no more of the page than one written once
+            return Counter(re.sub(r'\W', '', ''.join(c for t in tables for row in [t.get('unspread', t['header']), *t['rows']] for c in row)))
         if overlapping and all((rect + (-3, -3, 3, 3)).contains(pdfengine.Rect(t['bbox'])) for t in overlapping) \
                 and not letters(*overlapping) - letters(table) and letters(table) - letters(*overlapping):
             good = [t for t in good if t not in overlapping]
