@@ -572,6 +572,9 @@ def slide_records(source, out, flags):
             markdown = f'## Page {number}\n\n{text}' + ''.join(f'\n\n[{n}]' for n in notes)
             records.append(structure.record(number, text, tables, reasons, notes, ocr, markdown,
                                             ['order'] if columns else []))
+            title = slide.title
+            names = (slide.section, title.text if title is not None and title.has_text else '')
+            records[-1]['section'] = [' '.join(name.split()) for name in names if name.strip()]
     return records
 
 
@@ -598,7 +601,7 @@ def pages(source, out):
         records = slide_records(source, out, flags)
         (out / 'report.json').write_text(json.dumps({'source': str(source), 'pages': [
             {'page': r['page'], 'reasons': r['reasons'], 'flags': r['flags'],
-             'flag_details': r['flag_details'], 'image': None} for r in records]}), encoding='utf-8')
+             'flag_details': r['flag_details'], 'section': r['section'], 'image': None} for r in records]}), encoding='utf-8')
     (out / 'pages.json').write_text(json.dumps(records), encoding='utf-8')
     (out / 'extracted.md').write_text('\n\n'.join(r['markdown'] for r in records), encoding='utf-8')
     return records
