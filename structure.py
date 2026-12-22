@@ -3280,8 +3280,11 @@ def side_by_side(found):
 
 
 def repair_cmex_codes(page, text):
-    """Replace (cid:N) codes in MarkItDown text when the page uses the TeX extension font."""
-    if not any('CMEX' in f[3].upper() for f in page.get_fonts()):
+    """Replace (cid:N) codes in MarkItDown text when the page uses the TeX symbol or extension font."""
+    fonts = [f[3].upper() for f in page.get_fonts()]
+    if any('CMSY' in f for f in fonts):  # the bars of TeX's symbol font, on codes no other math font leaves unnamed
+        text = text.replace('(cid:107)', '‖').replace('(cid:106)', '|')
+    if not any('CMEX' in f for f in fonts):
         return text
     return re.sub(r'\(cid:(\d+)\)', lambda m: CMEX.get(int(m.group(1)), m.group(0)), text)
 
@@ -4404,6 +4407,22 @@ def unjustify_tables(content):
         if line is not None:
             out.append(line)
     return '\n'.join(out)
+
+
+def columns_mixed(page, content):
+    """True when the first reading cut a page set in columns into table cells: many neighbouring lines of its prose,
+    as the page's own columns give them, are no longer neighbours in the reading."""
+    if not column_parts(page.get_text('words'), page.rect.width):
+        return False
+
+    def bare(s):
+        return re.sub(r'[^a-z0-9]', '', re.sub(r'<[^>]+>', '', s).lower())
+
+    own = page_text(page, [])[0].splitlines()
+    text = bare(content)
+    pairs = [bare(a)[-14:] + bare(b)[:14] for a, b in zip(own, own[1:])
+             if len(re.findall('[A-Za-z]{2,}', a)) >= 3 and len(re.findall('[A-Za-z]{2,}', b)) >= 3]
+    return len(pairs) >= 20 and sum(pair not in text for pair in pairs) > .4 * len(pairs)
 
 
 def drop_empty_tables(content, page_text=''):
