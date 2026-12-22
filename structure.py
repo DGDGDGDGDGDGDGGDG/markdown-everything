@@ -1937,9 +1937,10 @@ def three_columns(group):
     """Three columns of running text parted by narrow gutters: (the columns, the boxes across them), or None.
 
     A gazette sets its gutters under the 10 points the usual cut asks for. Three wide columns with many lines each,
-    and hardly a line across them, are read one after the other.
+    and hardly a line across them, are read one after the other. A page with lists of names or only part filled has
+    too few long lines for that, and is known by its grid instead (see grid_cuts).
     """
-    if len(group) < 45:
+    if len(group) < 30:
         return None
     low, high = min(b[0] for b in group), max(b[2] for b in group)
     span = high - low
@@ -1950,18 +1951,60 @@ def three_columns(group):
         crossed, x = min((sum(b[0] < x - 1 and b[2] > x + 1 for b in group), x)
                          for x in range(int(low + (share - .07) * span), int(low + (share + .07) * span) + 1))
         if crossed > max(3, .06 * len(group)):
-            return None
+            break
         cuts.append(x)
-    parts, spanning = [[], [], []], []
+    if len(cuts) == 2 and len(group) >= 45:
+        parts, spanning = split_at(group, cuts)
+        # each column holds running text: a list of names may make most lines of one column short, but not all of them
+        if all(sum(b[2] - b[0] >= .2 * span for b in part) >= 15 for part in parts):
+            return parts, spanning
+    cuts = grid_cuts(group)
+    return split_at(group, cuts) if cuts else None
+
+
+def split_at(group, cuts):
+    """(the boxes of each column between the cuts, the boxes across a cut)."""
+    parts, spanning = [[] for _ in range(len(cuts) + 1)], []
     for b in group:
         if any(b[0] < x - 1 and b[2] > x + 1 for x in cuts):
             spanning.append(b)
         else:
             parts[sum((b[0] + b[2]) / 2 > x for x in cuts)].append(b)
-    # each column holds running text: a list of names may make most lines of one column short, but not all of them
-    if any(sum(b[2] - b[0] >= .2 * span for b in part) < 15 for part in parts):
-        return None
     return parts, spanning
+
+
+def grid_cuts(group):
+    """The two gutters of a page set on a grid of three equal columns, or None.
+
+    Each column starts at a left edge that several lines share, the three edges are evenly spaced, and some lines
+    fill a column from edge to edge, as justified prose does and the cells of a table seldom do. A masthead or a
+    table across the page may cross the gutters, but only so many lines.
+    """
+    upright = [b for b in group if not (b[3] - b[1] > 50 and b[3] - b[1] > 3 * (b[2] - b[0]))]  # no sideways stamp
+    if len(upright) < 30:
+        return None
+    starts = Counter(round(b[0]) for b in upright)
+    low, high = min(x for x, n in starts.items() if n >= 4) if max(starts.values()) >= 4 else 0, max(b[2] for b in upright)
+    width = (high - low) / 3
+    if not low or width < 100:
+        return None
+    edges = [low]
+    for i in (1, 2):
+        near = [x for x, n in starts.items() if n >= 4 and abs(x - low - i * width) <= .06 * width]
+        if not near:
+            return None
+        edges.append(min(near))  # the margin, not the indent that more lines may start at
+    if abs(edges[2] - 2 * edges[1] + edges[0]) > 2:
+        return None
+    cuts = [x - 2.5 for x in edges[1:]]
+    parts, spanning = split_at(upright, cuts)
+    measure = edges[1] - edges[0]
+    full = sum(.75 * measure <= b[2] - b[0] <= measure for part in parts for b in part)
+    # a page that is all lists of names has next to no full lines, but very many that start exactly on the grid
+    listed = all(sum(abs(b[0] - x) <= 1 for b in part) >= 40 for x, part in zip(edges, parts))
+    if full < (1 if listed else 6) or len(spanning) > .2 * len(upright) or any(len(part) < 6 for part in parts):
+        return None
+    return cuts
 
 
 def reading_order(boxes):
@@ -3591,7 +3634,7 @@ def page_text(page, tables, *, horizontal_only=False, markdown=False):
     bands = []
     # two columns of prose are read one after the other; each is laid out on its own, so that no row, table of
     # figures or styled line of one column takes in words of the other
-    parts = column_parts(free, page.rect.width)
+    parts = None if set_in_three_columns(page) else column_parts(free, page.rect.width)
     if parts and figures:
         for n, part in enumerate(parts):
             parts[n], found = figure_bands(part)
