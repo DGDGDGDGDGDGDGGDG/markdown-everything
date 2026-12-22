@@ -20,13 +20,13 @@ def pieces(page, drawings):
         for item in items:
             if item[0] == 'l':
                 a, b = item[1], item[2]
-                if abs(a.x - b.x) < .5 and abs(a.y - b.y) > 8:
+                if abs(a.x - b.x) < .5 and abs(a.y - b.y) > 4:
                     upright.append((a.x, min(a.y, b.y), max(a.y, b.y)))
                 elif abs(a.y - b.y) < .5 and abs(a.x - b.x) > 20:
                     flat.append((a.y, min(a.x, b.x), max(a.x, b.x)))
             elif item[0] == 're':
                 r = item[1]
-                if r.width <= 1.5 and r.height > 8:
+                if r.width <= 1.5 and r.height > 4:
                     upright.append(((r.x0 + r.x1) / 2, r.y0, r.y1))
                 elif r.height <= 1.5 and r.width > 20:
                     flat.append(((r.y0 + r.y1) / 2, r.x0, r.x1))
@@ -118,9 +118,11 @@ def ruled_columns(page, placed, upright, flat):
             continue
         used_rules.update(id(u) for u in group)
         edges = sorted(u[0] for u in group)
-        if len(edges) > 10 or min(b - a for a, b in zip(edges, edges[1:])) < 25:
-            continue  # rules this close or this many are a chart's grid, not columns
         top, bottom = min(u[1] for u in group), max(u[2] for u in group)
+        # many columns are believed only where leader dots run the row labels out to the first one
+        if min(b - a for a, b in zip(edges, edges[1:])) < 25 or len(edges) > 10 and not (
+                len(edges) <= 16 and dotted_labels(placed, edges[0], top, bottom)):
+            continue  # rules this close or this many are a chart's grid, not columns
         left, right = edges[0], edges[-1]
         across = [f for f in flat if top - 2 < f[0] < bottom + 2 and f[1] <= left + 8 and f[2] >= right - 8
                   and top + 2 < f[0] < bottom - 2]
@@ -128,7 +130,12 @@ def ruled_columns(page, placed, upright, flat):
             continue  # two rules alone are a side bar or a quotation
         if across:  # the rule under the heading shows how far the table reaches
             left, right = min(left, across[0][1]), max(right, across[0][2])
-        outer = [f for f in flat if abs(f[0] - top) <= 3 or abs(f[0] - bottom) <= 3]
+        labels = [] if across else dotted_labels(placed, left, top, bottom)
+        if labels:  # row labels dotted out to the first rule are a column of their own, left of it
+            left = min(w[0] for w in labels)
+            # and so are the figures beyond the last rule, where the page leaves the last column open
+            beyond = [w[2] for w, _ in placed if top < (w[1] + w[3]) / 2 < bottom and right <= w[0] < right + (edges[-1] - edges[-2]) * 1.5]
+            right = max([right, *beyond])
         region = pdfengine.Rect(left - 3, top - 1, right + 3, bottom + 1)
         inside = [w for w, _ in placed if region.contains(structure.centre(w)) and w[3] - w[1] > 2]
         if len(inside) < 8 or len({w[5:8] for w in inside}) != len(inside):
@@ -163,6 +170,8 @@ def ruled_columns(page, placed, upright, flat):
         cuts = sorted(f[0] for f in across)
         def band(l):
             return sum(l['y'] > c for c in cuts)
+        if labels:
+            body = unwrapped(body, inner, height)
         grouped = []
         for l in body:
             if grouped and band(grouped[-1][0]) == band(l):
@@ -172,6 +181,9 @@ def ruled_columns(page, placed, upright, flat):
         rows = []
         for group in grouped:
             parts = [one_row(l) for l in group]
+            for l, p in zip(group, parts):
+                if l.get('lead'):
+                    p[0] = structure.clean(l['lead'] + ' ' + p[0])
             if len(cuts) > 1 and len(parts) > 1 and sum(bool(p[0]) for p in parts) == 1 and one_row_each([p for p in parts if any(p[1:])]):
                 label = next(p[0] for p in parts if p[0])
                 rows += [[label, *p[1:]] for p in parts if any(p[1:])]  # a label over several figure rows: one row per line, label repeated
@@ -195,7 +207,7 @@ def ruled_columns(page, placed, upright, flat):
         rows = merged
         columns = len(inner) + 1
         # a row of one run in the first column, between the rules, names the group of rows below it
-        sections = [r for r in rows if r[0] and not any(r[1:]) and len(across) > 1]
+        sections = [r for r in rows if r[0] and not any(r[1:]) and (len(across) > 1 or labels)]
         counted = [r for r in rows if r not in sections]
         if len(counted) < 2 or sum(bool(c) for r in counted for c in r) < .85 * len(counted) * columns:
             continue
@@ -204,6 +216,32 @@ def ruled_columns(page, placed, upright, flat):
         found.append({'header': header, 'rows': rows, 'bbox': list(region), 'words': {w[5:8] for w in inside},
                       'covered': False, 'fractions': 0, 'rule': True})
     return found
+
+
+def dotted_labels(placed, edge, top, bottom):
+    """The words of row labels left of a table's first rule, when at least three of them are dotted out to it."""
+    left = [w for w, _ in placed if top < (w[1] + w[3]) / 2 < bottom and w[2] <= edge + 2 and w[4].strip()]
+    ends = [w for w in left if edge - w[2] <= 12 and re.search(r'[.\u2026\ufffd]{4,}$', w[4])]
+    return left if len(ends) >= 3 else []
+
+
+def unwrapped(lines, inner, height):
+    """A label written over several lines, each indented past its first, with the figures on the last: one line."""
+    joined, waiting = [], []
+    for l in lines:
+        items = sorted(l['items'], key=lambda w: w[0])
+        only_label = items[-1][2] <= inner[0] and not re.search(r'[.\u2026\ufffd]{4,}$|:$', items[-1][4])
+        if waiting and items[0][0] <= waiting[0][0] + 1:
+            joined += [w[1] for w in waiting]  # not indented past the first line: the lines before stand alone
+            waiting = []
+        if only_label:
+            waiting.append((items[0][0], l))
+            continue
+        if waiting:
+            l = dict(l, lead=' '.join(w[4] for _, part in waiting for w in sorted(part['items'], key=lambda w: w[0])))
+            waiting = []
+        joined.append(l)
+    return joined + [w[1] for w in waiting]
 
 
 def one_row_each(parts):
@@ -485,6 +523,68 @@ def loose_tables(page, placed, drawings):
     return found
 
 
+def label_tables(page, placed, flat):
+    """A narrow column of row labels beside a column of running text, the rows parted by rules of one width
+    (a prompt and its answer, a sentence and its translations): each band between two rules is one row."""
+    words = [w for w, _ in placed if w[4].strip() and w[3] - w[1] > 2]
+    if len({w[5:8] for w in words}) != len(words):
+        return []
+    widths = {}
+    for y, x0, x1 in flat:
+        if x1 - x0 >= .4 * page.rect.width:
+            key = next((k for k in widths if abs(k[0] - x0) <= 3 and abs(k[1] - x1) <= 3), (x0, x1))
+            widths.setdefault(key, set()).add(round(y, 1))
+    found = []
+    for (left, right), ys in widths.items():
+        ys = sorted(ys)
+        def gaps(inside):
+            spans = []
+            height = median(w[3] - w[1] for w in inside)
+            for a, b in sorted((w[0], w[2]) for w in inside):
+                if spans and a - spans[-1][1] < height:
+                    spans[-1][1] = max(spans[-1][1], b)
+                else:
+                    spans.append([a, b])
+            return spans
+
+        runs, current = [], []
+        for top, bottom in zip(ys, ys[1:]):
+            if bottom - top <= 2:
+                continue
+            inside = [w for w in words if top < (w[1] + w[3]) / 2 < bottom and left - 3 <= w[0] and w[2] <= right + 3]
+            spans = gaps(inside) if inside else []
+            if len(spans) >= 2 and spans[0][1] - left <= .3 * (right - left):
+                current.append((top, bottom, inside))
+            else:  # a caption, a heading or the space between two tables: the rows stop here
+                runs.append(current)
+                current = []
+        runs.append(current)
+        for bands in runs:
+            if len(bands) < 3:
+                continue
+            everything = [w for _, _, inside in bands for w in inside]
+            height = median(w[3] - w[1] for w in everything)
+            spans = gaps(everything)
+            if len(spans) != 2 or spans[0][1] - left > .3 * (right - left) or spans[1][1] - spans[1][0] < .5 * (right - left):
+                continue
+            split = (spans[0][1] + spans[1][0]) / 2
+            cells = []
+            for _, _, inside in bands:
+                parts = [[w for w in inside if w[2] < split], [w for w in inside if w[0] > split]]
+                cells.append([[structure.line_groups(part, height * .45) if part else []][0] for part in parts])
+            if any(not label or not text or sum(len(l['items']) for l in label) > 4 for label, text in cells):
+                continue
+            if max(len(text) for _, text in cells) < 3:
+                continue  # short cells all through: an ordinary table, left to the other readers
+            read = lambda lines: structure.clean(' '.join(' '.join(w[4] for w in sorted(l['items'], key=lambda w: w[0]))
+                                                          for l in lines))
+            rows = [[read(label), read(text)] for label, text in cells]
+            found.append({'header': rows[0], 'rows': rows[1:],
+                          'bbox': [left - 3, bands[0][0] - 1, right + 3, bands[-1][1] + 1],
+                          'words': {w[5:8] for w in everything}, 'covered': False, 'fractions': 0, 'rule': True})
+    return found
+
+
 def banded_tables(page, placed, drawings):
     upright, flat, fills = pieces(page, drawings)
     area = abs(page.rect)
@@ -498,7 +598,7 @@ def banded_tables(page, placed, drawings):
               if not any(pdfengine.Rect(r['bbox']).intersects(pdfengine.Rect(t['bbox'])) for r in ruled)]
     extra = []
     for reader, arguments in ((zebra_tables, (page, placed, fills, drawings)), (leader_tables, (page, placed)),
-                              (loose_tables, (page, placed, drawings))):
+                              (loose_tables, (page, placed, drawings)), (label_tables, (page, placed, flat))):
         try:
             extra += reader(*arguments)
         except Exception:  # a table reader that fails finds no table; the page is read without it

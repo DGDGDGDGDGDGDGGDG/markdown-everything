@@ -6,6 +6,7 @@ value at all ("(cid:12)", control characters). The functions here repair what a 
 count what is left, so a page can be flagged. They work on plain strings and on the positioned characters.
 """
 import re
+import unicodedata
 from difflib import SequenceMatcher
 
 # Adobe Symbol encoding, as the private-use codes U+F020..U+F0FF of Office documents point at it.
@@ -116,6 +117,34 @@ def joined_entries(text):
         out.append(line)
         i += 1
     return '\n'.join(out)
+
+
+# Accent signs TeX prints as characters of their own, and the combining mark each stands for.
+OVERLAID = {'\u00b4': '\u0301', '`': '\u0300', '\u02c6': '\u0302', '\u02dc': '\u0303', '\u00a8': '\u0308',
+            '\u02da': '\u030a', '\u02c7': '\u030c'}
+
+
+def overlaid_accents(spans, words):
+    """{word as read: word with its accents joined} for accent signs drawn over the letter that follows them.
+    spans is the page's text trace (characters with their boxes, in drawing order)."""
+    chars = [(chr(c[0]), c[3]) for span in spans for c in span['chars']]
+    pairs = set()
+    for (mark, a), (letter, b) in zip(chars, chars[1:]):
+        if mark in OVERLAID and letter.isalpha() and b[0] < (a[0] + a[2]) / 2 < b[2] and abs(a[3] - b[3]) < .5 * (b[3] - b[1]):
+            pairs.add(mark + letter)
+    if not pairs:
+        return {}
+    join = lambda m: unicodedata.normalize('NFC', {'\u0131': 'i', '\u0237': 'j'}.get(m[0][1], m[0][1]) + OVERLAID[m[0][0]]) \
+        if m[0] in pairs else m[0]
+    pattern = re.compile('[' + re.escape(''.join(OVERLAID)) + r'][^\W\d_]')
+    return {word: fixed for word in words for fixed in [pattern.sub(join, word)] if fixed != word}
+
+
+def composed(text, fixes):
+    """The text with each word of overlaid_accents written with its accents joined."""
+    for word in sorted(fixes, key=len, reverse=True):
+        text = text.replace(word, fixes[word]).replace(word.replace('`', '\\`'), fixes[word])  # as escaped in a table cell
+    return text
 
 
 def fix_text(text):
