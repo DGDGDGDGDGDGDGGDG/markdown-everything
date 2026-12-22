@@ -772,7 +772,7 @@ def slide_markdown(deck, slide, flags):
         body = slide.notes.body
         notes = '\n'.join(rich(p, body.rels) for p in body.paragraphs)
         if notes.strip():
-            text = (text + '\n\n### Notes:\n' + notes).strip()
+            text = (text + '\n\n### Speaker notes:\n' + notes).strip()
     return text
 
 
