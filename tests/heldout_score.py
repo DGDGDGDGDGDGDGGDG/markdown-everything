@@ -111,7 +111,9 @@ def found(expected, text, table, category=''):
     keep = '_' in normalise(expected)
     keep_up = '^' in normalise(expected)
     norm_text = normalise(text, keep, keep_up)
-    if normalise(expected, keep, keep_up) in norm_text:
+    # line by line as well: in the whole text, a bullet dot after a line ending in ")" reads as a product and is dropped
+    if normalise(expected, keep, keep_up) in norm_text or (expected.startswith('·') and any(
+            normalise(expected, keep, keep_up) in normalise(line, keep, keep_up) for line in text.splitlines())):
         # met only because the spelling of the formula was relaxed (reorder, product brackets, dot): counted separately
         if normalise(expected, keep, keep_up, strict=True) not in normalise(text, keep, keep_up, strict=True):
             MIXED_MATCHES.append(expected)
@@ -166,6 +168,14 @@ def lost_lines(pdf, markdowns):
     return lost, checked
 
 
+# How the notes and blocks the converter adds below a page's text begin. Text that merely starts with "[" ("[FR Doc.")
+# is part of the page.
+ADDED_BELOW = re.compile(r'^\[(?:Arrows between|Chart |Connector lines|Displayed equations|Embedded text layer|Equations with|'
+                         r'Large brace|Local OCR|MathML|Numbers the figure|PDF |Pie chart|Positions on|Rotated/|Sideways |'
+                         r'Stacked fractions|Styled text|Sums, products|Supplemental |Table rows kept|Text inside|Tick labels|'
+                         r'View the whole|Words in this image)', re.M)
+
+
 def broken_neighbours(pdf, markdowns):
     """(broken, checked): neighbouring prose lines of the PDF's text layer that are no longer neighbours in the output.
 
@@ -180,7 +190,7 @@ def broken_neighbours(pdf, markdowns):
     document = pypdfium2.PdfDocument(str(pdf))
     for page, markdown in zip(document, markdowns):
         lines = page.get_textpage().get_text_range().replace('\ufffe', '-').replace('\x02', '-').splitlines()
-        text = bare(markdown.split('\n[')[0])  # the notes and blocks added below the text repeat parts of it
+        text = bare(ADDED_BELOW.split(markdown)[0])  # the notes and blocks added below the text repeat parts of it
         for a, b in zip(lines, lines[1:]):
             if len(re.findall('[A-Za-z]{2,}', a)) >= 3 and len(re.findall('[A-Za-z]{2,}', b)) >= 3:
                 a, b = bare(a)[-14:], bare(b)[:14]
