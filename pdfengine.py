@@ -407,6 +407,10 @@ class Page:
         self.rotation = self._turn = degrees % 360
         self._reset()
 
+    def turn(self, degrees):
+        """Turn the page clockwise from how it is shown now, keeping any rotation the file gave it."""
+        self.set_rotation(self._turn + degrees)
+
     def remove_rotation(self):
         """Keep the displayed appearance but report no rotation; positions are already in page space."""
         self.rotation = 0

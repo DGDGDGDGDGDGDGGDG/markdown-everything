@@ -617,6 +617,7 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=(), password=
                     page_lines.append([])
             normalized_orientation = False
             shown_size = (page.rect.width, page.rect.height)
+            picture_turn = 0  # degrees, anticlockwise, that bring a picture of such a page back to how it is shown
             turn_back = None  # maps a box of a page turned here back to the page as it is shown
             # A landscape table can be physically painted sideways without /Rotate.
             # Normalize only a strongly dominant quarter-turn on vector/text pages;
@@ -632,11 +633,12 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=(), password=
                 total = sum(orientations.values())
                 direction, count = orientations.most_common(1)[0] if orientations else ((1, 0), 0)
                 if total and count / total > .8 and direction in ((0, -1), (0, 1)):
-                    page.set_rotation(90 if direction == (0, -1) else 270)
+                    page.turn(90 if direction == (0, -1) else 270)
                     page.remove_rotation()
                     width, height = shown_size
                     turn_back = ((lambda b, h=height: (b[1], h - b[2], b[3], h - b[0])) if direction == (0, -1)
                                  else (lambda b, w=width: (w - b[3], b[0], w - b[1], b[2])))
+                    picture_turn = 90 if direction == (0, -1) else -90
                     normalized_orientation = True
             single = pdfengine.open()
             single.insert_pdf(document, from_page=index, to_page=index)
@@ -993,13 +995,17 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=(), password=
                     scale = image_scale
                     if not default_pictures:  # a very large sheet must not exhaust memory
                         scale = min(scale, PICTURE_SIDE / max(page.rect.width, page.rect.height))
-                    page.get_pixmap(matrix=pdfengine.Matrix(scale, scale), alpha=False).save(str(output / name))
+                    picture = page.get_pixmap(matrix=pdfengine.Matrix(scale, scale), alpha=False)
+                    if picture_turn:  # saved as the page is shown, which is what the boxes in pages.json refer to
+                        picture.image.rotate(picture_turn, expand=True).save(str(output / name))
+                    else:
+                        picture.save(str(output / name))
                     pictured.append(name)
                 return name
 
             def reading_picture():
                 """The path of the 1.5x PNG of this page that OCR reads."""
-                if default_pictures:
+                if default_pictures and not picture_turn:  # OCR reads a page turned here upright
                     return str(output / page_picture())
                 path = Path(tmp) / f'read-{n}.png'
                 if not path.is_file():

@@ -5,8 +5,8 @@ UNREAD_REASON = coded('picture_text_left_out', 'words inside pictures on this pa
                                                'check them against the page')
 HEAD = 12  # points: the longest side of an arrowhead
 REACH = 8  # points between the end of a connector and the box it points at
-
-
+TOUCH = 3  # points between the end of a connector and its arrowhead
+WORDS = 8  # the most words in the label of a diagram box
 def entry(kind, lines, bbox=None):
     """One picture-text record. kind: figure (drawn figure with a text layer or outlined letters), ocr, diagram."""
     return {'kind': kind, 'text': '\n'.join(lines), 'bbox': [round(float(v), 1) for v in bbox] if bbox else None}
@@ -17,36 +17,66 @@ def _near(point, rect, reach):
     return max(rect[0] - x, 0, x - rect[2]) <= reach and max(rect[1] - y, 0, y - rect[3]) <= reach
 
 
+def _head(drawing):
+    """Whether a small drawing is an arrowhead: filled and pointed. A square or a round dot is a chart marker."""
+    rect, items = drawing['rect'], drawing['items']
+    return (drawing.get('fill') is not None and 1 <= min(rect.width, rect.height) and 1.4 <= max(rect.width, rect.height) <= HEAD
+            and 2 <= len(items) <= 6 and any(i[0] == 'l' for i in items))
+
+
+def _holds(box, rect):
+    """Whether the middle of a drawing lies inside a box that is not just the same outline drawn again."""
+    x, y = (rect[0] + rect[2]) / 2, (rect[1] + rect[3]) / 2
+    same = all(abs(a - b) <= 2 for a, b in zip(box, rect))
+    return not same and box[0] + 1 < x < box[2] - 1 and box[1] + 1 < y < box[3] - 1
+
+
+def _boxes(drawings, words, limit):
+    """[(rect, label)] of the outlined boxes that hold a short label and nothing else.
+
+    A plot frame or a legend also holds words, but it holds curves, markers or sample strokes too."""
+    found = []
+    for drawing in drawings:
+        rect, items = drawing['rect'], drawing['items']
+        if drawing.get('color') is None or rect.width < 20 or rect.height < 10 or rect.width * rect.height > limit \
+                or not (len(items) > 2 or items[0][0] == 're'):
+            continue
+        box = tuple(rect)
+        inside = [w for w in words if box[0] <= (w[0] + w[2]) / 2 <= box[2] and box[1] <= (w[1] + w[3]) / 2 <= box[3]]
+        label = ' '.join(w[4] for w in inside)
+        if not inside or len(inside) > WORDS or not any(c.isalpha() for c in label):
+            continue
+        if any(_holds(box, tuple(other['rect'])) for other in drawings):
+            continue
+        found.append((box, label))
+    return found
+
+
 def arrows(page):
     """[(from label, to label, box)] for drawn connectors with an arrowhead that join two boxes holding words.
 
-    Conservative on purpose: a line without a head, or with an end that touches no worded box, is not reported."""
+    Strict on purpose, because a wrong arrow is worse than none: each box is outlined and holds only its label,
+    the head is a filled point at the very end of a straight line, and both ends stop at the edge of a box. Lines
+    of charts (curves, axes, legend strokes) do not meet all of this."""
     drawings = page.get_drawings()
     words = page.get_text('words')
-    limit = .4 * page.rect.width * page.rect.height
-    boxes, heads, lines = [], [], []
-    for drawing in drawings:
-        rect = drawing['rect']
-        items = drawing['items']
-        if max(rect.width, rect.height) <= HEAD:
-            if len(items) >= 2:
-                heads.append(rect)
-        elif rect.width >= 20 and rect.height >= 10 and rect.width * rect.height <= limit \
-                and (len(items) > 1 or items[0][0] == 're'):
-            inside = [w for w in words if rect.x0 <= (w[0] + w[2]) / 2 <= rect.x1 and rect.y0 <= (w[1] + w[3]) / 2 <= rect.y1]
-            if inside and len(inside) <= 12:
-                boxes.append((tuple(rect), ' '.join(w[4] for w in inside)))
-        if items and all(i[0] == 'l' for i in items) and max(rect.width, rect.height) > HEAD and drawing.get('color') is not None:
-            start, end = items[0][1], items[-1][2]
-            lines.append(((start.x, start.y), (end.x, end.y), rect))
+    boxes = _boxes(drawings, words, .15 * page.rect.width * page.rect.height)
+    if len(boxes) < 2:
+        return []
+    heads = [d['rect'] for d in drawings if _head(d)]
     found, seen = [], set()
-    for start, end, rect in lines:
-        tips = [any(_near(p, h, 4) for h in heads) for p in (start, end)]
+    for drawing in drawings:
+        items, rect = drawing['items'], drawing['rect']
+        if drawing.get('color') is None or len(items) != 1 or items[0][0] != 'l' or max(rect.width, rect.height) <= HEAD:
+            continue  # a connector is one straight stroke; a drawn curve or a run of segments is a plotted line
+        start, end = ((p.x, p.y) for p in items[0][1:3])
+        tips = [any(_near(p, h, TOUCH) for h in heads) for p in (start, end)]
         if not any(tips):
             continue
         ends = []
         for point, tip in zip((start, end), tips):
-            near = [b for b in boxes if _near(point, b[0], REACH + (HEAD if tip else 0))]
+            near = [b for b in boxes if _near(point, b[0], REACH + (HEAD if tip else 0))
+                    and not _holds(b[0], (*point, *point))]
             ends.append(min(near, key=lambda b: (b[0][2] - b[0][0]) * (b[0][3] - b[0][1])) if near else None)
         if None in ends or ends[0] == ends[1]:
             continue
