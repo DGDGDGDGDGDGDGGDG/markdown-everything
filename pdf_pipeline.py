@@ -23,6 +23,8 @@ import textlayer
 import figure_text
 import ocr_prepare
 import pdfengine
+import picture_text
+import positions
 import structure
 import vector_chart
 import decorations
@@ -262,8 +264,11 @@ def outlined_numbers(page, area):
 DOT_LEFTOVERS = re.compile(r'(?:\s*\ufffd)+\s*$')  # what is left of a row's dot leader whose dot has no character value
 
 
-def add_figure_text(page, n, output, content, tables, reasons, regions, get_ocr, ligatures=()):
-    """Append the labels of each drawn figure on the page, rebuilt from the text layer or, if outlined, read by OCR."""
+def add_figure_text(page, n, output, content, tables, reasons, regions, get_ocr, ligatures=(), pictured_text=None):
+    """Append the labels of each drawn figure on the page, rebuilt from the text layer or, if outlined, read by OCR.
+
+    pictured_text collects the same labels as picture-text records; labels that could not be read are flagged."""
+    pictured_text = [] if pictured_text is None else pictured_text
     try:
         plots = [r[0] for r in structure.chart_regions(page)[0]]
         areas = figure_text.figure_areas(page, [t['bbox'] for t in tables if t.get('bbox')])
@@ -278,12 +283,14 @@ def add_figure_text(page, n, output, content, tables, reasons, regions, get_ocr,
                 labels = novel_labels(labels, base) + numbers + novel_labels(figure_text.negative_powers(page, area), base) \
                     + novel_labels(figure_text.negative_ticks(page, area), base)
                 if len(labels) >= 2 or numbers:
+                    pictured_text.append(picture_text.entry('figure', labels, area))
                     content += '\n\n[Text inside the figure at the top left (%d, %d), label by label; verify against the page]\n' % (area[0], area[1]) + '\n'.join('- ' + l for l in labels) + PLACED_NOTE * any('[' in l for l in numbers)
                     if FIGURE_REASON not in reasons:
                         reasons.append(FIGURE_REASON)
                 continue
             signed = novel_labels(figure_text.negative_ticks(page, area), base)
             if signed:
+                pictured_text.append(picture_text.entry('figure', signed, area))
                 content += '\n\n[Tick labels of the figure at the top left (%d, %d) whose minus sign is drawn as a bar; verify against the page]\n' % (area[0], area[1]) + '\n'.join('- ' + l for l in signed)
                 if FIGURE_REASON not in reasons:
                     reasons.append(FIGURE_REASON)
@@ -291,6 +298,7 @@ def add_figure_text(page, n, output, content, tables, reasons, regions, get_ocr,
                 continue  # no OCR for a plot the shape reader has handled
             drawn = novel_labels(outlined_numbers(page, area), base)
             if drawn:
+                pictured_text.append(picture_text.entry('figure', drawn, area))
                 content += '\n\n[Numbers the figure at the top left (%d, %d) draws as outlined shapes, read by their shape; verify against the page]\n' % (area[0], area[1]) + '\n'.join('- ' + l for l in drawn) + PLACED_NOTE * any('[' in l for l in drawn)
                 if FIGURE_REASON not in reasons:
                     reasons.append(FIGURE_REASON)
@@ -307,11 +315,12 @@ def add_figure_text(page, n, output, content, tables, reasons, regions, get_ocr,
             lines = novel_labels(lines, base)
             if len(lines) >= 2:
                 regions.append({'image': region.name, 'bbox': list(clip)})
+                pictured_text.append(picture_text.entry('ocr', lines, area))
                 content += '\n\n[Text inside the figure at the top left (%d, %d), read by OCR; verify against the page]\n' % (area[0], area[1]) + '\n'.join('- ' + l for l in lines)
                 if FIGURE_OCR_REASON not in reasons:
                     reasons.append(FIGURE_OCR_REASON)
     except OcrNotInstalled:
-        pass
+        reasons.append(picture_text.UNREAD_REASON)
     except Exception as exc:
         reasons.append(coded('other', f'Could not read the text inside drawn figures: {exc}'))
     return content
@@ -607,6 +616,8 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=(), password=
                 except Exception:  # section names are extra: they never cost the page
                     page_lines.append([])
             normalized_orientation = False
+            shown_size = (page.rect.width, page.rect.height)
+            turn_back = None  # maps a box of a page turned here back to the page as it is shown
             # A landscape table can be physically painted sideways without /Rotate.
             # Normalize only a strongly dominant quarter-turn on vector/text pages;
             # embedded-image placements were discovered in the original coordinates.
@@ -623,6 +634,9 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=(), password=
                 if total and count / total > .8 and direction in ((0, -1), (0, 1)):
                     page.set_rotation(90 if direction == (0, -1) else 270)
                     page.remove_rotation()
+                    width, height = shown_size
+                    turn_back = ((lambda b, h=height: (b[1], h - b[2], b[3], h - b[0])) if direction == (0, -1)
+                                 else (lambda b, w=width: (w - b[3], b[0], w - b[1], b[2])))
                     normalized_orientation = True
             single = pdfengine.open()
             single.insert_pdf(document, from_page=index, to_page=index)
@@ -993,6 +1007,13 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=(), password=
                 return str(path)
 
             whole_page_ocr_attempted = False
+            pictured_text, read_words = [], []  # words that are pictures; where OCR found each of its lines
+            unread_pictures = False
+
+            def note_ocr(result, scale, origin=(0, 0)):
+                for box, words, _ in result or []:
+                    xs, ys = [p[0] / scale + origin[0] for p in box], [p[1] / scale + origin[1] for p in box]
+                    read_words.append((min(xs), min(ys), max(xs), max(ys), words))
             ocr_status, confidence = None, None  # set only when the whole page was wanted read
             if reasons:
                 image_name = page_picture()
@@ -1003,6 +1024,9 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=(), password=
                                           ocr_prepare.read_page(get_ocr(), page, reading_picture(), structure.upright_ocr, pdfengine))
                         ocr_status, confidence = 'read', ocr_confidence(result, threshold)
                         found_table = structure.ocr_table(result)
+                        if not turned:
+                            note_ocr(result, 1.5)
+                        pictured_text += [picture_text.entry('ocr', [item[1] for item in result or []], page.rect)] if result else []
                         ocr_found += structure.ocr_entries(result, None if turned else held_text(page, text, 1.5))
                         layer = scan_layer(page, result) if hidden_text else ''
                         if layer:
@@ -1026,10 +1050,12 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=(), password=
                             reasons.append(coded('scan', 'scan is turned (sideways or upside down); it was read after turning the picture upright'))
                     except OcrNotInstalled:
                         ocr_status = 'not_run'
+                        unread_pictures = bool(images)
                         content += unread(n, f'Page not read by OCR: it may be a scan. Check {image_name}')
                         reasons.append(coded('scan', f'Local OCR not run: unread scan or short visual page, {MISSING}'))
                     except Exception as exc:
                         ocr_status = 'failed'
+                        unread_pictures = bool(images)
                         reasons.append(coded('scan', f'Local OCR unavailable or failed: {exc}'))
                 elif images:
                     try:
@@ -1041,6 +1067,9 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=(), password=
                             page.get_pixmap(matrix=pdfengine.Matrix(2, 2), clip=bounds, alpha=False).save(str(region))
                             regions.append({'image': region.name, 'bbox': list(bounds)})
                             result, _ = get_ocr()(str(region))
+                            note_ocr(result, 2, (bounds.x0, bounds.y0))
+                            if result:
+                                pictured_text.append(picture_text.entry('ocr', [item[1] for item in result], bounds))
                             ocr_found += structure.ocr_entries(result, held_text(page, text, 2, (bounds.x0, bounds.y0)))
                             ocr_text = '\n'.join(novel_ocr([item[1] for item in (result or [])], content))
                             chart = ocr_chart_block(result, f'image region {image_index}', content) if ocr_text.strip() else ''
@@ -1050,9 +1079,11 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=(), password=
                             elif ocr_text.strip():
                                 content += f'\n\n[Local OCR from image region {image_index}; verify against page]\n' + ocr_text
                     except OcrNotInstalled:
+                        unread_pictures = True
                         content += unread(n, f'Words inside the pictures on this page were not read. Check {image_name}')
                         reasons.append(coded('image', f'Image-region OCR not run: words inside pictures are unread, {MISSING}'))
                     except Exception as exc:
+                        unread_pictures = True
                         reasons.append(coded('image', f'Image-region OCR unavailable or failed: {exc}'))
             # Short or garbled pages with reasons have had the whole page read above.
             if n in forced_ocr and not whole_page_ocr_attempted:
@@ -1062,6 +1093,9 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=(), password=
                                       ocr_prepare.read_page(get_ocr(), page, reading_picture(), structure.upright_ocr, pdfengine))
                     ocr_status, confidence = 'read', ocr_confidence(result, threshold)
                     found_table = structure.ocr_table(result)
+                    if not turned:
+                        note_ocr(result, 1.5)
+                    pictured_text += [picture_text.entry('ocr', [item[1] for item in result or []], page.rect)] if result and images else []
                     ocr_found += structure.ocr_entries(result, None if turned else held_text(page, text, 1.5))
                     layer = scan_layer(page, result) if hidden_text else ''
                     if layer:
@@ -1134,7 +1168,19 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=(), password=
                 if drawn:
                     reasons.append(coded('image', 'chart values read from vector shapes and axis scale; verify against the page'))
             if not (hidden_text or hiding_layers):
-                content = add_figure_text(page, n, output, content, tables, reasons, regions, get_ocr, ligatures)
+                content = add_figure_text(page, n, output, content, tables, reasons, regions, get_ocr, ligatures,
+                                          pictured_text)
+                try:
+                    links = picture_text.arrows(page)
+                except Exception as exc:
+                    links = []
+                    reasons.append(coded('diagram', f'Could not read the arrows of diagrams: {exc}'))
+                if links:
+                    content += '\n\n[Arrows between boxes of a diagram; verify against the page]\n' + '\n'.join('- ' + l for l, _ in links)
+                    pictured_text += [picture_text.entry('diagram', [line], box) for line, box in links]
+                    reasons.append(coded('diagram', 'arrows between diagram boxes read from the drawing; verify against the page'))
+            if unread_pictures and picture_text.UNREAD_REASON not in reasons:
+                reasons.append(picture_text.UNREAD_REASON)
             content = structure.drop_pie_ocr_lines(structure.drop_empty_tables(content))
             for table in tables:
                 native_table = native_table_markdown(table)
@@ -1188,6 +1234,18 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=(), password=
             page_record = structure.record(n, words_only, tables, reasons, notes,
                                            ocr_found, f'## Page {n}\n\n{content}', extra)
             page_record['ignored_decorations'] = ignored_ids
+            if turn_back:
+                for item in pictured_text:
+                    item['bbox'] = item['bbox'] and [round(v, 1) for v in turn_back(item['bbox'])]
+            page_record.update(picture_text=pictured_text, page_size=[round(v, 1) for v in shown_size])
+            try:
+                known = [w for w in page.get_text('words') if pdfengine.Rect(w[:4]).intersects(page.rect)] + read_words
+                page_record['lines'] = positions.locate(page_record['markdown'], known, turn_back)
+                page_record['table_row_boxes'] = {t['id']: positions.row_boxes([t['header'], *t['rows']], known, turn_back)
+                                                  for t in page_record['tables']}
+            except Exception as exc:  # positions are an extra: the page itself is never lost for them
+                page_record.update(lines=[], table_row_boxes={})
+                print(f'Page {n}: could not place the lines on the page: {exc}', file=sys.stderr)
             for table in page_record['tables']:
                 table['header'], *table['rows'] = [[textlayer.whole_brackets(cell) if cell else cell for cell in row]
                                                    for row in [table['header'], *table['rows']]]

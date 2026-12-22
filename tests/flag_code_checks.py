@@ -55,7 +55,7 @@ assert all(d['code'] in flagcodes.CODES and d['page'] == 1 for d in record['flag
 report = json.loads((folder / 'out' / 'report.json').read_text(encoding='utf-8'))['pages'][0]
 assert report['flags'] == record['flags'] and report['flag_details'] == record['flag_details']
 metadata = json.loads((folder / 'out' / 'conversion.json').read_text(encoding='utf-8'))
-assert metadata['schema_version'] == conversion_metadata.SCHEMA_VERSION == 2
+assert metadata['schema_version'] == conversion_metadata.SCHEMA_VERSION == 3
 
 (folder / 'list').mkdir()
 written = conversion_metadata.write_metadata(folder / 'list', folder / 'in.pdf', 'convert', 'x.md', 'flags',

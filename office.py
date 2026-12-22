@@ -21,6 +21,8 @@ from xml.etree import ElementTree
 
 sys.path.insert(0, str(Path(__file__).parent))  # bundled Python does not add this
 from flagcodes import coded, details as flag_details
+import picture_text
+import positions
 import docx_reader
 import conversion_metadata
 
@@ -150,6 +152,8 @@ class Pictures:
         readable = name.lower().endswith(PICTURES)
         reason = 'picture: code cannot tell what it shows' if readable else 'picture in a format code cannot read'
         self.flags.append(flag(where, coded('image', reason + unread_note(name)), target.name if readable else 'rendered'))
+        if unread_note(name):
+            self.flags.append(flag(where, picture_text.UNREAD_REASON, target.name))
 
 
 def external_links(archive):
@@ -227,6 +231,25 @@ def powerpoint_markdown(source, flags):
     return pptx_reader.to_markdown(source, flags)
 
 
+def connector_lines(slide, shapes):
+    """'line from "A" to "B" (...)' for each connector of a slide that is attached to two shapes."""
+    import pptx_reader
+    label = {s.id: (s.text.strip() if s.has_text and s.text.strip() else s.name) for s in shapes}
+    lines = []
+    for cx in slide.root.iter(P + 'cxnSp'):
+        start, end = cx.find(f'.//{A}stCxn'), cx.find(f'.//{A}endCxn')
+        if start is None or end is None:
+            continue
+        tip = lambda tag: (cx.find(f'.//{A}{tag}') is not None
+                           and cx.find(f'.//{A}{tag}').get('type', 'none') != 'none')
+        kind = ('arrowhead at both ends' if tip('headEnd') and tip('tailEnd') else
+                'arrowhead at the second' if tip('tailEnd') else
+                'arrowhead at the first' if tip('headEnd') else 'no arrowhead')
+        ends = [label.get(pptx_reader._int(e.get('id')), '?') for e in (start, end)]
+        lines.append(f'line from "{ends[0]}" to "{ends[1]}" ({kind})')
+    return lines
+
+
 def powerpoint_extras(path, folder, flags):
     import pptx_reader
     arrows, styled, hidden, smartart, comments, underlines = [], [], [], [], [], []
@@ -239,18 +262,7 @@ def powerpoint_extras(path, folder, flags):
                 hidden.append(f'{where} is hidden in the slide show')
             page = f'rendered page {number}'
             shapes = list(slide.walk())
-            label = {s.id: (s.text.strip() if s.has_text and s.text.strip() else s.name) for s in shapes}
-            for cx in root.iter(P + 'cxnSp'):
-                start, end = cx.find(f'.//{A}stCxn'), cx.find(f'.//{A}endCxn')
-                if start is None or end is None:
-                    continue
-                tip = lambda tag: (cx.find(f'.//{A}{tag}') is not None
-                                   and cx.find(f'.//{A}{tag}').get('type', 'none') != 'none')
-                kind = ('arrowhead at both ends' if tip('headEnd') and tip('tailEnd') else
-                        'arrowhead at the second' if tip('tailEnd') else
-                        'arrowhead at the first' if tip('headEnd') else 'no arrowhead')
-                ends = [label.get(pptx_reader._int(e.get('id')), '?') for e in (start, end)]
-                arrows.append(f'{where}: line from "{ends[0]}" to "{ends[1]}" ({kind})')
+            arrows += [f'{where}: {line}' for line in connector_lines(slide, shapes)]
             underlines += [f'{where}: {line}' for line in underlined(root, False)]
             for run in root.iter(A + 'r'):
                 text = (run.findtext(A + 't') or '').strip()
@@ -526,21 +538,31 @@ def slide_records(source, out, flags):
                 ox + (a - cx) * sx, oy + (b - cy) * sy))
 
     with pptx_reader.Deck(source) as deck:
+        size = deck.size and [round(v / 12700, 1) for v in deck.size]
         for slide in deck.slides:
             number = slide.number
             boxes, tables, notes, ocr = [], [], [], []
+            placed, pictured, found_boxes, unread = [], [], {}, False  # where each text stands on the slide
             if slide.hidden:
                 notes.append('hidden slide')
             for shape, corners in walk(slide.shapes):
                 place = tuple(value / 12700 for value in corners)
+                embed = next((e.get(R_EMBED) for e in shape.element.iter(A + 'blip')), None) if shape.kind == 'picture' else None
+                if embed in slide.rels and place[2] > place[0]:
+                    found_boxes[slide.rels[embed].target] = place
                 if shape.kind == 'table' and shape.table is not None:
                     rows = [[structure.clean(c.replace('\x0b', ' ')).replace('\n', ' ') for c in row]
                             for row in pptx_reader.table_rows(shape)]
                     if rows:
                         tables.append({'header': rows[0], 'rows': rows[1:]})
                         boxes.append((*place, '\n'.join(' | '.join(row) for row in rows)))
+                        row_places = positions.grid_rows(shape.table, len(rows), place)
+                        placed += [(' | '.join(row), box, 'row') for row, box in zip(rows, row_places)]
+                        tables[-1]['row_boxes'] = row_places
                 elif shape.has_text and shape.text.strip():
                     boxes.append((*place, shape.text.replace('\x0b', '\n')))
+                    if place[2] > place[0] and place[3] > place[1]:
+                        placed.append((shape.text, place, 'shape'))
             ordered, columns = structure.reading_order(boxes) if boxes else ([], False)
             for shape_text in (t for t in paragraphs(slide.root) if t):
                 if re.sub(r'\W', '', shape_text) not in re.sub(r'\W', '', ''.join(ordered)):
@@ -562,16 +584,35 @@ def slide_records(source, out, flags):
                     if name.endswith(PICTURES):
                         ocr_words(data, name)  # loads the OCR model once
                         try:
-                            ocr += structure.ocr_entries(_engine(data)[0])
+                            result = _engine(data)[0]
+                            ocr += structure.ocr_entries(result)
+                            if result:
+                                pictured.append(picture_text.entry('ocr', [item[1] for item in result],
+                                                                   found_boxes.get(rel.target)))
                         except Exception:
-                            pass
+                            unread = True
+                    else:
+                        unread = True  # a picture in a format code cannot read
                 elif rel.type.endswith('/diagramData'):
                     ordered += paragraphs(ElementTree.fromstring(data))
             text = structure.clean('\n'.join(ordered))
             reasons = [f['reason'] for f in flags if f['where'] == f'Slide {number}']
-            markdown = f'## Page {number}\n\n{text}' + ''.join(f'\n\n[{n}]' for n in notes)
+            if unread and picture_text.UNREAD_REASON not in reasons:
+                reasons.append(picture_text.UNREAD_REASON)
+            links = connector_lines(slide, list(slide.walk()))
+            pictured += [picture_text.entry('diagram', [line]) for line in links]
+            markdown = f'## Page {number}\n\n{text}'
+            lines = positions.shape_lines(markdown, placed)
+            for item in pictured:
+                if item['kind'] == 'ocr':
+                    markdown += '\n\n[Text inside a picture, read by OCR; verify against the slide]\n' + item['text']
+            if links:
+                markdown += '\n\n[Connector lines and arrows of a diagram]\n' + '\n'.join('- ' + line for line in links)
+            markdown += ''.join(f'\n\n[{n}]' for n in notes)
             records.append(structure.record(number, text, tables, reasons, notes, ocr, markdown,
                                             ['order'] if columns else []))
+            row_places = {record['id']: table.get('row_boxes') for record, table in zip(records[-1]['tables'], tables)}
+            records[-1].update(lines=lines, table_row_boxes=row_places, picture_text=pictured, page_size=size)
             title = slide.title
             names = (slide.section, title.text if title is not None and title.has_text else '')
             section = [' '.join(name.split()) for name in names if name.strip()]

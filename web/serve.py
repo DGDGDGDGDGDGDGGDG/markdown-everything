@@ -17,7 +17,8 @@ ROOT = WEB.parent
 DIST = WEB / 'dist'
 PAGE = ('index.html', 'style.css', 'app.js', 'worker.js')
 MODULES = ('convert.py', 'office.py', 'sheets.py', 'docx_reader.py', 'pptx_reader.py',
-           'xlsx_reader.py', 'conversion_metadata.py')
+           'xlsx_reader.py', 'conversion_metadata.py',
+           'flagcodes.py', 'picture_text.py', 'positions.py')
 CDN = 'https://cdn.jsdelivr.net'
 # The worker gets its rules from its own response, not from the page's <meta> tag.
 # It may fetch only this server and the Pyodide files, so it cannot send a file elsewhere.
