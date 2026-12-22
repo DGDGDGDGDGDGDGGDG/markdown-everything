@@ -16,6 +16,7 @@ import posixpath
 import re
 import zipfile
 from xml.etree import ElementTree
+from flagcodes import coded
 
 import docx_reader
 
@@ -743,7 +744,7 @@ def slide_markdown(deck, slide, flags):
             out.append(text.strip() + '\n')
             if merged:
                 flags.append({'where': f'Slide {slide.number}',
-                              'reason': 'merged table cells: covered positions are blank; check the table layout',
+                              'reason': coded('table', 'merged table cells: covered positions are blank; check the table layout'),
                               'view': f'rendered page {slide.number}'})
         elif shape.kind == 'chart':
             ref = next((e for e in shape.element.iter() if e.get(R + 'id') and e.tag in (C + 'chart', CX + 'chart')), None)
@@ -775,8 +776,8 @@ def to_markdown(path, flags):
     """The whole deck as Markdown, one '<!-- Slide number: N -->' section per slide."""
     with Deck(path) as deck:
         if deck.missing:
-            flags.append({'where': 'File', 'reason': f'{len(deck.missing)} slide(s) listed in the file could not be '
-                                                     'found or read', 'view': 'rendered'})
+            flags.append({'where': 'File', 'reason': coded('other', f'{len(deck.missing)} slide(s) listed in the file could not be '
+                                                     'found or read'), 'view': 'rendered'})
         text = '\n\n'.join(slide_markdown(deck, slide, flags) for slide in deck.slides)
     # Trailing spaces go and runs of blank lines become one, as in the earlier converter.
     text = '\n'.join(line.rstrip() for line in re.split(r'\r?\n', text))

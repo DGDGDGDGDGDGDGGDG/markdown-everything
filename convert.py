@@ -10,6 +10,7 @@ from pathlib import Path
 
 PIPELINE = Path(__file__).with_name('pdf_pipeline.py')
 sys.path.insert(0, str(PIPELINE.parent))  # bundled Python does not add this
+from flagcodes import coded
 LEGACY_WORD = ('.doc', '.odt', '.rtf')  # read as .docx copies made by LibreOffice
 STRUCTURED = ('.docx', *LEGACY_WORD, '.pptx', '.ppt', '.xlsx', '.xlsm', '.xls', '.csv', '.tsv')
 RASTER = ('.png', '.jpg', '.jpeg', '.gif', '.tif', '.tiff', '.bmp', '.webp')
@@ -52,7 +53,8 @@ def convert_pdf(source, ocr_pages=()):
         raise RuntimeError(f'The PDF workflow failed: {exc}') from exc
 
     pages = json.loads((folder / 'report.json').read_text(encoding='utf-8'))['pages']
-    flags = [{'where': f"Page {p['page']}", 'reason': '; '.join(p['reasons']), 'view': p['image']}
+    flags = [{'where': f"Page {p['page']}", 'reason': '; '.join(p['reasons']), 'view': p['image'],
+              'codes': list(dict.fromkeys(d['code'] for d in p['flag_details']))}
              for p in pages if p['reasons']]
     text = (folder / 'extracted.md').read_text(encoding='utf-8')
     return text, folder, flags
@@ -107,8 +109,8 @@ def convert_structured(source):
             if (item['view'] or '').startswith(f'{source.stem}.pdf'):
                 item['view'] = None
     flags.insert(0, {'where': 'File', 'view': view,
-                     'reason': f'read from a {newer} copy that LibreOffice made of this {suffix} file; '
-                               'compare anything doubtful with the original'})
+                     'reason': coded('other', f'read from a {newer} copy that LibreOffice made of this {suffix} file; '
+                               'compare anything doubtful with the original')})
     return text, folder, flags
 
 
@@ -276,9 +278,9 @@ def convert_image(source):
             if body is None:
                 body = '[Local OCR; verify against image]\n' + literal_block(words)
             parts.append(f'## Image {index + 1}\n\n{body}')
-            flags.append({'where': f'Image {index + 1}', 'reason': reason, 'view': target.name})
+            flags.append({'where': f'Image {index + 1}', 'reason': coded('image', reason), 'view': target.name})
         if count > 100:
-            flags.append({'where': 'File', 'reason': f'only the first 100 of {count} image frames were processed', 'view': None})
+            flags.append({'where': 'File', 'reason': coded('image', f'only the first 100 of {count} image frames were processed'), 'view': None})
     return '\n\n'.join(parts), folder, flags
 
 
@@ -352,8 +354,8 @@ def convert_other(source):
     else:
         text = MarkItDown().convert(str(source)).text_content
     folder = new_folder(source)
-    flags = [{'where': 'File', 'reason': 'this format has no completeness checks', 'view': None}]
-    flags.extend({'where': 'File', 'reason': warning, 'view': None} for warning in dict.fromkeys(warnings))
+    flags = [{'where': 'File', 'reason': coded('other', 'this format has no completeness checks'), 'view': None}]
+    flags.extend({'where': 'File', 'reason': coded('other', warning), 'view': None} for warning in dict.fromkeys(warnings))
     return text, folder, flags
 
 

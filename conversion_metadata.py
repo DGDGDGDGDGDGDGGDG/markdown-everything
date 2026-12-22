@@ -4,8 +4,12 @@ import hashlib
 import json
 from pathlib import Path
 
+from flagcodes import codes
+
 METADATA = 'conversion.json'
 METADATA_FORMAT = 1
+# Raised when fields are added that another program may rely on. 2: flag codes.
+SCHEMA_VERSION = 2
 
 
 class MetadataError(Exception):
@@ -33,6 +37,7 @@ def write_metadata(folder, source, command, markdown, units, rendered=None, flag
     source = Path(source).resolve()
     data = {
         'format': METADATA_FORMAT,
+        'schema_version': SCHEMA_VERSION,
         'tool_version': __version__,
         'created': datetime.now(timezone.utc).isoformat(timespec='seconds'),
         'command': command,
@@ -41,7 +46,7 @@ def write_metadata(folder, source, command, markdown, units, rendered=None, flag
         'markdown': markdown,
         'units': units,
         'rendered': rendered,
-        'flags': flags or [],
+        'flags': [{**f, 'codes': f.get('codes') or codes([f['reason']])} for f in flags or []],
     }
     (Path(folder) / METADATA).write_text(json.dumps(data, indent=2), encoding='utf-8')
     return data

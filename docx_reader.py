@@ -17,6 +17,7 @@ import unicodedata
 import zipfile
 from pathlib import Path
 from xml.etree import ElementTree
+from flagcodes import coded
 
 W = '{http://schemas.openxmlformats.org/wordprocessingml/2006/main}'
 M = '{http://schemas.openxmlformats.org/officeDocument/2006/math}'
@@ -886,12 +887,12 @@ def to_markdown(path, flags, grid):
         notes = [(n, reader.note_text(key)) for key, n in sorted(reader.note_numbers.items(), key=lambda i: i[1])]
     for font, count in reader.unknown_symbols.items():
         flags.append({'where': 'Document', 'view': 'rendered',
-                      'reason': f'{count} symbol(s) from the {font or "unnamed"} font could not be identified; '
-                                'shown as [symbol ...]'})
+                      'reason': coded('other', f'{count} symbol(s) from the {font or "unnamed"} font could not be identified; '
+                                'shown as [symbol ...]')})
     if reader.chunks:
         flags.append({'where': 'Document', 'view': 'rendered',
-                      'reason': f'{reader.chunks} imported part(s) (altChunk) read as plain text or not at all; '
-                                'the safety net does not cover them'})
+                      'reason': coded('other', f'{reader.chunks} imported part(s) (altChunk) read as plain text or not at all; '
+                                'the safety net does not cover them')})
 
     tables = [block[1] for block in blocks if block[0] == 'table']
     markdown_tables = []

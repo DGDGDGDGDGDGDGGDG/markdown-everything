@@ -14,6 +14,7 @@ import tempfile
 import zipfile
 from pathlib import Path
 from xml.etree import ElementTree
+from flagcodes import coded
 
 import office
 import xlsx_reader
@@ -123,11 +124,11 @@ def read_sheet(sheet, flags):
     if sheet.print_text:
         parts.append('Print headers and footers (source formatting and page fields retained):\n' +
                      '\n'.join('- ' + kind + ': ' + literal(text) for kind, text in sheet.print_text))
-        flags.append(flag(f'Sheet {name}', 'print headers or footers preserved as source; '
-                          'formatting, page fields and rendered placement are not reconstructed'))
+        flags.append(flag(f'Sheet {name}', coded('other', 'print headers or footers preserved as source; '
+                          'formatting, page fields and rendered placement are not reconstructed')))
     if uncertain:
-        flags.append(flag(f'Sheet {name}', 'number format display not reconstructed; stored values and '
-                          'source formats retained (first: ' + uncertain[0] + ')'))
+        flags.append(flag(f'Sheet {name}', coded('other', 'number format display not reconstructed; stored values and '
+                          'source formats retained (first: ' + uncertain[0] + ')')))
     if sheet.merged:
         parts.append('Merged cells: ' + listed([xlsx_reader.range_text(b) for b in sheet.merged], 100))
     for title, lines in (('Cell notes', notes), ('Links', links)):
@@ -141,18 +142,18 @@ def read_sheet(sheet, flags):
         parts.append('Drop-down or input rules:\n' + '\n'.join(f'- {line}' for line in lists))
     if sheet.conditional:
         parts.append('Conditional formatting on: ' + ', '.join(sheet.conditional))
-        flags.append(flag(f'Sheet {name}', f'conditional formatting on {", ".join(sheet.conditional)}; the colours it '
-                          'produces are not worked out by code', 'rendered'))
+        flags.append(flag(f'Sheet {name}', coded('other', f'conditional formatting on {", ".join(sheet.conditional)}; the colours it '
+                          'produces are not worked out by code'), 'rendered'))
     if uncached:
-        flags.append(flag(f'Sheet {name}', f'{len(uncached)} formulas have no saved result (first: {uncached[0]}); '
-                          'open and save in Excel, or work them out'))
+        flags.append(flag(f'Sheet {name}', coded('other', f'{len(uncached)} formulas have no saved result (first: {uncached[0]}); '
+                          'open and save in Excel, or work them out')))
     if covered:
-        flags.append(flag(f'Sheet {name}', f'{len(covered)} cells inside merged ranges still hold values that Excel '
-                          f'does not show (first: {covered[0]}); they are written out'))
+        flags.append(flag(f'Sheet {name}', coded('other', f'{len(covered)} cells inside merged ranges still hold values that Excel '
+                          f'does not show (first: {covered[0]}); they are written out')))
     for problem in sheet.problems:
-        flags.append(flag(f'Sheet {name}', problem))
+        flags.append(flag(f'Sheet {name}', coded('other', problem)))
     if len(cells) > MAX_CELLS:
-        flags.append(flag(f'Sheet {name}', f'only the first {MAX_CELLS} of {len(cells)} cells were written out'))
+        flags.append(flag(f'Sheet {name}', coded('other', f'only the first {MAX_CELLS} of {len(cells)} cells were written out')))
     return '\n\n'.join(parts)
 
 
@@ -170,7 +171,7 @@ def drawing_content(path, folder, flags):
                 saved = [v.text for v in series.iter(C + 'v')]
                 lines.append(f"- series from {', '.join(refs)}; saved values: {', '.join(saved[:60])}")
             parts.append('\n'.join(lines))
-            flags.append(flag(f'Chart {number}', 'chart: its data is written out, but its appearance is not read', 'rendered'))
+            flags.append(flag(f'Chart {number}', coded('image', 'chart: its data is written out, but its appearance is not read'), 'rendered'))
         for name in (n for n in names if re.fullmatch(r'xl/drawings/drawing\d+\.xml', n)):
             root = ElementTree.fromstring(z.read(name))
             texts = office.paragraphs(root)
@@ -178,7 +179,7 @@ def drawing_content(path, folder, flags):
             if texts:
                 parts.append('Text in boxes and shapes:\n' + '\n'.join(f'- {t}' for t in texts))
             if shapes:
-                flags.append(flag(Path(name).stem, f'{shapes} drawn shapes or arrows; their arrangement is not read', 'rendered'))
+                flags.append(flag(Path(name).stem, coded('diagram', f'{shapes} drawn shapes or arrows; their arrangement is not read'), 'rendered'))
         media = sorted(n for n in names if n.startswith('xl/media/'))
         for number, name in enumerate(media, 1):
             target = folder / f'picture-{number}{Path(name).suffix.lower()}'
@@ -186,11 +187,11 @@ def drawing_content(path, folder, flags):
             words = office.ocr_words(target.read_bytes(), name)
             if words:
                 parts.append(f'Words read from picture {number} (OCR, may be wrong): {words}')
-            flags.append(flag(f'Picture {number}', 'picture: code cannot tell what it shows' + office.unread_note(name), target.name))
-        for prefix, reason in (('xl/embeddings/', 'embedded file inside the workbook was not opened'),
-                               ('xl/diagrams/', 'SmartArt diagram; only its text is certain'),
-                               ('xl/externalLinks/', 'links to another workbook; saved values may be out of date'),
-                               ('xl/vbaProject', 'contains macros, which were not read')):
+            flags.append(flag(f'Picture {number}', coded('image', 'picture: code cannot tell what it shows' + office.unread_note(name)), target.name))
+        for prefix, reason in (('xl/embeddings/', coded('other', 'embedded file inside the workbook was not opened')),
+                               ('xl/diagrams/', coded('diagram', 'SmartArt diagram; only its text is certain')),
+                               ('xl/externalLinks/', coded('other', 'links to another workbook; saved values may be out of date')),
+                               ('xl/vbaProject', coded('other', 'contains macros, which were not read'))):
             if any(n.startswith(prefix) for n in names):
                 flags.append(flag('Workbook', reason))
         smart = [t for n in names if re.fullmatch(r'xl/diagrams/data\d+\.xml', n)
@@ -204,7 +205,7 @@ def read_workbook(path, folder, flags):
     book = xlsx_reader.read(path)
     parts = [read_sheet(sheet, flags) for sheet in book.sheets]
     for problem in book.problems:
-        flags.append(flag('Workbook', problem))
+        flags.append(flag('Workbook', coded('other', problem)))
     if book.names:
         parts.append('Named ranges:\n' + '\n'.join(
             f'- {name}' + (f' (sheet {scope} only)' if scope is not None else '') + f': {value}'
@@ -224,10 +225,10 @@ def read_csv(path, flags):
             continue
     else:
         text = data.decode('utf-8', errors='replace')
-        flags.append(flag('File', 'some characters could not be decoded'))
+        flags.append(flag('File', coded('other', 'some characters could not be decoded')))
     if '\0' in text:
-        flags.append(flag('File', 'the text holds null characters, so its encoding was probably read wrongly '
-                          '(for example UTF-16 without a byte-order mark)'))
+        flags.append(flag('File', coded('other', 'the text holds null characters, so its encoding was probably read wrongly '
+                          '(for example UTF-16 without a byte-order mark)')))
     try:
         dialect = csv.Sniffer().sniff(text[:5000], delimiters=',;\t|')
     except csv.Error:
@@ -235,7 +236,7 @@ def read_csv(path, flags):
     try:
         parsed = list(csv.reader(io.StringIO(text, newline=''), dialect, strict=True))
     except csv.Error as exc:
-        flags.append(flag('File', f'malformed CSV quoting: {exc}; permissive recovery follows, verify fields'))
+        flags.append(flag('File', coded('other', f'malformed CSV quoting: {exc}; permissive recovery follows, verify fields')))
         parsed = list(csv.reader(io.StringIO(text, newline=''), dialect))
     rows = {i: {j: literal(v) for j, v in enumerate(row, 1)} for i, row in enumerate(parsed, 1)}
     return [table(rows) if rows else '(empty file)']
@@ -245,10 +246,10 @@ def read_old_workbook(path, flags):
     """.xls without LibreOffice: saved values and cell features, read by xlrd."""
     import legacy_office
     book = legacy_office.read_xls(path)
-    flags.append(flag('File', legacy_office.NOTICE.format(suffix='.xls') + ': cell values and formats only. '
+    flags.append(flag('File', coded('other', legacy_office.NOTICE.format(suffix='.xls') + ': cell values and formats only. '
                       'Formulas show only their saved results; charts, pictures, text boxes, drop-down rules, '
                       'conditional formatting, named ranges and macros are not read. Install LibreOffice for a '
-                      'fuller reading.'))
+                      'fuller reading.')))
     return [read_sheet(sheet, flags) for sheet in book.sheets]
 
 
