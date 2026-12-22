@@ -152,4 +152,11 @@ assert heldout_score.lost_lines(folder / 'column-parts.pdf', [by_column])[0] == 
 assert heldout_score.lost_lines(folder / 'column-parts.pdf', [by_column.split('right line 0')[0]])[0] == 24
 (folder / 'column-parts.pdf').unlink()
 
+# 7. Three columns of a gazette, parted by gutters narrower than the usual cut asks for.
+boxes = [(166, 20, 447, 28, 'head')]
+for column, x in enumerate((45, 221, 397)):
+    boxes += [(x, 40 + 10 * i, x + 168, 49 + 10 * i, (column, i)) for i in range(40)]
+items, columns = structure.reading_order(boxes)
+assert columns and items == ['head'] + [(c, i) for c in range(3) for i in range(40)], items[:8]
+
 print('column parts checks passed')

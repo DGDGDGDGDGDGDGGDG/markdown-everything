@@ -1872,6 +1872,36 @@ def tolerant_columns(group):
     return left, right, spanning
 
 
+def three_columns(group):
+    """Three columns of running text parted by narrow gutters: (the columns, the boxes across them), or None.
+
+    A gazette sets its gutters under the 10 points the usual cut asks for. Three wide columns with many lines each,
+    and hardly a line across them, are read one after the other.
+    """
+    if len(group) < 45:
+        return None
+    low, high = min(b[0] for b in group), max(b[2] for b in group)
+    span = high - low
+    if span < 300:
+        return None
+    cuts = []
+    for share in (1 / 3, 2 / 3):
+        crossed, x = min((sum(b[0] < x - 1 and b[2] > x + 1 for b in group), x)
+                         for x in range(int(low + (share - .07) * span), int(low + (share + .07) * span) + 1))
+        if crossed > max(3, .06 * len(group)):
+            return None
+        cuts.append(x)
+    parts, spanning = [[], [], []], []
+    for b in group:
+        if any(b[0] < x - 1 and b[2] > x + 1 for x in cuts):
+            spanning.append(b)
+        else:
+            parts[sum((b[0] + b[2]) / 2 > x for x in cuts)].append(b)
+    if any(len(part) < 15 or sorted(b[2] - b[0] for b in part)[len(part) // 2] < .2 * span for part in parts):
+        return None
+    return parts, spanning
+
+
 def reading_order(boxes):
     """boxes: [(x0, y0, x1, y1, item)]. Return (items in reading order, whether columns were found)."""
     columns = False
@@ -1898,6 +1928,17 @@ def reading_order(boxes):
             if any(len(p) > 1 or p[0][3] - p[0][1] > 30 for p in parts):
                 columns = True
             return [b for part in parts for b in order(part)]
+        thirds = three_columns(group)
+        if thirds:
+            columns = True
+            parts, spanning = thirds
+            ordered, midpoints = [], sorted((b[1] + b[3]) / 2 for b in spanning)
+            for i in range(len(spanning) + 1):
+                for part in parts:
+                    ordered += order([b for b in part if sum((b[1] + b[3]) / 2 > m for m in midpoints) == i])
+                if i < len(spanning):
+                    ordered.append(sorted(spanning, key=lambda b: (b[1] + b[3]) / 2)[i])
+            return ordered
         split = tolerant_columns(group)
         if split:  # a gutter that a page number, a figure label or a caption crosses
             columns = True
