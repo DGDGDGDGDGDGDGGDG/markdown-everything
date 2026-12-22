@@ -128,15 +128,20 @@ def overlaid_accents(spans, words):
     """{word as read: word with its accents joined} for accent signs drawn over the letter that follows them.
     spans is the page's text trace (characters with their boxes, in drawing order)."""
     chars = [(chr(c[0]), c[3]) for span in spans for c in span['chars']]
-    pairs = set()
+    pairs, leaning = set(), set()
     for (mark, a), (letter, b) in zip(chars, chars[1:]):
         if mark in OVERLAID and letter.isalpha() and b[0] < (a[0] + a[2]) / 2 < b[2] and abs(a[3] - b[3]) < .5 * (b[3] - b[1]):
             pairs.add(mark + letter)
+            # an accent sits over the middle of its letter; a sign that only leans on it was typed before it
+            if abs((a[0] + a[2]) - (b[0] + b[2])) > .5 * (b[2] - b[0]):
+                leaning.add(mark + letter)
     if not pairs:
         return {}
     # an acute sign used as an apostrophe ("Lord\u00b4s") overlaps the next letter as an accent does
-    apostrophe = lambda m: m[0][0] == '\u00b4' and m.start() and m.string[m.start() - 1].isalpha() and re.match(
+    apostrophe = lambda m: m[0][0] == '\u00b4' and m.start() and m.string[m.start() - 1].isalpha() and (re.match(
         r'(?:s|t|d|m|re|ve|ll)(?![^\W\d_])', m.string[m.start() + 1:])
+        # also O\u00b4Connor and l\u00b4eau, where the sign is off the middle of the letter after it
+        or m[0] in leaning and re.search(r'(?<![^\W\d_])[OLDld]$', m.string[:m.start()]))
     join = lambda m: unicodedata.normalize('NFC', {'\u0131': 'i', '\u0237': 'j'}.get(m[0][1], m[0][1]) + OVERLAID[m[0][0]]) \
         if m[0] in pairs and not apostrophe(m) else m[0]
     pattern = re.compile('[' + re.escape(''.join(OVERLAID)) + r'][^\W\d_]')

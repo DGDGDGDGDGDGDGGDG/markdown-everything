@@ -14,7 +14,9 @@ score it only at milestones. A fact is a string (spaces and markup ignored) or,
 in a 'table' case, 'cell|cell|cell' that must sit in order on one row.
 
 Reports recall per category and, separately, the facts that were missed on
-pages the converter did NOT flag for review: those are silent losses.
+pages the converter did NOT flag for review: those are silent losses. Also
+reports how many neighbouring lines of the text layer the output splits apart,
+since a fact can be found on a page whose columns are mixed.
 """
 import json
 import re
@@ -23,6 +25,8 @@ import sys
 import unicodedata
 from collections import defaultdict
 from pathlib import Path
+
+import pypdfium2
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from pdf_pipeline import extract_pdf  # noqa: E402
@@ -141,6 +145,30 @@ def found(expected, text, table, category=''):
     return False
 
 
+def broken_neighbours(pdf, markdowns):
+    """(broken, checked): neighbouring prose lines of the PDF's text layer that are no longer neighbours in the output.
+
+    A reading-order measure that needs no facts: columns written line by line across the page, or a line that is
+    lost in the middle of a paragraph, break such pairs. The text layer's order is not always the reading order, so
+    a page with many broken pairs is to be looked at, not taken as wrong. markdowns: one text per page of the PDF.
+    """
+    def bare(s):
+        return re.sub(r'[^a-z0-9]', '', unicodedata.normalize('NFKC', re.sub(r'<[^>]+>', '', s)).lower())
+
+    broken = checked = 0
+    document = pypdfium2.PdfDocument(str(pdf))
+    for page, markdown in zip(document, markdowns):
+        lines = page.get_textpage().get_text_range().replace('\ufffe', '-').replace('\x02', '-').splitlines()
+        text = bare(markdown.split('\n[')[0])  # the notes and blocks added below the text repeat parts of it
+        for a, b in zip(lines, lines[1:]):
+            if len(re.findall('[A-Za-z]{2,}', a)) >= 3 and len(re.findall('[A-Za-z]{2,}', b)) >= 3:
+                a, b = bare(a)[-14:], bare(b)[:14]
+                if a in text and b in text:
+                    checked += 1
+                    broken += a + b not in text
+    return broken, checked
+
+
 def main():
     root = Path(sys.argv[1])
     reuse = '--reuse' in sys.argv
@@ -152,6 +180,7 @@ def main():
     if not reuse:
         shutil.rmtree(out, ignore_errors=True)
     pages = {}
+    broken = checked = 0
     for source, entry in manifest.items():
         folder = out / Path(entry['file']).stem
         if reuse:
@@ -161,6 +190,8 @@ def main():
             records = extract_pdf(root / entry['file'], folder)
         for page, record in zip(entry['pages'], records):
             pages[(source, page)] = record
+        b, c = broken_neighbours(root / entry['file'], [r['markdown'] for r in records])
+        broken, checked = broken + b, checked + c
     tally = defaultdict(lambda: [0, 0])
     missed, silent = [], []
     for case in truth:
@@ -182,6 +213,7 @@ def main():
           f'missed {len(missed)}, of which on unflagged pages {len(silent)}')
     if MIXED_MATCHES:
         print(f'{label} met only by the relaxed rules (mixed notation, left side left out, reorder, product brackets, dot): {len(MIXED_MATCHES)}')
+    print(f'{label} reading order: {broken} of {checked} neighbouring lines of the text layer split apart')
     (out / 'missed.json').write_text(json.dumps(
         [{'case': c, 'page_flagged': f, 'fact': x} for c, f, x in missed], ensure_ascii=False, indent=1),
         encoding='utf-8')

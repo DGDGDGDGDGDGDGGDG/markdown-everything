@@ -305,7 +305,8 @@ def add_figure_text(page, n, output, content, tables, reasons, regions, get_ocr,
                 labels = [l for l in (DOT_LEFTOVERS.sub('', l) for l in labels) if l]
                 labels = novel_labels(labels, base) + numbers + novel_labels(figure_text.negative_powers(page, area), base) \
                     + novel_labels(figure_text.negative_ticks(page, area), base)
-                if len(labels) >= 2 or numbers:
+                # one label alone is added only when it is a phrase (an axis title), not a stray tick
+                if len(labels) >= 2 or numbers or any(len(re.findall(r'[A-Za-z]{2,}', l)) >= 2 for l in labels):
                     pictured_text.append(picture_text.entry('figure', labels, area))
                     content += '\n\n[Text inside the figure at the top left (%d, %d), label by label; verify against the page]\n' % (area[0], area[1]) + '\n'.join('- ' + l for l in labels) + PLACED_NOTE * any('[' in l for l in numbers)
                     if FIGURE_REASON not in reasons:
@@ -1212,7 +1213,7 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=(), password=
                 reasons.append(picture_text.UNREAD_REASON)
             if not tables:
                 content = structure.unjustify_tables(content)
-            content = structure.drop_pie_ocr_lines(structure.drop_empty_tables(content))
+            content = structure.drop_pie_ocr_lines(structure.drop_empty_tables(content, text))
             for table in tables:
                 native_table = native_table_markdown(table)
                 data_rows = native_table.splitlines()[2:]
