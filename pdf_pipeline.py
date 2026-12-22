@@ -498,21 +498,34 @@ def section_paths(outline, pages):
     return paths
 
 
+REVIEW_SCALE, MAX_IMAGE_SCALE = 1.5, 4
+PICTURE_SIDE = 8000  # pixels on the longer side of a picture at non-default settings
+MANY_PICTURES = 200
+
+
 def contents_block(outline):
     """The bookmarks as a nested list with page numbers."""
     return '## Contents\n\n' + '\n'.join(f"{'  ' * level}- {title} (page {index + 1})" for level, title, index in outline)
 
 
-def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=()):
+def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=(), password=None,
+                page_images='flagged', image_scale=REVIEW_SCALE, image_format='png', link_pages=False):
     """Extract a PDF and write the existing page-review files; return page records.
 
     Paths are accepted as strings or Path objects. Reviewed decoration IDs apply only
     to this invocation; unknown IDs raise ValueError. No model review is performed.
     ocr_pages (numbers, ranges such as "8-12" or "all") also runs local OCR on those whole
     pages, flagged or not; an invalid page raises ValueError.
+    password opens a protected PDF; a missing or wrong one raises pdfengine.PasswordError.
+    It is never written to the output folder.
+    page_images 'flagged' saves page-N pictures of pages that need a look, 'all' of every page, at
+    image_scale times 72 dots per inch in image_format; link_pages shows each saved one in extracted.md.
     The extraction summary is printed just as it is for the command-line workflow.
     """
     source, output = Path(source), Path(output)
+    check_picture_options(page_images, image_scale, image_format)
+    # OCR reads the review picture: a 1.5x PNG. Other settings give it a private copy, so reading never changes.
+    default_pictures = (image_scale, image_format) == (REVIEW_SCALE, 'png')
     output.mkdir(parents=True, exist_ok=True)
     converter = MarkItDown()
     ocr_engine = None
@@ -542,13 +555,19 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=()):
         threshold = float(os.environ.get('MARKDOWN_OCR_CONFIDENCE', LOW_CONFIDENCE))
     except ValueError:
         raise ValueError('MARKDOWN_OCR_CONFIDENCE must be a number between 0 and 1') from None
-    with pdfengine.open(source) as document, tempfile.TemporaryDirectory() as tmp:
+    with pdfengine.open(source, password=password) as document, tempfile.TemporaryDirectory() as tmp:
         if document.needs_pass:
-            raise ValueError('PDF is password protected; supply an unlocked copy.')
+            raise pdfengine.PasswordError(pdfengine.PASSWORD_WRONG if document.wrong_password
+                                          else pdfengine.PASSWORD_NEEDED)
         if document.is_repaired:
             raise ValueError('PDF is damaged and required structural repair; conversion refused because pages or content may be missing.')
         if not document.page_count:
             raise ValueError('PDF contains no pages.')
+        if document.restricted:
+            print('This PDF restricts printing or copying but needs no password; converted as usual.')
+        if page_images == 'all' and document.page_count > MANY_PICTURES:
+            print(f'Saving a picture of all {document.page_count} pages; expect up to about '
+                  f'{document.page_count} MB (--image-format jpg is smaller).')
         outline = document.outline()
         sections = section_paths(outline, document.page_count)
         page_lines, wide_pages = [], 0  # without bookmarks the section names come from the headings on the pages
@@ -951,16 +970,37 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=()):
                 view = layout_view(page)
                 if view:
                     content += '\n\n[Positions on the page; indentation and placement may carry meaning]\n```\n' + view + '\n```'
+            pictured = []
+
+            def page_picture():
+                """The name of this page's saved picture, rendering it the first time."""
+                name = f'page-{n}.{image_format}'
+                if not pictured:
+                    scale = image_scale
+                    if not default_pictures:  # a very large sheet must not exhaust memory
+                        scale = min(scale, PICTURE_SIDE / max(page.rect.width, page.rect.height))
+                    page.get_pixmap(matrix=pdfengine.Matrix(scale, scale), alpha=False).save(str(output / name))
+                    pictured.append(name)
+                return name
+
+            def reading_picture():
+                """The path of the 1.5x PNG of this page that OCR reads."""
+                if default_pictures:
+                    return str(output / page_picture())
+                path = Path(tmp) / f'read-{n}.png'
+                if not path.is_file():
+                    page.get_pixmap(matrix=pdfengine.Matrix(REVIEW_SCALE, REVIEW_SCALE), alpha=False).save(str(path))
+                return str(path)
+
             whole_page_ocr_attempted = False
             ocr_status, confidence = None, None  # set only when the whole page was wanted read
             if reasons:
-                image_name = f'page-{n}.png'
-                page.get_pixmap(matrix=pdfengine.Matrix(1.5, 1.5), alpha=False).save(str(output / image_name))
+                image_name = page_picture()
                 if (len(text.split()) < 20 or '\ufffd' in text) and not (vertical_native and not images):
                     whole_page_ocr_attempted = True
                     try:
-                        result, turned = (sharper_reading(get_ocr(), page, str(output / image_name)) if hidden_text else
-                                          ocr_prepare.read_page(get_ocr(), page, str(output / image_name), structure.upright_ocr, pdfengine))
+                        result, turned = (sharper_reading(get_ocr(), page, reading_picture()) if hidden_text else
+                                          ocr_prepare.read_page(get_ocr(), page, reading_picture(), structure.upright_ocr, pdfengine))
                         ocr_status, confidence = 'read', ocr_confidence(result, threshold)
                         found_table = structure.ocr_table(result)
                         ocr_found += structure.ocr_entries(result, None if turned else held_text(page, text, 1.5))
@@ -1016,12 +1056,10 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=()):
                         reasons.append(coded('image', f'Image-region OCR unavailable or failed: {exc}'))
             # Short or garbled pages with reasons have had the whole page read above.
             if n in forced_ocr and not whole_page_ocr_attempted:
-                if not image_name:
-                    image_name = f'page-{n}.png'
-                    page.get_pixmap(matrix=pdfengine.Matrix(1.5, 1.5), alpha=False).save(str(output / image_name))
+                image_name = page_picture()
                 try:
-                    result, turned = (sharper_reading(get_ocr(), page, str(output / image_name)) if hidden_text else
-                                      ocr_prepare.read_page(get_ocr(), page, str(output / image_name), structure.upright_ocr, pdfengine))
+                    result, turned = (sharper_reading(get_ocr(), page, reading_picture()) if hidden_text else
+                                      ocr_prepare.read_page(get_ocr(), page, reading_picture(), structure.upright_ocr, pdfengine))
                     ocr_status, confidence = 'read', ocr_confidence(result, threshold)
                     found_table = structure.ocr_table(result)
                     ocr_found += structure.ocr_entries(result, None if turned else held_text(page, text, 1.5))
@@ -1126,9 +1164,7 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=()):
             markdown.append(f'## Page {n}\n\n{content}')
             if tables and not table_found:
                 reasons.append(coded('table', 'table detected; verify structure and values'))
-                if not image_name:
-                    image_name = f'page-{n}.png'
-                    page.get_pixmap(matrix=pdfengine.Matrix(1.5, 1.5), alpha=False).save(str(output / image_name))
+                image_name = page_picture()
             words_only, columns = structure.page_text(page, tables)
             if nonvisible_metadata or hiding_layers:
                 words_only = text
@@ -1155,6 +1191,11 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=()):
             for table in page_record['tables']:
                 table['header'], *table['rows'] = [[textlayer.whole_brackets(cell) if cell else cell for cell in row]
                                                    for row in [table['header'], *table['rows']]]
+            if page_images == 'all':
+                image_name = page_picture()
+            if link_pages and image_name:  # in the Markdown file only; page records stay plain text
+                heading = f'## Page {n}\n\n'
+                markdown[-1] = markdown[-1].replace(heading, f'{heading}![Page {n}]({image_name})\n\n', 1)
             section = sections[n - 1][-1] if sections[n - 1] else []
             page_record.update(section=section, sections=sections[n - 1])
             extras = {key: value for key, value in (('ocr_status', ocr_status), ('ocr_confidence', confidence)) if value}
@@ -1190,6 +1231,37 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=()):
     return structured
 
 
+def check_picture_options(page_images, image_scale, image_format):
+    if page_images not in ('flagged', 'all'):
+        raise ValueError('page_images must be "flagged" or "all"')
+    if not 0 < image_scale <= MAX_IMAGE_SCALE:
+        raise ValueError(f'image scale must be above 0 and at most {MAX_IMAGE_SCALE}')
+    if image_format not in ('png', 'jpg'):
+        raise ValueError('image format must be png or jpg')
+
+
+def add_picture_options(parser):
+    def scale(word):
+        value = float(word)
+        if not 0 < value <= MAX_IMAGE_SCALE:
+            raise argparse.ArgumentTypeError(f'must be above 0 and at most {MAX_IMAGE_SCALE}')
+        return value
+
+    group = parser.add_argument_group('page pictures (PDFs only)')
+    group.add_argument('--page-images', choices=('flagged', 'all'), default='flagged',
+                       help='which pages get a saved picture (default: flagged)')
+    group.add_argument('--image-scale', type=scale, default=REVIEW_SCALE, metavar='N',
+                       help=f'picture size, times 72 dots per inch (default: {REVIEW_SCALE}, at most {MAX_IMAGE_SCALE})')
+    group.add_argument('--image-format', choices=('png', 'jpg'), default='png')
+    group.add_argument('--link-pages', action='store_true', help='show each saved page picture in the Markdown')
+
+
+def picture_options(args):
+    """The picture settings that differ from the defaults, as arguments of extract_pdf."""
+    defaults = {'page_images': 'flagged', 'image_scale': REVIEW_SCALE, 'image_format': 'png', 'link_pages': False}
+    return {key: getattr(args, key) for key, value in defaults.items() if getattr(args, key) != value}
+
+
 def add_ocr_option(parser):
     parser.add_argument('--ocr-pages', nargs='+', default=[], metavar='PAGES',
                         help='also run local OCR on these whole PDF pages, flagged or not (3 8-12, or all)')
@@ -1204,11 +1276,17 @@ def main(argv=None):
     parser.add_argument('--ignore-decoration', action='append', default=[], metavar='ID',
                         help='skip a reviewed repeated margin-image candidate (repeat for multiple IDs)')
     add_ocr_option(parser)
+    pdfengine.add_password_option(parser)
+    add_picture_options(parser)
     vlm.add_options(parser)
     args = parser.parse_args(argv)
     vlm.check_options(parser, args)
+    password = pdfengine.password_from_env(parser, args.password_env)
     try:
-        extract_pdf(args.pdf, args.output, ignore_decoration=args.ignore_decoration, ocr_pages=args.ocr_pages)
+        pdfengine.with_password_prompt(
+            lambda given: extract_pdf(args.pdf, args.output, ignore_decoration=args.ignore_decoration,
+                                      ocr_pages=args.ocr_pages, password=given,
+                                      **picture_options(args)), password, args.pdf.name)
     except (ValueError, RuntimeError, pdfengine.FileDataError, pdfengine.EmptyFileError) as exc:
         if str(exc).startswith(('unknown decoration ID(s) for this PDF:', 'Invalid page or range')):
             parser.error(str(exc))

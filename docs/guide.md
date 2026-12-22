@@ -18,6 +18,31 @@ markdown-converter pdf "lecture.pdf" "output" --ocr-pages 4   # also run local O
 - **--vlm-pages** works with review, convert, pdf and office. A requested page is always sent whole (never as a picture crop), with the note that you asked for it. Requested pages are remembered in vlm-review.json, so a later review without the option keeps their additions. Delete vlm-review.json to forget them. For Word, PowerPoint and spreadsheet folders from convert, pages are those of the LibreOffice PDF copy (slides for PowerPoint); the copy is made on demand if nothing was flagged.
 - **--ocr-pages** works with pdf and convert (PDFs only) and needs a new extraction. OCR text the extraction lacks is appended and the page gains a review flag; a page with no new text stays unflagged.
 
+## Page pictures
+
+By default a PDF page gets a picture (`page-N.png` in the check folder) only when it needs a look. `convert` and `pdf` can change that:
+
+~~~powershell
+markdown-converter convert "lecture.pdf" --page-images all --link-pages
+~~~
+
+- `--page-images all` saves every page; `flagged` is the default.
+- `--image-scale` sets the size in multiples of 72 dots per inch (default 1.5, at most 4). `--image-format jpg` makes smaller files. A very large sheet is held to 8000 pixels on its longer side.
+- `--link-pages` shows each saved picture under its page heading in the Markdown.
+
+These change only the pictures. Flags, page text and OCR are the same whatever is chosen.
+
+## Password-protected PDFs
+
+`convert` and `pdf` take the password from an environment variable you name, or ask for it when run in a terminal. There is no option that takes the password itself, so it does not land in shell history or process lists. It is never written to the output; the output does hold the document's content, unprotected.
+
+~~~powershell
+$env:PDF_PASSWORD = Read-Host
+markdown-converter convert "lecture.pdf" --password-env PDF_PASSWORD
+~~~
+
+A missing or wrong password gives one message and exit code 2. A PDF that only restricts printing or copying opens without a password and is converted as usual, with a line saying so. The inbox lists a protected PDF instead of converting it. The optional VLM review does not take a password: it uses only the page pictures saved at conversion. Protected Office files are still refused.
+
 ## Standalone Windows program
 
 `MarkdownEverything.exe` is one file with Python, the libraries and the OCR models inside, for a Windows PC with nothing else installed.
@@ -161,7 +186,7 @@ When a whole page was wanted read by OCR, its records also have ocr_status (read
 
 PDF output also includes decorations.json and a preview for each candidate. report.json records candidates, approvals and exclusions for each page. PDF pages.json records also include ignored_decorations and explanatory review-policy notes, so downstream consumers retain that provenance. Existing page fields retain their meanings.
 
-PDF embedded attachments are listed by name and metadata on the first page, with a warning that their contents were not read; payloads are not opened or extracted. This saved information is printed even when the page requires visual review. Checkbox values carry checked/unchecked labels. Password-protected and structurally repaired/damaged PDFs are rejected with a concise error instead of reporting a successful partial extraction.
+PDF embedded attachments are listed by name and metadata on the first page, with a warning that their contents were not read; payloads are not opened or extracted. This saved information is printed even when the page requires visual review. Checkbox values carry checked/unchecked labels. Structurally repaired/damaged PDFs are rejected with a concise error instead of reporting a successful partial extraction, and so is a password-protected PDF without its password (see Password-protected PDFs).
 
 PDF reading does not use PyMuPDF, which is licensed under the AGPL; the libraries it uses instead carry MIT, BSD or Apache licences. The tests still build their sample PDFs with PyMuPDF, so it is needed only to run them. Known differences from the PyMuPDF version: a line that mixes right-to-left and left-to-right text comes out split (the page is flagged), and pictures are rendered by a different engine, so OCR of a scan can read a few words differently.
 

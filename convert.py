@@ -7,9 +7,11 @@ import sys
 import tempfile
 import zipfile
 from pathlib import Path
+from urllib.parse import quote
 
 PIPELINE = Path(__file__).with_name('pdf_pipeline.py')
 sys.path.insert(0, str(PIPELINE.parent))  # bundled Python does not add this
+import pdfengine
 from flagcodes import coded
 LEGACY_WORD = ('.doc', '.odt', '.rtf')  # read as .docx copies made by LibreOffice
 STRUCTURED = ('.docx', *LEGACY_WORD, '.pptx', '.ppt', '.xlsx', '.xlsm', '.xls', '.csv', '.tsv')
@@ -40,15 +42,15 @@ def new_folder(source):
     raise RuntimeError('Could not find an available output folder name.')
 
 
-def convert_pdf(source, ocr_pages=()):
+def convert_pdf(source, ocr_pages=(), password=None, pictures=None):
     folder = new_folder(source)
     try:
         from pdf_pipeline import extract_pdf
-        extract_pdf(source, folder, ocr_pages=ocr_pages)
+        extract_pdf(source, folder, ocr_pages=ocr_pages, password=password, **(pictures or {}))
     except Exception as exc:
         if not any(folder.iterdir()):
             folder.rmdir()
-        if str(exc).startswith('Invalid page or range'):
+        if isinstance(exc, pdfengine.PasswordError) or str(exc).startswith('Invalid page or range'):
             raise
         raise RuntimeError(f'The PDF workflow failed: {exc}') from exc
 
@@ -359,11 +361,14 @@ def convert_other(source):
     return text, folder, flags
 
 
-def convert_file(source, ocr_pages=(), keep_folder=False):
+def convert_file(source, ocr_pages=(), keep_folder=False, password=None, pictures=None):
     """Convert one file; return (Markdown file, check folder, flags)."""
     suffix = source.suffix.casefold()
     if suffix == '.pdf':
-        text, folder, flags = convert_pdf(source, ocr_pages)
+        text, folder, flags = convert_pdf(source, ocr_pages, password, pictures)
+        if (pictures or {}).get('link_pages'):  # this Markdown sits beside the folder, not inside it
+            text = re.sub(r'(?m)^(!\[Page \d+\]\()(?=page-\d+\.(?:png|jpg)\)$)',
+                          lambda found: f'{found[1]}{quote(folder.name)}/', text)
     elif suffix in RASTER:
         text, folder, flags = convert_image(source)
     elif suffix in STRUCTURED:
@@ -397,14 +402,18 @@ def main(argv=None):
     import vlm
     parser.add_argument('--ocr-pages', nargs='+', default=[], metavar='PAGES',
                         help='also run local OCR on these whole PDF pages, flagged or not (3 8-12, or all)')
+    pdfengine.add_password_option(parser)
+    from pdf_pipeline import add_picture_options, picture_options
+    add_picture_options(parser)
     vlm.add_options(parser)
     args = parser.parse_args(argv)
     vlm.check_options(parser, args)
+    password = pdfengine.password_from_env(parser, args.password_env)
     items = args.files
     if not items:
         print('Drag one or more files onto this shortcut to convert them.')
         return
-    failed = review_failed = 0
+    failed = review_failed = locked_out = 0
     for item in items:
         source = Path(item).resolve()
         try:
@@ -413,7 +422,13 @@ def main(argv=None):
             print(f'Working on {source.name} ...', flush=True)
             if args.ocr_pages and source.suffix.casefold() != '.pdf':
                 print('--ocr-pages applies to PDFs only; it is ignored for this file.')
-            output, folder, flags = convert_file(source, args.ocr_pages, keep_folder=bool(args.vlm_pages))
+            pictures = picture_options(args)
+            if pictures and source.suffix.casefold() != '.pdf':
+                print('Page picture options apply to PDFs only; they are ignored for this file.')
+            output, folder, flags = pdfengine.with_password_prompt(
+                lambda given: convert_file(source, args.ocr_pages, keep_folder=bool(args.vlm_pages), password=given,
+                                           pictures=pictures),
+                password, source.name)
             places = ', '.join(dict.fromkeys(f['where'] for f in flags)) or 'nothing'
             print(f'Converted: {source.name}\nSaved: {output}\nTo check later: {places}')
             for item in flags:
@@ -421,6 +436,7 @@ def main(argv=None):
                     print(f"Note: {item['reason']}")
         except Exception as exc:
             failed += 1
+            locked_out += isinstance(exc, pdfengine.PasswordError)
             print(f'Could not convert {source.name}: {exc}')
         else:
             if args.vlm and folder.exists():
@@ -433,7 +449,7 @@ def main(argv=None):
                 print('Nothing was flagged, so no VLM review was needed.')
         print()
     if failed or review_failed:
-        sys.exit(1)
+        sys.exit(2 if locked_out == failed and not review_failed else 1)  # 2: only passwords stood in the way
 
 
 if __name__ == '__main__':
