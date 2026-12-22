@@ -59,3 +59,14 @@ assert headings.outline([prose + [line('III. FIELD EQUATIONS')]]) == [(0, 'III. 
 slide = lambda title, size=11: [(title, size, False, .06, 1), ('A point made on this slide in a full line.', 11, False, .4, 2)]
 assert headings.outline([slide('Resonance conditions', 14), slide('Further work'), slide('Further work'), slide('Summary:')],
                         slides=True) == [(0, 'Resonance conditions', 0), (0, 'Further work', 1), (0, 'Summary', 3)]
+
+# a numbered bold heading over two lines of one block is one heading; "Net-" and "works" are one word
+wrapped = lambda first, second: [(first, 12, True, .5, 3), (second, 12, True, .52, 3)]
+assert headings.outline([prose + wrapped('3.1 Training with Batch-', 'Normalized Networks')]) == [
+    (1, '3.1 Training with Batch-Normalized Networks', 0)]
+assert headings.outline([prose + wrapped('3.2 Convolutional Net-', 'works')]) == [(1, '3.2 Convolutional Networks', 0)]
+# an italic line numbered in two parts is a heading; an italic line without such a number is not
+italic = lambda text: (text, 10, False, .5, 4, True)
+assert headings.outline([prose + [italic('4.1. Event selection'), italic('Event selection')]]) == [(1, '4.1. Event selection', 0)]
+# the signs of a formula do not disqualify a numbered bold heading
+assert headings.outline([prose + [line('4. H → ZZ(∗) → 4ℓ channel', 10, True)]]) == [(0, '4. H → ZZ(∗) → 4ℓ channel', 0)]
