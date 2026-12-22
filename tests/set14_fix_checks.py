@@ -39,9 +39,9 @@ assert ''.join(item[0].c for item in result) == 'fi' and result[1][0].x == 12.5
 
 # 3. Bars of the TeX symbol font left as codes in the first reading.
 page = SimpleNamespace(get_fonts=lambda: [(1, '', '', 'ABCDEF+CMSY10')])
-assert structure.repair_cmex_codes(page, '(cid:107)y(cid:107) (cid:106)x(cid:106)') == '‖y‖ |x|'
+assert structure.repair_bar_codes(page, '(cid:107)y(cid:107) (cid:106)x(cid:106)') == '‖y‖ |x|'
 plain = SimpleNamespace(get_fonts=lambda: [(1, '', '', 'Times')])
-assert structure.repair_cmex_codes(plain, '(cid:107)') == '(cid:107)'
+assert structure.repair_bar_codes(plain, '(cid:107)') == '(cid:107)'
 
 # 4. A two-column page whose first reading ran the columns together is told apart from one read by column.
 doc = pymupdf.open()

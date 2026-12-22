@@ -48,7 +48,7 @@ assert all(f'left line {i} holds the words of the first column here' in written 
 assert '00.5 01.5 02.5 03.5 04.5' in written
 
 
-# 2. A table of figures set across the whole page keeps its rows.
+# 2. A table of figures set across the whole page keeps its rows, and the columns round it are still read as columns.
 def across(page):
     for i in range(12):
         text(page, 40, 80 + 13 * i, f'left line {i} holds the words of the first column here')
@@ -59,7 +59,42 @@ def across(page):
 
 
 page = page_of(across)
-assert structure.column_parts(structure.page_words(page), page.rect.width) is None
+parts = structure.column_parts(structure.page_words(page), page.rect.width)
+assert parts and sum(w[4].endswith('.5') for w in parts[2]) == 48, parts and [len(p) for p in parts]
+written, _ = structure.page_text(page, [])
+assert written.index('left line 11') < written.index('right line 0'), written
+assert all(' '.join(f'{i}{k}.5' for k in range(8)) in written for i in range(6)), written
+
+
+# 2b. Row names of several words do not let the two halves of such a table be taken for columns of prose.
+def wordy_table(page):
+    for i in range(6):
+        text(page, 40, 80 + 13 * i, f'Large model trained on everything {i}', 9)
+        for k in range(6):
+            text(page, 240 + 55 * k, 80 + 13 * i, f'{i}{k}.5')
+    for i in range(30):
+        text(page, 40, 200 + 13 * i, f'left line {i} holds the words of the first column here')
+        text(page, 320, 206 + 13 * i, f'right line {i} holds the words of the second column here')
+
+
+page = page_of(wordy_table)
+written, _ = structure.page_text(page, [])
+assert all(f'Large model trained on everything {i} ' + ' '.join(f'{i}{k}.5' for k in range(6)) in written for i in range(6)), written
+assert written.index('left line 29') < written.index('right line 0'), written
+
+
+# 2c. Columns under a full-width figure whose labels reach across the page.
+def under_figure(page):
+    for i in range(10):
+        text(page, 90, 60 + 13 * i, f'label {i} inside the drawn figure that runs right across the page from side to side here')
+    for i in range(30):
+        text(page, 40, 220 + 13 * i, f'left line {i} holds the words of the first column here')
+        text(page, 320, 226 + 13 * i, f'right line {i} holds the words of the second column here')
+
+
+page = page_of(under_figure)
+written, _ = structure.page_text(page, [])
+assert written.index('left line 29') < written.index('right line 0'), written
 
 # 3. A line the page prints twice is not dropped as the empty heading of a table, one already written twice is.
 content = 'a relationship with the parent of a\nother words\n| a relationship with the parent of a |\n| --- |\nend'
@@ -113,6 +148,15 @@ across_page = '\n'.join(f'left line {i} holds the words of the left column right
 good = heldout_score.broken_neighbours(folder / 'column-parts.pdf', [by_column])
 bad = heldout_score.broken_neighbours(folder / 'column-parts.pdf', [across_page])
 assert good[0] == 0 and good[1] >= 40 and bad[0] >= 20, (good, bad)
+assert heldout_score.lost_lines(folder / 'column-parts.pdf', [by_column])[0] == 0
+assert heldout_score.lost_lines(folder / 'column-parts.pdf', [by_column.split('right line 0')[0]])[0] == 24
 (folder / 'column-parts.pdf').unlink()
+
+# 7. Three columns of a gazette, parted by gutters narrower than the usual cut asks for.
+boxes = [(166, 20, 447, 28, 'head')]
+for column, x in enumerate((45, 221, 397)):
+    boxes += [(x, 40 + 10 * i, x + 168, 49 + 10 * i, (column, i)) for i in range(40)]
+items, columns = structure.reading_order(boxes)
+assert columns and items == ['head'] + [(c, i) for c in range(3) for i in range(40)], items[:8]
 
 print('column parts checks passed')

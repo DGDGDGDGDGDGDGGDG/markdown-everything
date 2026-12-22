@@ -499,3 +499,16 @@ Four faults that the fact score did not see, found by a review of set 13:
 - An acute sign typed as an apostrophe in names like O´Connor is no longer joined to the next letter.
 
 The scorer now also counts neighbouring lines of the PDF text layer that the output splits apart (the text layer's order is not always the reading order, so listed pages are to be looked at). OCR off, before and after: set 8 84 to 26, set 10 122 to 79, set 11 168 to 124, set 12 62 to 22, set 13 133 to 26; other sets about the same. No fact was lost; set 9 went 537 to 538, set 10 815 to 816, set 13 472 to 474. These are all development sets now, so none of this is an unseen figure. Still open: a three-column page puts the heading cells of a table below it between the columns.
+
+## Columns under full-width blocks, bar signs, lost lines (22 December 2026)
+
+Faults a review of PRs 77 and 78 found, plus entries for PR 78. PR 78 read letter-spaced bitmap-font pages, TeX bar signs and columns cut into table cells; on set 14 (25 new pages) it took 252/276 to 263/276.
+
+- Pages with TeX bar signs are judged unreadable again before the codes are replaced, so their scrambled first reading is rebuilt.
+- A full-width table with row names of several words is no longer cut at the middle of the page.
+- Two columns under a full-width table or figure are read one after the other.
+- The scorer now also prints how many prose lines of the text layer are not in the output at all.
+
+OCR off, all development sets, facts before and after: set 4 490 to 490, set 11 454 to 453, set 14 263 to 265, the others the same (set 3 88/140, set 5 215/414, set 6 411/612, set 7 570/607, set 8 784/841, set 9 538/559, set 10 816/867, set 12 463/513, set 13 474/477, eq-dev 95/102, eq-fresh 73/102). Split neighbour lines: set 4 55 to 49, set 6 296 to 221, set 7 35 to 25, set 10 79 to 75, set 11 89 to 53, set 13 26 to 18, set 14 51 to 30. Not fixed: a small table inside a column of one set 11 page is now written cell by cell in the text (two facts); a wide leaderboard table still squeezes many values into one cell.
+
+A further unseen set, 15 (25 born-digital pages from 14 arXiv papers and 11 government documents, one page each, picked at random; facts written from the page pictures before converting; OCR off), scored 288/301 on its one run, with 143 of 987 neighbouring lines split. 124 of those were one Congressional Record page: its three columns have gutters under 10 points and were read across. Three wide columns are now read one after the other. After the fix: facts 288/301, split lines 19; set 6 split lines 221 to 213; other sets unchanged. Set 15 is now a development set. The other misses are mostly chart labels drawn inside pictures.

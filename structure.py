@@ -1872,6 +1872,36 @@ def tolerant_columns(group):
     return left, right, spanning
 
 
+def three_columns(group):
+    """Three columns of running text parted by narrow gutters: (the columns, the boxes across them), or None.
+
+    A gazette sets its gutters under the 10 points the usual cut asks for. Three wide columns with many lines each,
+    and hardly a line across them, are read one after the other.
+    """
+    if len(group) < 45:
+        return None
+    low, high = min(b[0] for b in group), max(b[2] for b in group)
+    span = high - low
+    if span < 300:
+        return None
+    cuts = []
+    for share in (1 / 3, 2 / 3):
+        crossed, x = min((sum(b[0] < x - 1 and b[2] > x + 1 for b in group), x)
+                         for x in range(int(low + (share - .07) * span), int(low + (share + .07) * span) + 1))
+        if crossed > max(3, .06 * len(group)):
+            return None
+        cuts.append(x)
+    parts, spanning = [[], [], []], []
+    for b in group:
+        if any(b[0] < x - 1 and b[2] > x + 1 for x in cuts):
+            spanning.append(b)
+        else:
+            parts[sum((b[0] + b[2]) / 2 > x for x in cuts)].append(b)
+    if any(len(part) < 15 or sorted(b[2] - b[0] for b in part)[len(part) // 2] < .2 * span for part in parts):
+        return None
+    return parts, spanning
+
+
 def reading_order(boxes):
     """boxes: [(x0, y0, x1, y1, item)]. Return (items in reading order, whether columns were found)."""
     columns = False
@@ -1898,6 +1928,17 @@ def reading_order(boxes):
             if any(len(p) > 1 or p[0][3] - p[0][1] > 30 for p in parts):
                 columns = True
             return [b for part in parts for b in order(part)]
+        thirds = three_columns(group)
+        if thirds:
+            columns = True
+            parts, spanning = thirds
+            ordered, midpoints = [], sorted((b[1] + b[3]) / 2 for b in spanning)
+            for i in range(len(spanning) + 1):
+                for part in parts:
+                    ordered += order([b for b in part if sum((b[1] + b[3]) / 2 > m for m in midpoints) == i])
+                if i < len(spanning):
+                    ordered.append(sorted(spanning, key=lambda b: (b[1] + b[3]) / 2)[i])
+            return ordered
         split = tolerant_columns(group)
         if split:  # a gutter that a page number, a figure label or a caption crosses
             columns = True
@@ -3179,8 +3220,11 @@ def cut_at(line, x):
     return [line]
 
 
-def column_parts(found, width):
-    """The words of a page set in two columns as [left column, right column, lines that span both], or None.
+FIGURE_CELL = re.compile(r'[-+(\u2013\u2212$]?\d[\d.,]*[%BMKx]?\)?[*\u2020]?|[-\u2013\u2014]')
+
+
+def two_columns(found, width):
+    """The words of a page set in two columns from top to bottom as [left, right, lines that span both], or None.
 
     Unlike column_joins this does not need the lines of the two columns to stand at the same heights: it looks for an
     x near the middle with many long lines of words ending before it and many starting after it, few lines across it,
@@ -3279,14 +3323,107 @@ def side_by_side(found):
     return [found]
 
 
+def wide_table(found, width):
+    """(top, bottom) of a table of figures set across both halves of the page, with its heading rows and the
+    full-width lines that follow it (its caption), or None. Its rows run on from figures in the left half into nothing but figures in the right half;
+    labels of several words do not make such a table two columns of prose."""
+    def cell(word):
+        return bool(FIGURE_CELL.fullmatch(word[4]))
+
+    rows = visual_rows(found)
+    wide = []
+    for i, row in enumerate(rows):
+        left = [w for w in row if w[0] + w[2] <= width]
+        right = [w for w in row if w[0] + w[2] > width]
+        if len(right) >= 2 and all(map(cell, right)) and left and sum(map(cell, row)) >= 4 \
+                and right[0][0] - left[-1][2] < 6 * (row[0][3] - row[0][1]):
+            wide.append(i)
+    if len(wide) < 4:
+        return None
+    first, last = wide[0], wide[-1]
+    top = min(w[1] for w in rows[first])
+    for row in reversed(rows[:first]):  # its heading rows
+        height = row[0][3] - row[0][1]
+        if top - max(w[3] for w in row) > 1.8 * height:
+            break
+        top = min(w[1] for w in row)
+    bottom = max(w[3] for w in rows[last])
+    for row in rows[last + 1:]:  # the caption: lines set straight across the middle
+        height = row[0][3] - row[0][1]
+        if row[0][1] - bottom > 2.5 * height or not any(a[0] < width / 2 < b[2] and b[0] - a[2] < .8 * height
+                                                        for a, b in zip(row, row[1:])):
+            break
+        bottom = max(w[3] for w in row)
+    return top, bottom
+
+
+def column_parts(found, width):
+    """The words of a page with two columns as [left column, right column, lines that span both, block above the
+    columns], or None.
+
+    The columns may take the whole page, or only the part below a full-width table or figure. A table of figures
+    across the page is read a row at a time (in the third list); any other block above the columns keeps its own
+    lines (the fourth).
+    """
+    def split(y, top=0):
+        """Words of the PDF lines that stand between top and y, and of the others."""
+        lines = {}
+        for w in found:
+            lines.setdefault(w[5:7], []).append(w)
+        above = {key for key, line in lines.items() if max(w[3] for w in line) <= y + 1 and min(w[1] for w in line) >= top - 1}
+        return [w for w in found if w[5:7] in above], [w for w in found if w[5:7] not in above]
+
+    table = wide_table(found, width)
+    if table:
+        block, rest = split(table[1], table[0])
+        parts = two_columns(rest, width)
+        if not parts:  # what stands above the table is no column either: the columns start below it
+            block, rest = split(table[1])
+            parts = two_columns(rest, width)
+        return parts and [parts[0], parts[1], parts[2] + block, []]
+    parts = two_columns(found, width)
+    if parts:
+        return [*parts, []]
+    if not found:
+        return None
+    # the highest line set across the middle below which the page is in two columns
+    height = max(w[3] for w in found)
+    spans = {}
+    for w in found:
+        line = spans.setdefault(w[5:7], [w[0], w[2], w[3]])
+        line[:] = min(line[0], w[0]), max(line[1], w[2]), max(line[2], w[3])
+    crossing = sorted({y for x0, x1, y in spans.values() if x0 < .45 * width and x1 > .55 * width and y < .7 * height})
+    for y in crossing:
+        above, below = split(y)
+        parts = two_columns(below, width)
+        if not parts:
+            continue
+        prose = Counter(w[5:7] for w in above)
+        figure = sum(any(c.isdigit() for c in w[4]) for w in above) >= .15 * len(above)
+        if figure and sum(n for n in prose.values() if n >= 8) < .5 * len(above):  # charts: legend rows stay whole
+            return [parts[0], parts[1], parts[2] + above, []]
+        rows = visual_rows(above)
+        cells = [sum(bool(FIGURE_CELL.fullmatch(w[4])) for w in row) for row in rows]
+        tabular = [n >= 3 and n >= .4 * len(row) for n, row in zip(cells, rows)]
+        kept = {w[:8] for i, row in enumerate(rows) if tabular[i] or i + 1 < len(rows) and tabular[i + 1] for w in row}
+        return [parts[0], parts[1], parts[2] + [w for w in above if w[:8] in kept], [w for w in above if w[:8] not in kept]]
+    return None
+
+
 def repair_cmex_codes(page, text):
-    """Replace (cid:N) codes in MarkItDown text when the page uses the TeX symbol or extension font."""
+    """Replace (cid:N) codes in MarkItDown text when the page uses the TeX extension font."""
     fonts = [f[3].upper() for f in page.get_fonts()]
-    if any('CMSY' in f for f in fonts):  # the bars of TeX's symbol font, on codes no other math font leaves unnamed
-        text = text.replace('(cid:107)', '‖').replace('(cid:106)', '|')
     if not any('CMEX' in f for f in fonts):
         return text
     return re.sub(r'\(cid:(\d+)\)', lambda m: CMEX.get(int(m.group(1)), m.group(0)), text)
+
+
+def repair_bar_codes(page, text):
+    """The bars of TeX's symbol font, on codes no other math font leaves unnamed. Run after the two readings have
+    been compared: the codes are what shows that a first reading is unreadable."""
+    if any('CMSY' in f[3].upper() for f in page.get_fonts()):
+        text = text.replace('(cid:107)', '‖').replace('(cid:106)', '|')
+    return text
 
 
 def table_markdown(table):
