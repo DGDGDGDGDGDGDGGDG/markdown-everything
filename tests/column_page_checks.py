@@ -64,4 +64,19 @@ for i in range(14):
     for j in range(5):
         r.insert_text((200 + 60 * j, 80 + 14 * i), f'{i}.{j}', fontsize=10)
 assert not structure.column_joins(r)
+
+# Three columns on an even grid are read one after the other though two of them are only lists of names.
+def box(column, row, width, name):
+    x = 45 + 177 * column
+    return (x, 60 + 10 * row, x + width, 69 + 10 * row, name)
+
+
+names = [box(c, i, 168 if c == 0 else 40 + i % 7, (c, i)) for c in range(3) for i in range(24)]
+head = (45, 30, 567, 39, 'head')
+assert structure.reading_order([head, *names])[0] == ['head', *((c, i) for c in range(3) for i in range(24))]
+# Short cells on the same grid are a table, and lines at uneven places are no grid.
+cells = [head, *(box(c, i, 40 + i % 7, (c, i)) for c in range(3) for i in range(24))]
+assert structure.grid_cuts(cells) is None
+uneven = [head, *((b[0] + 30 * (b[4][0] == 1), *b[1:]) for b in names)]
+assert structure.grid_cuts(uneven) is None
 print('column page checks passed')
