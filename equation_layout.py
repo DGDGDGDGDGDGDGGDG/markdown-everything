@@ -8,6 +8,7 @@ small characters as ^{...} and _{...}.
 """
 import re
 import unicodedata
+from bisect import bisect_left, bisect_right
 from statistics import median
 
 import structure
@@ -156,12 +157,22 @@ def vincula(pool, bars):
     return [b for b in bars if any(c.text == '√' and abs(b[0] - c.x1) <= 3 and c.top - 3 <= b[2] <= c.bottom + 1 for c in pool)]
 
 
-def in_word(char, pool, letters=6):
+def letter_index(pool):
+    """The text letters of pool in baseline order, so that one line can be found without a walk through the whole page."""
+    found = sorted((c.base, i, c) for i, c in enumerate(pool) if not c.piece and c.text.isalpha() and c.text.isascii())
+    return [base for base, _, _ in found], found
+
+
+def in_word(char, index, letters=6):
     """True for a letter of a long word of the page's text: the text line under a small fraction is not its denominator."""
     if char.piece or not (char.text.isalpha() and char.text.isascii()):
         return False
-    row = sorted((c for c in pool if not c.piece and c.text.isalpha() and c.text.isascii() and abs(c.base - char.base) < .15 * char.size
-                  and c.size >= .85 * char.size and abs(c.mid - char.mid) < 12 * char.size), key=lambda c: c.x0)
+    bases, found = index
+    reach = .15 * char.size
+    near = found[bisect_left(bases, char.base - reach - 1):bisect_right(bases, char.base + reach + 1)]
+    # letters at the same x keep their page order
+    row = [c for _, _, c in sorted((c.x0, i, c) for _, i, c in near if abs(c.base - char.base) < reach
+                                   and c.size >= .85 * char.size and abs(c.mid - char.mid) < 12 * char.size)]
     at = row.index(char) if char in row else -1
     if at < 0:
         return False
@@ -182,7 +193,9 @@ def stack(pool, bar, above, size, bars=()):
         near = [c for c in near if c.base <= bar[2] + .2 * size]
     else:
         near = [c for c in near if c.base > bar[2]]
-    near = [c for c in near if not in_word(c, pool)]
+    if near:
+        index = letter_index(pool)
+        near = [c for c in near if not in_word(c, index)]
     hanging = [c for c in near if c.floating]
     near = [c for c in near if not c.floating]
     near.sort(key=lambda c: abs(bar[2] - c.base))

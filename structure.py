@@ -7,6 +7,7 @@ text is the page body only; flags are the fixed codes of flagcodes.py; reasons a
 import math
 import re
 import unicodedata
+from bisect import bisect_left, bisect_right
 from collections import Counter
 from pathlib import Path
 from html import escape, unescape
@@ -1957,9 +1958,16 @@ def centre(box):
 
 def placed_words(page):
     """Each word with its place in the drawing order, to tell which shapes lie above or below it."""
-    spans = [(pdfengine.Rect(s['bbox']), s['seqno']) for s in page.get_texttrace()]
-    return [(w, max((n for rect, n in spans if rect.contains(centre(w))), default=None))
-            for w in page.get_text('words', sort=False)]
+    spans = sorted(((pdfengine.Rect(s['bbox']), s['seqno']) for s in page.get_texttrace()), key=lambda span: span[0].y0)
+    tops = [rect.y0 for rect, _ in spans]
+    tallest = max((rect.y1 - rect.y0 for rect, _ in spans), default=0)
+    placed = []
+    for w in page.get_text('words', sort=False):
+        point = centre(w)
+        # only a span that starts at most the tallest span's height above the point can hold it
+        near = spans[bisect_left(tops, point.y - tallest - 1):bisect_right(tops, point.y + 1)]
+        placed.append((w, max((n for rect, n in near if rect.contains(point)), default=None)))
+    return placed
 
 
 def opaque(drawing):
