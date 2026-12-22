@@ -1,6 +1,10 @@
 # Project status
 
-Updated: 22 December 2026, stable reading order, section headings and open-ended tables.
+Updated: 22 December 2026, ruled and labelled tables, accent signs, twelfth set.
+
+## Tables ruled in pieces, label-and-text tables, accent signs (22 December 2026)
+
+Set 12 (25 new born-digital pages from 14 arXiv papers and 11 government documents, pages picked at random, OCR off) scored 433/513 before any fix. 41 of the 80 misses are chart labels that exist only inside pictures; without them it is 433/472. Fixes from it: column rules drawn as one short piece per row now count; row labels dotted out to the first rule, and figures past the last one, join the table; a column of labels beside running text, parted by rules, is one row per label; a frame that swallows the prose between two tables is dropped; accent signs printed over the next letter are joined to it. OCR off, all sets once: set 12 463/513, set 7 570/607 (was 569), set 3 88/140, set 4 490/560, set 5 215/414, set 6 411/612, set 8 784/841, set 9 537/559, set 10 815/867, set 11 455/486, eq-dev 95/102, eq-fresh 73/102. Set 12 is now a development set. ROADMAP reviewed.
 
 ## Stable reading order, section headings, tables without outer rules (22 December 2026)
 

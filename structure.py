@@ -2818,13 +2818,17 @@ def checked_tables(page):
         if all((rect + (-3, -3, 3, 3)).contains(pdfengine.Rect(t['bbox'])) or t.get('unstacked') for t in overlapping):
             good = [t for t in good if t not in overlapping]
             good.append(table)
+    # A frame that runs from one table to the next swallows the prose between them into one cell: that is no table.
+    good = [t for t in good if not any(len(row[0]) > 800 and not any(row[1:]) for row in t['rows'] if row)]
     for table in good:
         table_notes_out(table, placed)
     # Tables marked only by vertical rules with one horizontal rule, or by shaded alternate rows.
     from banded_tables import banded_tables
     for table in banded_tables(page, placed, drawings):
         rect = pdfengine.Rect(table['bbox'])
-        overlapping = [t for t in good if rect.intersects(pdfengine.Rect(t['bbox']))]
+        # tables that only touch (a rule's width of the other's edge) are two tables
+        overlapping = [t for t in good if rect.intersects(pdfengine.Rect(t['bbox']))
+                       and (rect & pdfengine.Rect(t['bbox'])).height > 3]
         # A table the rules marked only in part (sub-headings, the heading and the last rows lie outside the
         # rules) gives way to one that holds it whole: its letters and digits contain all of the old table's.
         def letters(*tables):

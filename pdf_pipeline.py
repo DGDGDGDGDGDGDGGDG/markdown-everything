@@ -1238,6 +1238,8 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=(), password=
             except Exception as exc:  # a tidy-up step never costs the page: keep the text with its line-end hyphens
                 reasons.append(coded('other', f'Could not rejoin hyphenated line ends: {exc}'))
             content = textlayer.whole_brackets(content)
+            accents = textlayer.overlaid_accents(page.get_texttrace(), {w[4] for w in page.get_text('words')})
+            content = textlayer.composed(content, accents)
             markdown.append(f'## Page {n}\n\n{content}')
             if tables and not table_found:
                 reasons.append(coded('table', 'table detected; verify structure and values'))
@@ -1245,7 +1247,7 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=(), password=
             words_only, columns = structure.page_text(page, tables)
             if nonvisible_metadata or hiding_layers:
                 words_only = text
-            words_only = textlayer.whole_brackets(empty_set(words_only))
+            words_only = textlayer.composed(textlayer.whole_brackets(empty_set(words_only)), accents)
             if any(t['covered'] for t in tables):
                 reasons.append(coded('table', 'a pop-up box overlaps the table; verify which words belong to it'))
             if structure.number_table(page):
@@ -1278,7 +1280,7 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=(), password=
                 page_record.update(lines=[], table_row_boxes={})
                 print(f'Page {n}: could not place the lines on the page: {exc}', file=sys.stderr)
             for table in page_record['tables']:
-                table['header'], *table['rows'] = [[textlayer.whole_brackets(cell) if cell else cell for cell in row]
+                table['header'], *table['rows'] = [[textlayer.composed(textlayer.whole_brackets(cell), accents) if cell else cell for cell in row]
                                                    for row in [table['header'], *table['rows']]]
             if page_images == 'all':
                 image_name = page_picture()
