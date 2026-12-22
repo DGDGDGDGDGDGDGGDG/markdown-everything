@@ -4196,15 +4196,23 @@ def ocr_chart(result):
 
 
 NOTE_KINDS = (('speaker notes: ', 'speaker_notes'), ('comment: ', 'comment'), ('link: ', 'link'),
+              ('Link destination: ', 'link'),
               ('underlined: ', 'underlined'))
+
+
+PDF_COMMENT = re.compile(r'Annotation \([^)\n]*\): ')  # sticky notes, text boxes and commented markup in a PDF
 
 
 def note_items(notes):
     """The note strings with a fixed kind each: speaker_notes, comment, link, underlined, hidden_slide or other."""
     items = []
     for note in notes:
-        kind, text = next(((kind, note[len(prefix):]) for prefix, kind in NOTE_KINDS if note.startswith(prefix)),
-                          ('hidden_slide' if note == 'hidden slide' else 'other', note))
+        annotation = PDF_COMMENT.match(note)
+        if annotation:
+            kind, text = 'comment', note[annotation.end():]
+        else:
+            kind, text = next(((kind, note[len(prefix):]) for prefix, kind in NOTE_KINDS if note.startswith(prefix)),
+                              ('hidden_slide' if note == 'hidden slide' else 'other', note))
         items.append({'kind': kind, 'text': text})
     return items
 

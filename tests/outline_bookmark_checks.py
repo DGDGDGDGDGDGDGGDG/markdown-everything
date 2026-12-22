@@ -31,12 +31,41 @@ def convert(toc):
 records, report, markdown = convert([[1, 'Methods', 2], [2, 'Données', 3], [1, 'Results', 4]])
 assert [r['section'] for r in records] == [[], ['Methods'], ['Methods', 'Données'], ['Results']]
 assert [p['section'] for p in report['pages']] == [r['section'] for r in records]
+assert [r['sections'] for r in records] == [[], [['Methods']], [['Methods'], ['Methods', 'Données']],
+                                            [['Methods', 'Données'], ['Results']]]
+assert [p['sections'] for p in report['pages']] == [r['sections'] for r in records]
 assert report['outline'][1] == {'level': 1, 'title': 'Données', 'page': 3}
 assert markdown.startswith('## Contents\n\n- Methods (page 2)\n  - Données (page 3)\n- Results (page 4)\n\n## Page 1')
 
 records, report, markdown = convert([])
 assert all(r['section'] == [] for r in records) and report['outline'] == []
 assert markdown.startswith('## Page 1') and '## Contents' not in markdown
+assert all(r['sections'] == [] for r in records)
+
+# a section that starts and ends on one page is still listed there
+records, report, _ = convert([[1, 'Abstract', 1], [1, 'Introduction', 1], [1, 'Model', 1]])
+assert records[0]['sections'] == [['Abstract'], ['Introduction'], ['Model']] and records[0]['section'] == ['Model']
+assert records[1]['sections'] == [['Model']]
+
+# Word headings reach the page records through the bookmarks of the PDF copy
+W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main'
+paragraphs = ''.join(
+    (f'<w:p><w:pPr><w:outlineLvl w:val="{level}"/></w:pPr><w:r><w:t>{words}</w:t></w:r></w:p>' if level is not None
+     else f'<w:p><w:r><w:t>{words}</w:t></w:r></w:p>')
+    for level, words in ((0, 'Overview'), (None, 'Some words.'), (1, 'Details'), (None, 'More words.')))
+word = Path(tempfile.mkdtemp())
+with zipfile.ZipFile(word / 'heads.docx', 'w') as z:
+    z.writestr('[Content_Types].xml', '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+               '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+               '<Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" '
+               'ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>')
+    z.writestr('_rels/.rels', '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+               '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/'
+               'officeDocument" Target="word/document.xml"/></Relationships>')
+    z.writestr('word/document.xml', f'<w:document xmlns:w="{W}"><w:body>{paragraphs}</w:body></w:document>')
+records = office.pages(word / 'heads.docx', word / 'out')
+assert records[0]['sections'] == [['Overview'], ['Overview', 'Details']], records[0]['sections']
+assert records[0]['section'] == ['Overview', 'Details']
 
 folder = Path(tempfile.mkdtemp())
 deck = Presentation()
@@ -58,4 +87,5 @@ with pptx_reader.Deck(folder / 'deck.pptx') as read:
     assert [s.section for s in read.slides] == ['', 'Part A']
 slides = office.slide_records(folder / 'deck.pptx', folder, [])
 assert [r['section'] for r in slides] == [['First title'], ['Part A', 'Second title']], slides
+assert [r['sections'] for r in slides] == [[r['section']] for r in slides]
 print('outline and section checks passed')

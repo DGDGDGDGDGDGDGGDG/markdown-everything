@@ -477,14 +477,19 @@ def ocr_confidence(result, threshold):
 
 
 def section_paths(outline, pages):
-    """For each page, the titles of the bookmarks in force on it, outermost first ([] before the first one)."""
+    """For each page, every heading path on it, in bookmark order; each path is bookmark titles, outermost first.
+
+    The first is the one carried over from the pages before (text above a new heading), then one for each
+    bookmark starting on the page, so the last is the one in force at its end. [] before the first bookmark."""
     starts, stack, paths = {}, [], []
     for level, title, index in outline:
         starts.setdefault(index, []).append((level, title))
     for index in range(pages):
+        here = [[title for _, title in stack]] if stack else []
         for level, title in starts.get(index, []):
             stack = [entry for entry in stack if entry[0] < level] + [(level, title)]
-        paths.append([title for _, title in stack])
+            here.append([title for _, title in stack])
+        paths.append(here)
     return paths
 
 
@@ -1133,12 +1138,13 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=()):
             page_record = structure.record(n, words_only, tables, reasons, notes,
                                            ocr_found, f'## Page {n}\n\n{content}', extra)
             page_record['ignored_decorations'] = ignored_ids
-            page_record['section'] = sections[n - 1]
+            section = sections[n - 1][-1] if sections[n - 1] else []
+            page_record.update(section=section, sections=sections[n - 1])
             extras = {key: value for key, value in (('ocr_status', ocr_status), ('ocr_confidence', confidence)) if value}
             page_record.update(extras)
             structured.append(page_record)
             records.append({**extras, 'page': n, 'reasons': reasons, 'flags': page_record['flags'],
-                            'flag_details': page_record['flag_details'], 'section': sections[n - 1], 'image': image_name, 'regions': regions, 'table_alternative': table_alternative, 'reading_order_alternative': reading_order_alternative, 'error': extraction_error,
+                            'flag_details': page_record['flag_details'], 'section': section, 'sections': sections[n - 1], 'image': image_name, 'regions': regions, 'table_alternative': table_alternative, 'reading_order_alternative': reading_order_alternative, 'error': extraction_error,
                             'ignored_decorations': ignored_ids})
     # One entry per page, so page text is never split apart by searching for headings.
     (output / 'pages.json').write_text(json.dumps(structured), encoding='utf-8')
