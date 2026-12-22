@@ -1860,9 +1860,16 @@ def tolerant_columns(group):
             best = (len(crossing), [x], left, right, crossing)
         elif len(crossing) == best[0] and x - best[1][-1] <= 2:
             best[1].append(x)
-    if best is None or not best[4] and False:
+    if best is None:
         return None
-    return best[2], best[3], best[4]
+    _, xs, left, right, crossing = best
+    # a box that only pokes into the gutter (a justified line a point longer than the rest) belongs to its column,
+    # not to the lines that span both: as a spanning line it would cut both columns into strips
+    x = xs[len(xs) // 2]
+    spanning = []
+    for b in crossing:
+        (left if b[2] <= x + 2 else right if b[0] >= x - 2 else spanning).append(b)
+    return left, right, spanning
 
 
 def reading_order(boxes):
@@ -2273,7 +2280,7 @@ def rule_tables(page, placed=None):
                 continue
             chars = math_chars(page) if chars is None else chars
             try:
-                tables = plain_rule_tables(run, found, median(w[3] - w[1] for w in inside), chars)
+                tables = plain_rule_tables(run, found, median(w[3] - w[1] for w in inside), chars, drawings)
             except Exception:  # an optional reader never costs the page
                 continue
             if run is opened and opened != ruled and not (len(tables) == 1 and tables[0]['bbox'][1] <= run[0][2]
@@ -2394,7 +2401,43 @@ def filled_down(rows):
     return rows
 
 
-def plain_rule_tables(rules, found, height, chars):
+def faint_rules(drawings, left, right, top, bottom):
+    """The heights of thin light-grey rules across a table, which part its groups of rows; too pale for drawn_bars."""
+    found = set()
+    for d in drawings:
+        colour = d.get('color') or d.get('fill')
+        if colour is None or not .75 <= min(colour) < .97:
+            continue
+        r = d['rect']
+        if r.height <= 1.5 and r.x0 <= left + 6 and r.x1 >= right - 6 and top + 3 < r.y0 < bottom - 3:
+            found.add(round((r.y0 + r.y1) / 2, 1))
+    return sorted(found)
+
+
+def grouped_labels(lines, rows, separators):
+    """rows with the label of each ruled group of rows written on every row of the group, or None.
+
+    A table may set the name of a group once, halfway down the rows it names, and part the groups by rules.
+    lines: the printed lines the rows were made from, in the same order. Every group that leaves a row unnamed
+    must hold exactly one name, on a line of its own or on one of its rows.
+    """
+    groups = {}
+    for line, row in zip(lines, rows):
+        groups.setdefault(sum(line['y'] > y for y in separators), []).append(row)
+    out = []
+    for key in sorted(groups):
+        names = [row[0] for row in groups[key] if row[0]]
+        data = [row for row in groups[key] if any(row[1:])]
+        if len(data) == len(groups[key]) and all(row[0] for row in data):
+            out += data
+        elif len(names) == 1 and data:
+            out += [[names[0], *row[1:]] for row in data]
+        else:
+            return None
+    return out
+
+
+def plain_rule_tables(rules, found, height, chars, drawings=()):
     """Tables of figures set between horizontal rules, one printed line to a row.
 
     Rules of one width are taken in turn: a stretch between two of them belongs to a table when nearly
@@ -2499,6 +2542,14 @@ def plain_rule_tables(rules, found, height, chars):
         figures = [cell for row in data for cell in row[1:] if cell]
         if columns < 3 or len(data) < 2 or len(figures) < .7 * len(data) * (columns - 1):
             continue
+        # groups of rows parted by faint rules, each named once: the name is written on each of its rows
+        separators = faint_rules(drawings, left, right, group[0][1], group[-1][1])
+        if len(separators) >= 3 and any(not row[0] for row in data):
+            separators = sorted(separators + [band[0] for band in group[1:]])
+            named = grouped_labels(everything, rows, separators)
+            if named:
+                rows = data = named
+                sections = []
         # a label set halfway down the rows it names leaves their first cells empty: not a group name, not read here
         if sections and sum(bool(row[0]) for row in data) < .8 * len(data):
             continue
@@ -3116,6 +3167,79 @@ def figure_bands(found):
     return prose, bands
 
 
+def cut_at(line, x):
+    """A PDF line's words as the pieces on each side of x, when a column gap lies across it. A short line with a
+    wide word space (a running head) stays whole, and a line with no gap keeps the order of its words (turned text)."""
+    ordered = sorted(line, key=lambda w: w[0])
+    for i in range(1, len(ordered)):
+        a, b = ordered[i - 1], ordered[i]
+        if a[2] <= x <= b[0] and b[0] - a[2] >= .8 * (b[3] - b[1]) and any(
+                sum(bool(re.search(r'[A-Za-z]{2}', w[4])) for w in side) >= 3 for side in (ordered[:i], ordered[i:])):
+            return [ordered[:i], ordered[i:]]
+    return [line]
+
+
+def column_parts(found, width):
+    """The words of a page set in two columns as [left column, right column, lines that span both], or None.
+
+    Unlike column_joins this does not need the lines of the two columns to stand at the same heights: it looks for an
+    x near the middle with many long lines of words ending before it and many starting after it, few lines across it,
+    and no table of figures that runs across it.
+    """
+    lines = {}
+    for w in found:
+        lines.setdefault(w[5:7], []).append(w)
+
+    def wordy(piece):
+        return sum(bool(re.search(r'[A-Za-z]{2}', w[4])) for w in piece) >= 3
+
+    def long_line(piece):
+        return wordy(piece) and max(w[2] for w in piece) - min(w[0] for w in piece) >= .18 * width
+
+    best = None
+    for x in range(int(.4 * width), int(.6 * width) + 1, 2):
+        sides = [[], [], []]
+        for line in lines.values():
+            for piece in cut_at(line, x):
+                side = 0 if max(w[2] for w in piece) <= x + 1 else 1 if min(w[0] for w in piece) >= x - 1 else 2
+                sides[side].append(piece)
+        left, right, across = ([p for p in side if long_line(p)] for side in sides)
+        if len(left) < 8 or len(right) < 8 or len(across) > .2 * (len(left) + len(right)):
+            continue
+        # each column's lines start at one edge
+        edges = [Counter(round(min(w[0] for w in p) / 3) for p in side) for side in (left, right)]
+        if any(sum(n for _, n in e.most_common(3)) < .4 * len(side) for e, side in zip(edges, (left, right))):
+            continue
+        # and the two columns stand beside each other, not one above the other
+        spans = [(min(p[0][1] for p in side), max(p[0][3] for p in side)) for side in (left, right)]
+        if min(spans[0][1], spans[1][1]) - max(spans[0][0], spans[1][0]) < 60:
+            continue
+        score = len(left) + len(right) - 4 * len(across)
+        if best is None or score > best[0]:
+            best = (score, x, sides)
+    if best is None:
+        return None
+    _, x, sides = best
+    # a table of figures set across the whole page has its rows on both sides: it must keep them
+    bare = 0
+    for row in visual_rows(found):
+        parts = [[w for w in row if w[2] <= x], [w for w in row if w[0] >= x]]
+        if all(p and any(re.search(r'\d', w[4]) for w in p) and not wordy(p)
+               and not any(LEADER_WORD.search(w[4]) for w in p) for p in parts):
+            bare += 1
+    if bare >= 4:
+        return None
+    # a line spread over the page (a running head in spaced letters) has its short pieces on either side read with it
+    spread = [(min(w[1] for w in p), max(w[3] for w in p)) for p in sides[2]]
+    out = [[], [], []]
+    for n, side in enumerate(sides):
+        for piece in side:
+            middle = (piece[0][1] + piece[0][3]) / 2
+            short = n < 2 and not long_line(piece) and any(top < middle < bottom for top, bottom in spread)
+            out[2 if short else n] += piece
+    return out
+
+
 def figure_rows_scattered(page, content):
     """True when a page of figure rows was written with its rows broken up: most rows of four or more figures
     do not stand together on one line of the text."""
@@ -3222,7 +3346,15 @@ def page_text(page, tables, *, horizontal_only=False, markdown=False):
     aligned = {}
     figures = number_table(page)
     bands = []
-    if figures and column_joins(page):
+    # two columns of prose are read one after the other; each is laid out on its own, so that no row, table of
+    # figures or styled line of one column takes in words of the other
+    parts = column_parts(free, page.rect.width)
+    if parts and figures:
+        for n, part in enumerate(parts):
+            parts[n], found = figure_bands(part)
+            bands += found
+        free = [w for part in parts for w in part]
+    elif figures and column_joins(page):
         free, bands = figure_bands(free)
     elif figures:
         # a page of figures without columns of prose: every row is read whole, side-by-side tables one after the other
@@ -3232,7 +3364,7 @@ def page_text(page, tables, *, horizontal_only=False, markdown=False):
         free = []
     if figures and not bands and not free:
         pass
-    elif highlighted_prose(page):
+    elif highlighted_prose(page) and not parts:
         # Styling can split one sentence into unrelated PDF text blocks. Join
         # neighbouring runs on the same baseline, but retain wide column gutters.
         joined = []
@@ -3248,7 +3380,23 @@ def page_text(page, tables, *, horizontal_only=False, markdown=False):
         for w in free:
             lines.setdefault(w[5:7], []).append(w)
         joins = column_joins(page)
-        if joins:  # only a page of two prose columns: elsewhere a label and its value stay apart
+        if parts:
+            lines = {}
+            for n, part in enumerate(parts):
+                if n == 2:  # what spans both columns is read a printed row at a time
+                    lines.update({(0, i, n): row for i, row in enumerate(visual_rows(part))})
+                    continue
+                if figures and sum(bool(LEADER_WORD.search(w[4])) for w in part) >= 5:
+                    # a column of an account table: its label, leader and figures are one row
+                    lines.update({(0, i, n): row for i, row in enumerate(visual_rows(part))})
+                    continue
+                side = {}
+                for w in part:
+                    turned = len(w[4]) > 3 and w[3] - w[1] > 2 * (w[2] - w[0])  # an axis title: its words stay apart
+                    side.setdefault((w[5], w[6], n, w[7] if turned else -1), []).append(w)
+                if side:
+                    lines.update(same_baseline_lines(side, scripts_apart=True))
+        elif joins:  # only a page of two prose columns: elsewhere a label and its value stay apart
             starts = {tuple(b[:4]) for _, b in joins}
             cut = {}
             for key, line in lines.items():  # a PDF line that runs across the gutter is two lines
@@ -4258,22 +4406,33 @@ def unjustify_tables(content):
     return '\n'.join(out)
 
 
-def drop_empty_tables(content):
+def drop_empty_tables(content, page_text=''):
     """Markdown tables that hold only a heading row (no data row) are not tables. The row is removed when its words
     stand elsewhere on the page too, and written as a plain line when they do not (the first line of a paragraph
-    that the first reader took for a table's heading)."""
+    that the first reader took for a table's heading).
+
+    A line the page prints more often than the rest of the text holds it is kept: its words standing somewhere
+    in other lines do not make it written (a repeated line of a law or a form)."""
     lines = content.split('\n')
     out, i = [], 0
     bare = lambda i: (i + 1 < len(lines) and lines[i].lstrip().startswith('|')
                       and re.fullmatch(r'\s*\|(\s*:?-{3,}:?\s*\|)+\s*', lines[i + 1])
                       and not (i + 2 < len(lines) and lines[i + 2].lstrip().startswith('|')))
     elsewhere = None
+    squash = lambda t: ' '.join(re.sub(r'\\(?=[^\w\s])', '', t).split())
+    printed = squash(page_text)
     while i < len(lines):
         if bare(i):
             if elsewhere is None:
                 elsewhere = words('\n'.join(line for line in lines if not line.lstrip().startswith('|')))
             heading = ' '.join(c.strip() for c in re.split(r'(?<!\\)\|', lines[i].strip().strip('|')) if c.strip())
-            if words(heading) - elsewhere:
+            phrase = squash(heading)
+            times = printed.count(phrase) if phrase else 0
+            if times:
+                written = squash(' '.join(line for line in [*out, *lines[i + 2:]] if not line.lstrip().startswith('|')))
+                if written.count(phrase) < times:
+                    out.append(heading)
+            elif words(heading) - elsewhere:
                 out.append(heading)
             i += 2
             while out and out[-1] == '' and i < len(lines) and lines[i] == '':

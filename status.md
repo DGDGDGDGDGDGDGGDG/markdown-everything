@@ -489,3 +489,13 @@ What the three changes did, and what an outside review of them found:
 Fixes: two lowercase letters before or after a braced script (not `dx`) keep the word joined, so those fragments are refused again while `D^{−1/2}AD^{−1/2}` and `x_{i}y_{j}` stay allowed; a cut at a limit arrow or a membership sign is not made, and a kept part that ends on a piece after a comma with no relation is refused. New `tests/review_fix_3_checks.py` (four of its six checks fail without the fixes; the other two guard behaviour that must stay).
 
 Not fixed: the bracket fault. I suspect the check that drops a line when a piece of a tall bracket was left out beside it (its box now spans both rows), but one attempt with an own probe was not possible (no TeX here; a matplotlib stand-in does not produce TeX's bracket pieces) and the cause is not confirmed. The frozen fresh set was scored once after the fixes: 71 of 102, not back at 73 (formula 64/85, fraction 7/17). Sets 3 to 8 and eq-dev are unchanged by these fixes.
+
+## Mixed columns and lost lines (22 December 2026)
+
+Four faults that the fact score did not see, found by a review of set 13:
+- Two columns whose lines do not stand level, with a table or figure in one of them, were read line by line across the page. The columns are now found from their long lines and read one after the other.
+- A line that a law page prints twice was dropped, because its words stood in other lines.
+- Group names set half way down their rows, with pale rules between the groups, now stand on every row of the group.
+- An acute sign typed as an apostrophe in names like O´Connor is no longer joined to the next letter.
+
+The scorer now also counts neighbouring lines of the PDF text layer that the output splits apart (the text layer's order is not always the reading order, so listed pages are to be looked at). OCR off, before and after: set 8 84 to 26, set 10 122 to 79, set 11 168 to 124, set 12 62 to 22, set 13 133 to 26; other sets about the same. No fact was lost; set 9 went 537 to 538, set 10 815 to 816, set 13 472 to 474. These are all development sets now, so none of this is an unseen figure. Still open: a three-column page puts the heading cells of a table below it between the columns.
