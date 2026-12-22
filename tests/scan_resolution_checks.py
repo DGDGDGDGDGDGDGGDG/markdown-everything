@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 import ocr_prepare  # noqa: E402
 import pdf_pipeline  # noqa: E402
+import flagcodes
 import structure  # noqa: E402
 
 LINES = [
@@ -83,6 +84,6 @@ with tempfile.TemporaryDirectory() as folder:
     assert Image.open(folder / 'out' / 'page-1.png').width == 918, 'the review picture keeps its size'
     assert not list((folder / 'out').glob('*.ocr.png*')), 'the OCR picture is removed'
 # A scan's flag is not coded as a table because a word holds 'table'.
-assert structure.flag_codes(['little extractable text; possible scan or short visual page']) == ['scan']
-assert structure.flag_codes(['table detected; verify structure and values']) == ['table']
+assert structure.flag_codes([flagcodes.coded('scan', 'little extractable text; possible scan or short visual page')]) == ['scan']
+assert structure.flag_codes([flagcodes.coded('table', 'reworded sentence')]) == ['table']
 print('PASS')

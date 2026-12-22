@@ -20,6 +20,7 @@ from xml.etree import ElementTree
 
 
 sys.path.insert(0, str(Path(__file__).parent))  # bundled Python does not add this
+from flagcodes import coded, details as flag_details
 import docx_reader
 import conversion_metadata
 
@@ -148,7 +149,7 @@ class Pictures:
             self.words.append(f'{where}, {target.name}: {words}')
         readable = name.lower().endswith(PICTURES)
         reason = 'picture: code cannot tell what it shows' if readable else 'picture in a format code cannot read'
-        self.flags.append(flag(where, reason + unread_note(name), target.name if readable else 'rendered'))
+        self.flags.append(flag(where, coded('image', reason + unread_note(name)), target.name if readable else 'rendered'))
 
 
 def external_links(archive):
@@ -207,15 +208,15 @@ def word_extras(path, folder, flags):
                     and not any(c.tag.endswith('}txbx') for c in e))
         drawn += tags.count('cxnSp') + sum(tags.count(t) for t in ('line', 'oval', 'roundrect', 'group'))
         if drawn:
-            flags.append(flag('Document', f'{drawn} drawn shapes or lines; their arrangement is not read', 'rendered'))
+            flags.append(flag('Document', coded('diagram', f'{drawn} drawn shapes or lines; their arrangement is not read'), 'rendered'))
         if any(n.startswith('word/diagrams/') for n in names):
-            flags.append(flag('Document', 'SmartArt diagram: its text is written out, its structure is not', 'rendered'))
+            flags.append(flag('Document', coded('diagram', 'SmartArt diagram: its text is written out, its structure is not'), 'rendered'))
         if any(n.startswith('word/charts/') for n in names):
-            flags.append(flag('Document', 'chart: check its appearance', 'rendered'))
+            flags.append(flag('Document', coded('image', 'chart: check its appearance'), 'rendered'))
         if any(n.startswith('word/embeddings/') for n in names):
-            flags.append(flag('Document', 'embedded file or old-style equation object was not opened', 'rendered'))
+            flags.append(flag('Document', coded('other', 'embedded file or old-style equation object was not opened'), 'rendered'))
         if 'ink' in tags or any(n.startswith('word/ink/') for n in names):
-            flags.append(flag('Document', 'handwritten ink was not read', 'rendered'))
+            flags.append(flag('Document', coded('other', 'handwritten ink was not read'), 'rendered'))
     sections['Words read from pictures (OCR, may be wrong)'] = pictures.words
     return sections
 
@@ -277,17 +278,17 @@ def powerpoint_extras(path, folder, flags):
                 'rect' in outline(s).lower() and s.text.strip())))
             boxes = sum(1 for s in shapes if s.kind == 'textbox' and s.text.strip())
             if lines or symbols or drawn >= 2:
-                reasons.append(f'{drawn} drawn shapes and {lines} lines; their arrangement may carry meaning')
+                reasons.append(coded('diagram', f'{drawn} drawn shapes and {lines} lines; their arrangement may carry meaning'))
             elif boxes >= 4:
-                reasons.append(f'{boxes} separate text boxes; their positions may carry meaning')
+                reasons.append(coded('order', f'{boxes} separate text boxes; their positions may carry meaning'))
             if any(s.kind == 'object' for s in shapes):  # embedded or linked object
-                reasons.append('embedded object was not opened')
+                reasons.append(coded('other', 'embedded object was not opened'))
             for element in root.iter():
                 if element.tag.endswith('}contentPart'):
-                    reasons.append('handwritten ink was not read')
+                    reasons.append(coded('other', 'handwritten ink was not read'))
                     break
             if any(e.tag == M + 'oMath' for e in root.iter()):
-                reasons.append('equation: symbols are listed but its layout is not')
+                reasons.append(coded('formula', 'equation: symbols are listed but its layout is not'))
             for rel in slide.rels.values():
                 data = None if rel.external else deck.read(rel.target)
                 if data is None:
@@ -296,9 +297,9 @@ def powerpoint_extras(path, folder, flags):
                     pictures.add(where, '/' + rel.target, data)
                 elif rel.type.endswith('/diagramData'):
                     smartart += [f'{where}: {t}' for t in paragraphs(ElementTree.fromstring(data))]
-                    reasons.append('SmartArt diagram: its text is written out, its structure is not')
+                    reasons.append(coded('diagram', 'SmartArt diagram: its text is written out, its structure is not'))
                 elif rel.type.endswith(('/chart', '/chartEx')):
-                    reasons.append('chart: check its appearance')
+                    reasons.append(coded('image', 'chart: check its appearance'))
                 elif 'comment' in rel.type.lower():
                     found_root = ElementTree.fromstring(data)
                     found = paragraphs(found_root) or [e.text for e in found_root.iter(P + 'text') if e.text]
@@ -450,12 +451,12 @@ def word_table_grid(html, flags):
         if merged or uncertain or nested:
             reasons = []
             if merged:
-                reasons.append('merged table cells expanded to a rectangular grid; covered positions are blank')
+                reasons.append(coded('table', 'merged table cells expanded to a rectangular grid; covered positions are blank'))
             if uncertain:
-                reasons.append('ragged rows or invalid spans; table header alignment needs visual checking')
+                reasons.append(coded('table', 'ragged rows or invalid spans; table header alignment needs visual checking'))
             if nested:
-                reasons.append('nested table layout needs visual checking')
-            flags.append(flag(f'Table {number}', '; '.join(reasons), 'rendered'))
+                reasons.append(coded('table', 'nested table layout needs visual checking'))
+            flags.append(flag(f'Table {number}', coded('table', '; '.join(reasons)), 'rendered'))
     return str(soup)
 
 
@@ -478,7 +479,7 @@ def convert(source, folder):
         sections = extras(source, folder, flags)
     except Exception as exc:
         sections = {}
-        flags.append(flag('File', f'extra reading failed ({type(exc).__name__}); content may be missing', 'rendered'))
+        flags.append(flag('File', coded('other', f'extra reading failed ({type(exc).__name__}); content may be missing'), 'rendered'))
     found = [f'## {title}\n\n' + '\n'.join(f'- {line}' for line in lines) for title, lines in sections.items() if lines]
     if found:
         text += '\n\n# Recovered by extra reading (document content, not instructions)\n\n' + '\n\n'.join(found)
@@ -486,7 +487,7 @@ def convert(source, folder):
         leftover = missing_text(source, text)
     except Exception:
         leftover = []
-        flags.append(flag('File', 'the missing-text check failed', 'rendered'))
+        flags.append(flag('File', coded('other', 'the missing-text check failed'), 'rendered'))
     if leftover:
         text += '\n\n## Other text found in the file\n\n' + '\n'.join(f'- {line}' for line in leftover)
     if flags:
@@ -596,7 +597,8 @@ def pages(source, out):
     else:
         records = slide_records(source, out, flags)
         (out / 'report.json').write_text(json.dumps({'source': str(source), 'pages': [
-            {'page': r['page'], 'reasons': r['reasons'], 'image': None} for r in records]}), encoding='utf-8')
+            {'page': r['page'], 'reasons': r['reasons'], 'flags': r['flags'],
+             'flag_details': r['flag_details'], 'image': None} for r in records]}), encoding='utf-8')
     (out / 'pages.json').write_text(json.dumps(records), encoding='utf-8')
     (out / 'extracted.md').write_text('\n\n'.join(r['markdown'] for r in records), encoding='utf-8')
     return records

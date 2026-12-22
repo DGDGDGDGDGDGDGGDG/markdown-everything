@@ -10,6 +10,7 @@ import functools
 import io
 import re
 import struct
+from flagcodes import coded
 
 import xlsx_reader
 
@@ -320,19 +321,19 @@ def read_doc(source):
             if blocks:
                 parts += ([f'## {title}'] if title else []) + blocks
         at += length
-    flags.append(flag('File', NOTICE.format(suffix='.doc') + ': text, heading styles and simple tables only. '
+    flags.append(flag('File', coded('other', NOTICE.format(suffix='.doc') + ': text, heading styles and simple tables only. '
                       'List numbers and bullets, pictures, charts, equations, layout and character formatting '
-                      'are not read. Install LibreOffice for a fuller reading.'))
+                      'are not read. Install LibreOffice for a fuller reading.')))
     if 'table' in seen:
-        flags.append(flag('Tables', 'merged or nested cells are not reconstructed, so columns may be out of line'
-                          + (' (rows have different numbers of cells here)' if 'ragged' in seen else '')))
+        flags.append(flag('Tables', coded('table', 'merged or nested cells are not reconstructed, so columns may be out of line'
+                          + (' (rows have different numbers of cells here)' if 'ragged' in seen else ''))))
     if 'picture' in seen:
-        flags.append(flag('Pictures', 'pictures or drawings are present and were not read'))
+        flags.append(flag('Pictures', coded('image', 'pictures or drawings are present and were not read')))
     if marked:
         parts += ['## Text marked as deleted or hidden (also included above)'] + [f'- {literal(m)}' for m in marked]
-        flags.append(flag('File', 'some text is marked as tracked deletion or hidden; it is included and listed at the end'))
+        flags.append(flag('File', coded('other', 'some text is marked as tracked deletion or hidden; it is included and listed at the end')))
     if embedded:
-        flags.append(flag('File', 'embedded objects or macros were not read'))
+        flags.append(flag('File', coded('other', 'embedded objects or macros were not read')))
     return '\n\n'.join(parts), flags
 
 
@@ -473,14 +474,14 @@ def read_ppt(source):
         for kind, _, a, b, _ in records(data, *page):
             if kind == 0x03F1 and b - a >= 4:
                 notes[u32(data, a)] = [line for _, text in slide_text(data, page, outline) for line in lines_of(text)]
-    parts, flags = [], [flag('File', NOTICE.format(suffix='.ppt') + ': slide text, titles and speaker notes only. '
+    parts, flags = [], [flag('File', coded('other', NOTICE.format(suffix='.ppt') + ': slide text, titles and speaker notes only. '
                              'Tables, charts and SmartArt come out as loose text or not at all, and pictures, '
-                             'reading order and layout are not read. Install LibreOffice for a fuller reading.')]
+                             'reading order and layout are not read. Install LibreOffice for a fuller reading.'))]
     for number, (reference, slide_id, outline) in enumerate(lists.get(0, []), 1):
         slide = container(data, places.get(reference), 1006)
         if not slide:
             parts.append(f'## Slide {number}')
-            flags.append(flag(f'Slide {number}', 'this slide could not be read'))
+            flags.append(flag(f'Slide {number}', coded('other', 'this slide could not be read')))
             continue
         hidden = any(kind == 0x03F9 and b - a >= 12 and u16(data, a + 10) & 4
                      for kind, _, a, b, _ in records(data, *slide))
@@ -495,9 +496,9 @@ def read_ppt(source):
         if notes.get(slide_id):
             parts.append('Speaker notes:\n' + '\n'.join(f'- {line}' for line in notes[slide_id]))
     if not lists.get(0):
-        flags.append(flag('File', 'no slides were found'))
+        flags.append(flag('File', coded('other', 'no slides were found')))
     if pictures:
-        flags.append(flag('Pictures', 'the file holds pictures, which were not read'))
+        flags.append(flag('Pictures', coded('image', 'the file holds pictures, which were not read')))
     return '\n\n'.join(parts), flags
 
 

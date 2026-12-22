@@ -1,6 +1,7 @@
 """Structured page records (pages.json): page words, checked tables, flag codes, OCR.
 
-Each record: page, text, tables, flags, reasons, notes, ocr, markdown.
+Each record: page, text, tables, flags, flag_details, reasons, notes, ocr, markdown.
+text is the page body only; flags are the fixed codes of flagcodes.py; reasons are for people to read.
 "text" holds only words from the file; anything the converter adds goes in other fields.
 """
 import math
@@ -12,6 +13,7 @@ from html import escape, unescape
 from statistics import median
 
 import pdfengine
+from flagcodes import codes as flag_codes, details as flag_details
 
 JUNK = re.compile(r'[�-\x00-\x08\x0c\x0e-\x1f]')
 OCR_MINIMUM = .7
@@ -1774,21 +1776,6 @@ def tidy_tables(content, page, tables):
             out.append(line)
     flush()
     return '\n'.join(out)
-
-
-def flag_codes(reasons):
-    codes = []
-    for reason in reasons:
-        low = reason.lower()
-        code = ('table' if re.search(r'\btable', low) and 'vector' not in low else
-                'diagram' if 'vector graphics' in low or 'drawn shapes' in low or 'smartart' in low else
-                'image' if 'image' in low or 'picture' in low or 'chart' in low else
-                'formula' if 'equation' in low or 'fraction' in low or 'superscript' in low or 'raised small' in low else
-                'scan' if 'little extractable text' in low else
-                'order' if 'order' in low or 'position' in low else 'other')
-        if code not in codes:
-            codes.append(code)
-    return codes
 
 
 def tolerant_columns(group):
@@ -4176,4 +4163,4 @@ def record(number, text, tables, reasons, notes, ocr, markdown, extra_flags=()):
     codes = flag_codes(reasons)
     codes += [c for c in extra_flags if c not in codes]
     return {'page': number, 'text': text, 'tables': [{'header': t['header'], 'rows': t['rows']} for t in tables],
-            'flags': codes, 'reasons': reasons, 'notes': notes, 'ocr': ocr, 'markdown': markdown}
+            'flags': codes, 'flag_details': flag_details(reasons, number), 'reasons': reasons, 'notes': notes, 'ocr': ocr, 'markdown': markdown}
