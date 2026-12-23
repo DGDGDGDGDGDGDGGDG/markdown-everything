@@ -31,6 +31,18 @@ def parse_pages(items, numbers):
     return wanted
 
 
+def page_block(record, content):
+    """What to print for one page: its Markdown, or only its saved extras if flagged ('' when none)."""
+    section = content['markdown'].strip()
+    if not record['reasons']:
+        return section
+    extras = section[section.index(MARKER):] if MARKER in section else ''
+    notes = [f'[{note}]' for note in content.get('notes', []) if note.startswith(SAVED)]
+    blocks = [extras] if extras else []
+    blocks += [note for note in notes if note not in extras]
+    return f"## Page {record['page']} (saved extras only)\n\n" + '\n\n'.join(blocks) if blocks else ''
+
+
 def _main(argv=None):
     sys.stdout.reconfigure(encoding='utf-8', errors='replace')
     parser = argparse.ArgumentParser(description=__doc__)
@@ -81,16 +93,9 @@ def _main(argv=None):
         print(f'{len(ignored)} reviewed decoration(s) explicitly ignored in this scope; other review flags still apply.')
 
     for record, content in chosen:
-        section = content['markdown'].strip()
-        if not record['reasons']:
-            print('\n' + section)
-        else:
-            extras = section[section.index(MARKER):] if MARKER in section else ''
-            notes = [f'[{note}]' for note in content.get('notes', []) if note.startswith(SAVED)]
-            blocks = [extras] if extras else []
-            blocks += [note for note in notes if note not in extras]
-            if blocks:
-                print(f"\n## Page {record['page']} (saved extras only)\n\n" + '\n\n'.join(blocks))
+        block = page_block(record, content)
+        if block:
+            print('\n' + block)
 
 
 def main(argv=None):

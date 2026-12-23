@@ -1,6 +1,6 @@
 # Next work
 
-Last reviewed: 22 December 2026 (after PR 73 and the reading-order, heading and table fixes), against `status.md`.
+Last reviewed: 23 December 2026 (after the MCP server), against `status.md`.
 
 This file lists open work and its state. `status.md` is the record of what was done and verified; this file is the forward-looking list. Whenever a change finishes, adds, narrows or blocks an item here, update the item in the same change and record "ROADMAP reviewed" in `status.md`. Delete an item once it is done and verified, and say where in `status.md`. Do not leave finished work listed as open, and do not list ideas as planned unless someone intends to do them.
 
@@ -93,6 +93,10 @@ Measure deterministic/OCR runtime separately from VLM calls, reviewed image area
 - **open** Move implementation modules under the package after compatibility checks for installed scripts and the consuming application. Keep a stable conversion API separate from command parsing.
 - **blocked** Automated checks on supported Python versions and platforms (same CI blocker as above).
 - **open** Strict Open XML presentations are refused; Word comments are listed but not anchored; nested Word tables are flattened (and flagged).
+
+## MCP server for agents
+
+- **partial** `markdown-converter mcp` is in and tested on made-up files (see `status.md`). Tried in one command-line client. Remaining: compare answers and token use with the old way before claiming any saving, check time limits in other clients, and decide whether the standalone program should include it (it does not).
 
 ## Standalone Windows program
 

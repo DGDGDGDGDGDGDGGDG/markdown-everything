@@ -40,6 +40,29 @@ markdown-converter pages "output" 3 8-12          # read pages and see which are
 
 `office` and `inbox` handle structured Office output and a watched folder.
 
+## MCP server for agents
+
+An optional local server lets an agent use the converter through three tools instead of written instructions.
+
+~~~powershell
+.\.venv\Scripts\python -m pip install ".[mcp]"
+.\.venv\Scripts\markdown-converter mcp --allow "C:\path\to\documents"
+~~~
+
+The server talks over standard input and output, so an MCP client starts it itself: give the client the full path of `markdown-converter.exe` with the arguments `mcp --allow <folder>`. It opens no network port. Repeat `--allow` for more folders.
+
+| Tool | Input | Returns |
+| --- | --- | --- |
+| `convert` | full file path | A document id, the page count, the flagged pages and why. For a spreadsheet, the Markdown file's path and the checks |
+| `read_pages` | document id, pages such as `3 8-12` | Text of unflagged pages. Flagged pages give only what their picture does not show, unless `include_flagged_text` is set |
+| `view_page` | document id, page, optional section 1 to 4 | The page picture, or one of four overlapping zoomed quarters for small print |
+
+- It reads PDF, Word, PowerPoint and spreadsheet files. Paths are resolved first, so a link inside an allowed folder cannot lead outside it. A hard link is an ordinary file to Windows and is not detected.
+- Each file is copied to a temporary folder and converted there. Nothing is changed or written beside the original. The temporary folder is removed when the server stops normally.
+- A changed file is converted again the next time `convert` is called. Long results stop at a page boundary and name the next pages.
+- Word and PowerPoint need LibreOffice, which makes the pages. For Word, the pages are read from that copy, so hidden text and tracked deletions that are not printed are not returned.
+- The standalone Windows program does not include the server.
+
 ## Check flagged content
 
 A flag means a page or item (a diagram, formula, table, scan and so on) may be incomplete or wrong. Compare it with the original. Flags can miss things, so also check anything important.
