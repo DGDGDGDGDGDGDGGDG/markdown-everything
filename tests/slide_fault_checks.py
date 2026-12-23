@@ -33,6 +33,19 @@ for row in range(4):
         page.insert_text((200 + 25 * col, 220 + 14 * row), str((row + col) % 9 + 1), fontsize=10)
 text = structure.page_text(page, [])[0]
 assert '| |' not in text and '7.0 7.1 7.2 7.3 7.4' in text, text
+def figure_row(*cells):
+    return [(x - 20, 0, x, 10, text) for x, text in cells]
+
+
+# rows of two grids with no column in common are not one table full of blank cells
+apart = [figure_row(*((100 + 90 * col, str(row + col)) for col in range(4))) for row in range(6)]
+apart += [figure_row(*((145 + 90 * col, str(row + col)) for col in range(4))) for row in range(6)]
+assert structure.blank_cell_rows(apart) == {}
+# a table whose two label columns are never both filled (a year, or a month) still keeps its blank cells
+stubs = [figure_row((60 if row % 2 else 100, str(2000 + row)), (160, '1.5'), (220, '2.5'),
+                    *([(280, '3.5')] if row != 3 else []), (340, '4.5')) for row in range(12)]
+assert structure.blank_cell_rows(stubs)[3] == '2003 |  | 1.5 | 2.5 |  | 4.5'
+
 copy = '| 7.0 7.1 | 7.2 7.3 | 7.4 |\n| --- | --- | --- |'
 assert structure.merged_copy(copy, '7.0 7.1 7.2 7.3 7.4')
 assert not structure.merged_copy('| 7.0 | 7.1 |\n| --- | --- |', '7.0 7.1')
@@ -40,6 +53,9 @@ assert not structure.merged_copy('| 7.0 | 7.1 |\n| --- | --- |', '7.0 7.1')
 # a binomial coefficient left in pieces in the body is written in its place
 body, missed = equation_layout.write_binomials('(n )px(1 - p)\nx\nnext line', [('n', 'x')])
 assert body == 'binom(n, x)px(1 - p)\nnext line' and not missed, (body, missed)
+call = 'The cost T(n) is high.\n(n )=\nk\nnext line'
+assert equation_layout.write_binomials(call, [('n', 'k')])[0] == 'The cost T(n) is high.\nbinom(n, k)=\nnext line'
+assert equation_layout.write_binomials('f(n)\nk', [('n', 'k')]) == ('f(n)\nk', [('n', 'k')])
 assert equation_layout.write_binomials('nothing here', [('n', 'k')])[1] == [('n', 'k')]
 
 # the condition after a formula stays behind the whole line, on its own line or at the end of the last one

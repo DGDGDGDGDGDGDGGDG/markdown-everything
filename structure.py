@@ -4,6 +4,7 @@ Each record: page, text, tables, flags, flag_details, reasons, notes, ocr, markd
 text is the page body only; flags are the fixed codes of flagcodes.py; reasons are for people to read.
 "text" holds only words from the file; anything the converter adds goes in other fields.
 """
+import itertools
 import math
 import re
 import unicodedata
@@ -2511,9 +2512,13 @@ def rule_tables(page, placed=None):
         region = pdfengine.Rect(left - 3, top, right + 3, bottom)
         if any(left - 3 <= x <= right + 3 and y0 < bottom and y1 > top for x, y0, y1 in uprights):
             continue  # ruled on the sides: a grid, which the other readers handle
-        if any(region.contains(pdfengine.Point((b[0] + b[1]) / 2, b[2])) for b, _, _ in stacks):
-            continue  # this reader would put the top and bottom of a stacked fraction on separate lines
         inside = [w for w in found if region.contains(centre(w)) and w[3] - w[1] > 2]
+        # This reader would put the top and bottom of a stacked fraction on separate lines. That spoils a table made
+        # of fractions; a long table with a few in its cells is still read.
+        parts = {w for bar, both, _ in stacks if region.contains(pdfengine.Point((bar[0] + bar[1]) / 2, bar[2]))
+                 for w in both}
+        if parts and len(parts) * 3 >= len(inside):
+            continue
         if len(inside) < 8:
             continue
         height = median(w[3] - w[1] for w in inside)
@@ -2670,8 +2675,19 @@ def stacked_cells(page, found):
         size = max(w[3] - w[1] for w in both)
         if right - left - max(max(w[2] for w in side) - min(w[0] for w in side) for side in sides) > .6 * size:
             continue
+        # A side of a fraction is one short expression, not the cells of a row under a table's rule.
+        if right - left > 15 * size or any(c[0] - a[2] > .9 * size
+                                           for side in sides for a, c in itertools.pairwise(sorted(side, key=lambda w: w[0]))):
+            continue
         # The rest of its row stands level with the bar; between two rows of a table nothing does.
-        if not any((w[2] < left or w[0] > right) and abs((w[1] + w[3]) / 2 - y) <= .25 * (w[3] - w[1]) for w in found):
+        # Text much taller than the parts (a note set up the margin) is no part of the row.
+        beside = [w for w in found if (w[2] < left or w[0] > right) and w[3] - w[1] <= 1.5 * size]
+        if not any(abs((w[1] + w[3]) / 2 - y) <= .25 * (w[3] - w[1]) for w in beside):
+            continue
+        # Underlined figures: the rows of the words above and below the rule both run on beside it, as table rows do.
+        ordinary = [w for w in beside if not any(b[0] - 1 <= w[0] and w[2] <= b[1] + 1 and abs(b[2] - y) <= 1 for b in bars)]
+        if all(any(abs((w[1] + w[3]) / 2 - (side[0][1] + side[0][3]) / 2) <= .15 * (w[3] - w[1]) for w in ordinary)
+               for side in sides):
             continue
         chars = fraction_chars(page) if chars is None else chars
         box = pdfengine.Rect(left - 1.5, min(w[1] for w in both) - .5, right + 1.5, max(w[3] for w in both) + .5)
@@ -3262,8 +3278,8 @@ def blank_cell_rows(rows):
             cells[n].append(w[4] if abs(centres[n] - w[2]) <= 4 else None)
         if all(len(c) <= 1 and None not in c for c in cells):  # a row that does not fit (a note) is left alone
             grid[k] = cells
-    if grid and not any(all(cells) for cells in grid.values()):
-        return {}  # no row fills every column: these are the columns of separate grids laid over one another
+    if grid and max(sum(map(bool, cells)) for cells in grid.values()) < len(centres) - 1:
+        return {}  # no row comes near filling the columns: these are separate grids laid over one another
     if len(grid) < 6:
         return {}
     # a blank cell: an empty column between the first and the last cell of a row of figures

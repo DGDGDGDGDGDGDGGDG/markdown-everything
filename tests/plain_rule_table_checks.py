@@ -109,6 +109,13 @@ with tempfile.TemporaryDirectory() as temporary:
             page.draw_line((x, 167.5), (x + pymupdf.get_text_length('13.9', fontsize=9), 167.5), width=.4)
     found = tables(page_with(folder, 'underline.pdf', ROWS, extra=underline))
     assert len(found) == 1 and found[0]['rows'] == ROWS and not found[0]['fractions'], found
+    # Nor when a note far to the side happens to stand level with the rule, or a tall one runs up the margin.
+    def beside(page):
+        underline(page)
+        page.insert_text((XS[-1] + 120, 170), 'see note', fontsize=9)
+        page.insert_text((XS[-1] + 190, 260), 'Downloaded from a library', fontsize=9, rotate=90)
+    found = tables(page_with(folder, 'beside.pdf', ROWS, extra=beside))
+    assert len(found) == 1 and found[0]['rows'] == ROWS and not found[0]['fractions'], found
     # A plain table is added below the page's text; the page is not rebuilt, so columns of prose stay as read.
     def columns(page):
         for i in range(12):
