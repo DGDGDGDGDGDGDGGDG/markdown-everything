@@ -905,6 +905,9 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=(), password=
                 content = '[Native numeric table rows after orientation normalization; verify column headers and values]\n\n' + rows
                 if rotated_text:
                     content += '\n\n[Sideways marginal source text, separate from numeric rows]\n' + '\n'.join(rotated_text)
+            elif not (nonvisible_metadata or hiding_layers) and (columned := structure.account_columns(page)):
+                content, tables = columned, []  # a table found on one side is already there, row by row
+                reasons.append(coded('order', 'two account tables set side by side: each read whole, one row to a line; verify values'))
             elif not (nonvisible_metadata or hiding_layers) and not tables and structure.number_table(page) and structure.figure_rows_scattered(page, content):
                 # The first reading wrote a page of figure rows one column at a time: read each row whole instead.
                 before = content
