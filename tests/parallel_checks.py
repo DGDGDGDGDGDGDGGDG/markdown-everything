@@ -1,6 +1,8 @@
 """Converting pages on several processes writes the same files as converting them in one."""
 import contextlib
 import io
+import json
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -43,6 +45,17 @@ class ParallelChecks(unittest.TestCase):
                 self.assertNotIn('in parallel', errors.getvalue())  # the workers really ran
                 runs.append((records, written(Path(tmp) / str(jobs))))
             self.assertEqual(runs[0], runs[1])
+
+    def test_run_as_a_script(self):
+        # A worker then loads pdf_pipeline.py twice: as the main script and as a module.
+        script = Path(__file__).resolve().parents[1] / 'pdf_pipeline.py'
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / 'source.pdf'
+            document(source)
+            subprocess.run([sys.executable, str(script), str(source), str(Path(tmp) / 'out'), '--jobs', '3'],
+                           check=True, capture_output=True)
+            report = json.loads((Path(tmp) / 'out' / 'report.json').read_text(encoding='utf-8'))
+        self.assertEqual([page['error'] for page in report['pages'] if page['error']], [])
 
     def test_worker_count(self):
         with mock.patch.object(parallel, 'cores', return_value=16):
