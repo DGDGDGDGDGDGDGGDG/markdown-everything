@@ -562,3 +562,7 @@ Later the same day: a page excused this way is no longer written out a second ti
 ## Numbered code in pictures (23 December 2026)
 
 A picture with a numbered gutter of code is read again from a larger picture and written one code line per number, with indentation, instead of numbers and code on separate lines. A repeated-letter misread such as "zz" is dropped, and a picture with widely spaced numbers no longer stops the picture reading with an error. Characters the OCR misreads stay wrong. Check: `tests/code_listing_checks.py`.
+
+## Cell fractions and odd capitals (23 December 2026)
+
+In a table marked by column rules, a fraction stacked inside a cell is written as (top)/(bottom) on the line of its row, and a sum such as "(5000 - 20) = 4980" no longer makes the reader think the cell holds two columns. A fraction left flat in its line on a page kept as first read ("= 1 2 pi") is written as top/bottom. A small-capitals word that keeps a lowercase code on some letters ("TAx") is written in capitals when those letters are drawn as tall as its first capital; MeV or mAP stay as they are. Check: `tests/capital_and_cell_fraction_checks.py`. OCR off: the 26-page set of slides, lab sheets and textbook pages went from 214/254 to 217/254 (it is a development set); every other set scores the same as before. Two slide titles on it are still missed: one is a picture and one is drawn as textured outlines, so both need picture reading. ROADMAP reviewed: the odd-capitals note is updated.

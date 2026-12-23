@@ -12,6 +12,9 @@ import pdfengine
 import structure
 
 
+SUM = re.compile(r'(?:^| )[=+×÷−-](?= |$)')
+
+
 def pieces(page, drawings):
     """(vertical rules, horizontal rules, fills): (x, y0, y1), (y, x0, x1), Rect."""
     upright, flat, fills = [], [], []
@@ -149,6 +152,25 @@ def head_cells(items, edges, height, rules=()):
     return [structure.clean(' '.join(c)) for c in row]
 
 
+def fractions_folded(inside, bars, height):
+    """(words, ids of the words folded away): a stacked fraction in a cell, one word over a short bar and one under it,
+    becomes the single word "(top)/(bottom)" level with the bar, so that it sits on the line of its row."""
+    folded = set()
+    for left, right, y in bars:
+        if not 3 <= right - left <= 8 * height:
+            continue
+        near = [w for w in inside if w[5:8] not in folded and left - 1.5 <= w[0] and w[2] <= right + 1.5]
+        top = [w for w in near if -.3 * height <= y - w[3] <= .5 * height]
+        bottom = [w for w in near if -.3 * height <= w[1] - y <= .5 * height]
+        if len(top) != 1 or len(bottom) != 1 or not all(re.fullmatch(r'[\w.,+\-−]{1,12}', w[4]) for w in top + bottom):
+            continue
+        one = (min(top[0][0], bottom[0][0]), y - height / 2, max(top[0][2], bottom[0][2]), y + height / 2,
+               f'({top[0][4]})/({bottom[0][4]})', *top[0][5:])
+        inside = [one if w is top[0] else w for w in inside if w is not bottom[0]]
+        folded.add(bottom[0][5:8])
+    return inside, folded
+
+
 def ruled_columns(page, placed, upright, flat):
     """Tables with vertical rules between columns and at most one horizontal rule inside."""
     found = []
@@ -191,6 +213,7 @@ def ruled_columns(page, placed, upright, flat):
         # small print the page does not show: one blank word tells for its line (another may lie over visible text)
         hidden = {w[5:7] for w in inside if w[3] - w[1] <= .7 * height and unseen(page, w)}
         inside = [w for w in inside if w[5:7] not in hidden or w[3] - w[1] > .7 * height]
+        inside, folded = fractions_folded(inside, structure.drawn_bars(page), height)
         lines = structure.line_groups(inside, height * .45)
         if len(lines) < 3:
             continue
@@ -216,7 +239,7 @@ def ruled_columns(page, placed, upright, flat):
                 return [structure.clean(' '.join(w[4] for w in sorted(l['items'], key=lambda w: w[0])))] + [''] * len(inner)
             return cells_of(l['items'], inner, height)
         # figures side by side inside one cell mean the rules do not part every column of the table
-        crowded = sum(any(sum(bool(re.fullmatch(r'[-+(]?\d[\d.,]*%?\)?', t)) for t in c.split()) >= 2
+        crowded = sum(any(sum(bool(re.fullmatch(r'[-+(]?\d[\d.,]*%?\)?', t)) for t in c.split()) >= 2 and not SUM.search(c)  # "(5000 - 20) = 4980" is one cell
                           for c in cells_of(l['items'], inner, height)[1:]) for l in body)
         if crowded > .3 * len(body):
             continue
@@ -270,8 +293,8 @@ def ruled_columns(page, placed, upright, flat):
             heads = [head_cells(l['items'], inner, height, beside) for l in lines]
             return [structure.clean(' '.join(h[i] for h in heads if h[i])) for i in range(columns)]
         header = header_of(marks_joined(head, height) if stepped else head, rules)
-        found.append({'header': header, 'rows': rows, 'bbox': list(region), 'words': {w[5:8] for w in inside},
-                      'covered': False, 'fractions': 0, 'rule': True, **({'stepped': True, 'unspread': header_of(head, ())} if stepped else {})})
+        found.append({'header': header, 'rows': rows, 'bbox': list(region), 'words': {w[5:8] for w in inside} | folded,
+                      'covered': False, 'fractions': len(folded), 'rule': True, **({'stepped': True, 'unspread': header_of(head, ())} if stepped else {})})
     return found
 
 

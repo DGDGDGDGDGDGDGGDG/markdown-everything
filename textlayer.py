@@ -201,6 +201,37 @@ def repair_chars(result):
     return out
 
 
+# A word in capitals except for letters with neither ascender nor descender ("TAx", "ExPENDITuRES").
+ODD_CAPITALS = re.compile(r'\b(?=(?:[a-z]*[A-Z]){2})(?=[A-Z]*[acemnorsuvwxz])[A-Zacemnorsuvwxz]{3,}\b')
+
+
+def capital_case(text, page):
+    """Write a word in capitals where its few lowercase letters are drawn as tall as the capitals.
+
+    Some small-caps headings keep a lowercase code on a few of their capital glyphs ("TAx" prints TAX). A real mixed
+    spelling such as MeV or mAP draws its lowercase letters short, so it stays as it is."""
+    odd = set(ODD_CAPITALS.findall(text))
+    if not odd:
+        return text
+    letters = [(c['c'], c['origin'][1] - c['ink'][1] if c['ink'] else None)
+               for block in page.get_text('rawdict')['blocks'] for line in block.get('lines', ())
+               for span in line['spans'] for c in span['chars'] if c['c'].isalnum()]
+    drawn = ''.join(c[0] if len(c) == 1 else '?' for c, _ in letters).lower()
+    for word in odd:
+        found = []  # for each place the word is printed: whether its lowercase letters stand as tall as its first
+        for match in re.finditer(re.escape(word.lower()), drawn):
+            span = letters[match.start():match.end()]
+            first, reference = span[0]
+            if not (word[0].isupper() and first.isupper() and reference):
+                continue  # it must start on a printed capital, which the others are measured against
+            short = [height for letter, (_, height) in zip(word, span) if letter.islower() and height]
+            if short:
+                found.append(min(short) >= .93 * reference)
+        if any(found):  # the text replaced is this exact odd spelling, so other places of the word do not count
+            text = re.sub(rf'\b{word}\b', word.upper(), text)
+    return text
+
+
 def damage(text):
     """Counts of what is still unreadable in a text."""
     return {'cid': len(CID.findall(text)), 'private': len(PRIVATE.findall(text)) + len(re.findall('[\ue000-\uefff]', text)),
