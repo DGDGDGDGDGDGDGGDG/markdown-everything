@@ -609,7 +609,8 @@ def write_binomials(content, found):
     missed = []
     for top, bottom in found:
         upper, lower = (r'\s*'.join(map(re.escape, re.sub(r'[_^{}\s]', '', side))) for side in (top, bottom))
-        flat = re.search(rf'\((?:\s*_\{{?{upper}\}}?\^\{{?{lower}\}}?|\s*{upper}\s*)\)', content)
+        # The two brackets of a coefficient leave a gap before the closing one, "(n )"; a call such as T(n) has none.
+        flat = re.search(rf'\((?:\s*_\{{?{upper}\}}?\^\{{?{lower}\}}?|\s*{upper}\s+)\)', content)
         if not flat:
             missed.append((top, bottom))
             continue
