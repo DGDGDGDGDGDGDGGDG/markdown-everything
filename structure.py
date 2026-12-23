@@ -3213,6 +3213,8 @@ def blank_cell_rows(rows):
             cells[n].append(w[4] if abs(centres[n] - w[2]) <= 4 else None)
         if all(len(c) <= 1 and None not in c for c in cells):  # a row that does not fit (a note) is left alone
             grid[k] = cells
+    if grid and not any(all(cells) for cells in grid.values()):
+        return {}  # no row fills every column: these are the columns of separate grids laid over one another
     if len(grid) < 6:
         return {}
     # a blank cell: an empty column between the first and the last cell of a row of figures
@@ -3806,6 +3808,30 @@ def fraction_rules(page):
     return clear
 
 
+def joined_roots(words, bars, size):
+    """A square root under a fraction bar, such as the √2π below a 1: the root sign and what stands under its own line
+    are one word "√(2π)", so the line over the radicand is not taken for another fraction. Returns (words, bars)."""
+    bars = list(bars)
+    for bar in list(bars):
+        left, right, y = bar
+        if not any(b != bar and b[0] <= left - 3 and b[1] >= right - 1 and 0 < y - b[2] < size for b in bars):
+            continue
+        # only inside a line of prose: a displayed formula is read whole by the equation reader, from the lines as they are
+        if sum(len(w[4]) >= 3 and w[4].isalpha() and w[1] - .5 * size < y < w[3] + .5 * size for w in words) < 3:
+            continue
+        sign = next((w for w in words if w[4] == '√' and abs(w[2] - left) <= 3 and w[1] - 3 <= y <= w[3]), None)
+        under = [w for w in words if w is not sign and w[0] >= left - 2 and w[2] <= right + 2 and 0 < (w[1] + w[3]) / 2 - y < size]
+        if sign is None or not under:
+            continue
+        under.sort(key=lambda w: w[0])
+        text = ' '.join(w[4] for w in under)
+        root = (sign[0], under[0][1], max(w[2] for w in under), under[0][3], f'√({text})' if len(text) > 1 else f'√{text}', *under[0][5:])
+        gone = {id(sign), *(id(w) for w in under)}
+        words = [root if w is under[0] else w for w in words if id(w) not in gone or w is under[0]]
+        bars.remove(bar)
+    return words, bars
+
+
 def fold_fractions(words, bars, width):
     """Words with each stacked fraction of a printed line written in that line as top/bottom.
 
@@ -3819,6 +3845,7 @@ def fold_fractions(words, bars, width):
         return words, []
     size = median(w[3] - w[1] for w in words)
     words, folded = list(words), []
+    words, bars = joined_roots(words, bars, size)
     for left, right, y in sorted(bars, key=lambda b: b[1] - b[0]):
         if not 2.5 <= right - left <= width * .4 or \
                 any(b != (left, right, y) and abs(b[0] - left) < 3 and abs(b[1] - right) < 3 and abs(b[2] - y) < 3 * size for b in bars):
@@ -4135,6 +4162,16 @@ def text_covered(page, scale, origin=(0, 0)):
 
 def tokens(text):
     return re.findall(r'\w+', text.casefold())
+
+
+def merged_copy(block, content):
+    """Whether a table kept from a first reading only repeats rows the content already writes a line each, with two or
+    more figures run into one of its cells (a grid of values with no rules): a worse copy, not a second view."""
+    rows = [[c.strip() for c in line.strip().strip('|').split('|')] for line in block.split('\n') if line.strip().startswith('|')]
+    rows = [row for row in rows if not all(re.fullmatch(r'[:\- ]*', c) for c in row)]
+    joined = any(sum(bool(NUMBER.fullmatch(w)) for w in cell.split()) >= 2 for row in rows for cell in row)
+    lines = {' '.join(line.split()) for line in content.split('\n')}
+    return joined and all(' '.join(' '.join(row).split()) in lines for row in rows)
 
 
 def real_table_blocks(markdown, page_text, sorted_text=''):

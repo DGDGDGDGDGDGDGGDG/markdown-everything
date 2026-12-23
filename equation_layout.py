@@ -564,6 +564,71 @@ def bracket_partners(chars, size):
     return pairs
 
 
+def binomials(chars, bars, size):
+    """Read each binomial coefficient (two rows inside tall round brackets, with no rule between) as one piece
+    "binom(top, bottom)", in place; returns [(top, bottom)] in reading order.
+
+    The rows of a displayed coefficient stand farther apart than the lines of a two-row column vector (1.36 against
+    at most 1.25 of the type size), and those of one inside a line are set in smaller type.
+    """
+    tall = [c for c in chars if c.text in '()' and c.font.upper().startswith('CMEX')]
+    found = []
+    for left in sorted((c for c in tall if c.text == '('), key=lambda c: (c.top, c.x0)):
+        right = min((c for c in tall if c.text == ')' and c.x0 > left.x1 - 1 and abs(c.top - left.top) < 1
+                     and abs(c.bottom - left.bottom) < 1), key=lambda c: c.x0, default=None)
+        if right is None or right.x0 - left.x1 > 12 * size:
+            continue
+        inner = [c for c in chars if left.x1 - 1 <= c.mid <= right.x0 + 1 and left.top < c.base <= left.bottom + 1
+                 and c is not left and c is not right]
+        if len(inner) < 2 or any(left.x1 - 2 <= b[0] and b[1] <= right.x0 + 2 and left.top < b[2] < left.bottom for b in bars):
+            continue
+        large = max(c.size for c in inner)
+        mains = sorted((c.base for c in inner if c.size >= .85 * large))
+        gap, cut = max(((b - a, (a + b) / 2) for a, b in zip(mains, mains[1:])), default=(0, 0))
+        if not (.6 * large <= gap and (large < .85 * left.size or gap >= 1.3 * large)):
+            continue
+        rows = [[c for c in inner if c.base < cut], [c for c in inner if c.base >= cut]]
+        if any(max(c.base for c in row if c.size >= .85 * large) - min(c.base for c in row if c.size >= .85 * large) > .2 * large
+               for row in rows):
+            continue  # a third row
+        top, bottom = (group(row, large)[1] for row in rows)
+        if not top or not bottom:
+            continue
+        for c in inner + [left, right]:
+            chars.remove(c)
+        piece = Ch(left.x0, right.x1, left.top, left.bottom, (left.top + left.bottom) / 2 + .25 * size, size,
+                   f'binom({top}, {bottom})', True)
+        chars.append(piece)
+        found.append((top, bottom))
+    return found
+
+
+def write_binomials(content, found):
+    """Where the body has a binomial coefficient flattened, "(n )" with the lower entry on a line of its own, write
+    it as binom(n, k). Only a place that holds exactly the two entries is changed; returns (content, those not placed)."""
+    missed = []
+    for top, bottom in found:
+        upper, lower = (r'\s*'.join(map(re.escape, re.sub(r'[_^{}\s]', '', side))) for side in (top, bottom))
+        flat = re.search(rf'\((?:\s*_\{{?{upper}\}}?\^\{{?{lower}\}}?|\s*{upper}\s*)\)', content)
+        if not flat:
+            missed.append((top, bottom))
+            continue
+        before, after = content[:flat.start()], content[flat.end():]
+        if '_' not in flat.group():  # the lower entry was left on a line of its own, after or before
+            alone = re.compile(rf'(?m)^[ \t]*{lower}[ \t]*\n?')
+            loose = alone.search(after)
+            if loose and after[:loose.start()].count('\n') <= 4:
+                after = after[:loose.start()] + after[loose.end():]
+            else:
+                earlier = [m for m in alone.finditer(before) if before[m.end():].count('\n') <= 3]
+                if not earlier:
+                    missed.append((top, bottom))
+                    continue
+                before = before[:earlier[-1].start()] + before[earlier[-1].end():]
+        content = f'{before}binom({top}, {bottom}){after}'
+    return content, missed
+
+
 def fraction_bars(chars, bars):
     """The bars that are not the rule of a root sign (a root's rule lies on the top of its radicand, not on an axis)."""
     roots = [c for c in chars if c.text == '√']
@@ -816,7 +881,7 @@ def prose(line):
     return any(len(r) >= 9 for r in runs) or len(runs) >= 3 or spaces >= 3
 
 
-KNOWN_WORDS = FUNCTIONS | {'Var', 'Cov', 'Attention', 'clip', 'Uniform', 'data', 'old', 'CLIP', 'CPI', 'ReLU', 'Concat', 'head', 'MultiHead',
+KNOWN_WORDS = FUNCTIONS | {'binom', 'Var', 'Cov', 'Attention', 'clip', 'Uniform', 'data', 'old', 'CLIP', 'CPI', 'ReLU', 'Concat', 'head', 'MultiHead',
                          'tanh', 'sinh', 'cosh', 'diag', 'tr', 'Tr', 'dx', 'dt', 'prox', 'sign', 'Norm', 'LayerNorm', 'BN'}
 PROSE_WORDS = re.compile(r'(?<![A-Za-z])(?:and|or|where|for|do|then|with|is|are|of|the|to|in|on|at|as|by|we|so|be|it|an|that|this|from|'
                          r'end|return|repeat|until|while|let|such|when|have|has|using|taking|note|since|thus|hence)(?![a-z])')
@@ -905,7 +970,8 @@ def unsafe_line(text, inline=False):
         return True
     # a fraction read over two rows of a big brace, or a bar and its script merged: the same digit over itself, a bar followed by a
     # script that holds another bar
-    if re.search(r'(?<![\w.])(\d+)/\(\1/', t) or re.search(r'\|[_^]\{[^{}]*\|', t):
+    # (the cells of a table of fractions read as one fraction over another: 2/(42/(44/422)2))
+    if re.search(r'(?<![\w.])(\d+)/\(\1/', t) or re.search(r'/\(\d+/\(\d+/', t) or re.search(r'\|[_^]\{[^{}]*\|', t):
         return True
     if TRAILING.search(t) or inline and t[-1] in ',;' or re.search(r'(?<![\^_{])[−\-]$', t):
         return True
@@ -969,6 +1035,7 @@ def sound_prefix(line, pool, size, base, x0):
 def reading_key(text):
     """The letters, digits and signs of a text, however they are spaced, bracketed, raised or accented."""
     text = unicodedata.normalize('NFKD', re.sub(r'</?su[bp]>', '', text))
+    text = re.sub(r'binom\(([^()]*?), ', r'(\1 ', text)  # a binomial coefficient adds no letters to what the page holds
     return Counter(c for c in text if not (c.isspace() or c in '()/_^{}' or unicodedata.combining(c) or unicodedata.category(c) in ('Sk', 'Cc', 'Co')))
 
 
@@ -982,47 +1049,81 @@ def body_key(line):
     return reading_key(line)
 
 
+def statement_heads(text):
+    """The text itself, then the statement in front of each top-level comma: the body may hold a condition that
+    follows a formula ("x = 0, 1, ..., n") somewhere else."""
+    yield text
+    depth, cuts = 0, []
+    for i, c in enumerate(text):
+        depth += c in '([{' and 1 or c in ')]}' and -1 or 0
+        if c == ',' and depth == 0 and '=' in text[:i]:
+            cuts.append(i)
+    for i in reversed(cuts):
+        yield text[:i + 1]
+
+
+def tail_after(line, held, wanted):
+    """What follows the formula on a body line that carries on with ", for x > 0" after its last part, else None."""
+    for comma in re.finditer(',', line):
+        if held + body_key(line[:comma.start()]) == wanted:
+            return line[comma.start():]
+    return None
+
+
 def put_in_place(content, placed):
     """A displayed equation that the body has over several lines, in the order its pieces were drawn, is written
-    there as its one whole line. Only a run of two or more body lines holding exactly the characters of that line is replaced,
-    so nothing on the page is lost and nothing is added."""
-    for text in placed:
-        wanted = reading_key(text)
-        if sum(wanted.values()) < 4:
-            continue
-        lines = content.split('\n')
-        # the notes under the page's own text each open with a blank line and a bracket; a bracket of the page's own does not
-        notes = next((i for i in range(1, len(lines)) if not lines[i - 1] and re.match(r'\[[A-Z][a-z]+ [a-z]', lines[i])), len(lines))
-        for start in range(notes):
-            held, filled = Counter(), 0
-            for end in range(start, notes):
-                line = lines[end]
-                if line.startswith(('#', '```')):
-                    break
-                key = body_key(line)
-                if not filled and not key:
-                    break
-                held += key
-                filled += bool(line.strip())
-                if held - wanted:
-                    break
-                if held == wanted:
-                    break
-            else:
-                continue
-            # a grid is taken whole or not at all: the bars of a chain of fractions can be read as a small table
-            whole = not (lines[start].startswith('|') and start and lines[start - 1].startswith('|')
-                         or lines[min(end, notes - 1)].startswith('|') and end + 1 < notes and lines[end + 1].startswith('|')
-                         and held == wanted and body_key(lines[end + 1]))
-            flattened = filled == 1 and '^' in text and '^' not in lines[end] and '<su' not in lines[end]  # a power written as a plain letter
-            if held == wanted and (filled > 1 or flattened) and whole:
-                lines[start:end + 1] = [text]
-                content = '\n'.join(lines)
+    there as its one whole line. Only a run of two or more body lines holding exactly the characters of that line is replaced
+    (a condition after a comma stays behind it), so nothing on the page is lost and nothing is added."""
+    for whole_text in placed:
+        for text in statement_heads(whole_text):
+            done = in_place(content, text)
+            if done != content:
+                content = done
                 break
     return content
 
 
-def equation_text(page, placed=None):
+def in_place(content, text):
+    wanted = reading_key(text)
+    if sum(wanted.values()) < 4:
+        return content
+    lines = content.split('\n')
+    # the notes under the page's own text each open with a blank line and a bracket; a bracket of the page's own does not
+    notes = next((i for i in range(1, len(lines)) if not lines[i - 1] and re.match(r'\[[A-Z][a-z]+ [a-z]', lines[i])), len(lines))
+    for start in range(notes):
+        held, filled, tail = Counter(), 0, ''
+        for end in range(start, notes):
+            line = lines[end]
+            if line.startswith(('#', '```')):
+                break
+            key = body_key(line)
+            if not filled and not key:
+                break
+            if (held + key) - wanted:
+                rest = None if line.startswith('|') or not filled else tail_after(line, held, wanted)
+                if rest is None:
+                    held += key
+                    break
+                held, filled, tail = Counter(wanted), filled + 1, rest
+                break
+            held += key
+            filled += bool(line.strip())
+            if held == wanted:
+                break
+        else:
+            continue
+        # a grid is taken whole or not at all: the bars of a chain of fractions can be read as a small table
+        whole = not (lines[start].startswith('|') and start and lines[start - 1].startswith('|')
+                     or lines[min(end, notes - 1)].startswith('|') and end + 1 < notes and lines[end + 1].startswith('|')
+                     and held == wanted and body_key(lines[end + 1]))
+        flattened = filled == 1 and '^' in text and '^' not in lines[end] and '<su' not in lines[end]  # a power written as a plain letter
+        if held == wanted and (filled > 1 or flattened) and whole:
+            lines[start:end + 1] = [text + tail]
+            return '\n'.join(lines)
+    return content
+
+
+def equation_text(page, placed=None, coefficients=None):
     """Whole lines of the page's displayed equations: [(top of the line, text)], in reading order of the page.
     `placed`, when given, is filled with the lines that are displayed equations, not formulas within prose."""
     chars = page_chars(page)
@@ -1033,6 +1134,9 @@ def equation_text(page, placed=None):
         return []
     bars = candidate_bars(page)
     space = word_space(chars, size)
+    found = binomials(chars, bars, size)
+    if coefficients is not None:
+        coefficients.extend(found)
     add_tall_brackets(chars, bars, size)
     dropped = chars.dropped
     settle(chars, size, bars)

@@ -1,4 +1,6 @@
 """Words that belong to pictures, kept apart and labelled, and the arrows of drawn diagrams."""
+import math
+
 from flagcodes import coded
 
 UNREAD_REASON = coded('picture_text_left_out', 'words inside pictures on this page were not read and are left out; '
@@ -46,10 +48,31 @@ def _boxes(drawings, words, limit):
         label = ' '.join(w[4] for w in inside)
         if not inside or len(inside) > WORDS or not any(c.isalpha() for c in label):
             continue
-        if any(_holds(box, tuple(other['rect'])) for other in drawings):
+        oval = all(i[0] == 'c' for i in items)  # the head of an arrow into an oval lies in a corner of the box round it
+        if any(_holds(box, tuple(other['rect'])) for other in drawings if not (oval and _head(other))):
             continue
         found.append((box, label))
     return found
+
+
+def _on_oval(point, rect):
+    """Whether a point lies on the outline of the oval drawn in rect (it is inside the box round the oval)."""
+    a, b = (rect[2] - rect[0]) / 2, (rect[3] - rect[1]) / 2
+    out = math.hypot((point[0] - rect[0] - a) / a, (point[1] - rect[1] - b) / b)
+    return abs(out - 1) * min(a, b) <= REACH
+
+
+def _connector(drawing):
+    """(start, end) of a drawn connector: one straight stroke, or up to four level and upright strokes joined end to
+    end (an elbow). A drawn curve or a longer run of segments is a plotted line."""
+    items = drawing['items']
+    if drawing.get('color') is None or not 1 <= len(items) <= 4 or any(i[0] != 'l' for i in items):
+        return None
+    if len(items) > 1:
+        if drawing.get('fill') is not None or any(min(abs(a.x - b.x), abs(a.y - b.y)) > 1 for _, a, b in items) \
+                or any(abs(one[2].x - two[1].x) > 1 or abs(one[2].y - two[1].y) > 1 for one, two in zip(items, items[1:])):
+            return None
+    return (items[0][1].x, items[0][1].y), (items[-1][2].x, items[-1][2].y)
 
 
 def arrows(page):
@@ -64,19 +87,20 @@ def arrows(page):
     if len(boxes) < 2:
         return []
     heads = [d['rect'] for d in drawings if _head(d)]
+    ovals = {tuple(d['rect']) for d in drawings if len(d['items']) >= 4 and all(i[0] == 'c' for i in d['items'])}
     found, seen = [], set()
     for drawing in drawings:
-        items, rect = drawing['items'], drawing['rect']
-        if drawing.get('color') is None or len(items) != 1 or items[0][0] != 'l' or max(rect.width, rect.height) <= HEAD:
-            continue  # a connector is one straight stroke; a drawn curve or a run of segments is a plotted line
-        start, end = ((p.x, p.y) for p in items[0][1:3])
+        rect, path = drawing['rect'], _connector(drawing)
+        if path is None or max(rect.width, rect.height) <= HEAD:
+            continue
+        start, end = path
         tips = [any(_near(p, h, TOUCH) for h in heads) for p in (start, end)]
         if not any(tips):
             continue
         ends = []
         for point, tip in zip((start, end), tips):
             near = [b for b in boxes if _near(point, b[0], REACH + (HEAD if tip else 0))
-                    and not _holds(b[0], (*point, *point))]
+                    and (not _holds(b[0], (*point, *point)) or b[0] in ovals and _on_oval(point, b[0]))]
             ends.append(min(near, key=lambda b: (b[0][2] - b[0][0]) * (b[0][3] - b[0][1])) if near else None)
         if None in ends or ends[0] == ends[1]:
             continue
