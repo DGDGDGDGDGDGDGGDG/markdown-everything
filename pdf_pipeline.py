@@ -887,7 +887,8 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=(), password=
             has_graphics = bool(meaningful or clusters)
             if len(text.split()) < 20 and (not text.strip() or images or has_graphics):
                 reasons.append(coded('scan', 'little extractable text; possible scan or short visual page'))
-            if has_graphics and not only_decoration(meaningful, clusters, page.get_text('words'), page.rect):
+            decorated = has_graphics and only_decoration(meaningful, clusters, page.get_text('words'), page.rect)
+            if has_graphics and not decorated:
                 reasons.append(coded('diagram', 'vector graphics may include charts, diagrams or tables'))
             table_found = False
             written_rows = 0  # table rows the page was rewritten with from its own checked tables
@@ -1048,14 +1049,15 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=(), password=
             # The same words can still have a different meaning if reordered.
             sorted_words = tokens(page.get_text(sort=True))
             md_words = tokens(content)
-            order_disagreement = False
+            order_disagreement = reordered = False
             if 20 <= len(sorted_words) <= 4000 and md_words:
                 matcher = SequenceMatcher(None, sorted_words, md_words)
                 edits = sum(max(i2 - i1, j2 - j1)
                             for tag, i1, i2, j1, j2 in matcher.get_opcodes()
                             if tag != 'equal')
-                order_disagreement = (matcher.ratio() < .995 and edits >= 4
-                                      and not same_order(content, page.get_text(sort=True), page.get_text()))
+                order_disagreement = matcher.ratio() < .995 and edits >= 4
+                if order_disagreement and same_order(content, page.get_text(sort=True), page.get_text()):
+                    order_disagreement, reordered = False, True
                 if order_disagreement:
                     reasons.append(coded('order', 'Reading order differs between text extractors; verify important passages'))
             image_name = None
@@ -1137,7 +1139,8 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=(), password=
                     reasons.append(coded('formula', f'Could not read displayed equations as whole lines: {exc}'))
             if whole_equations:
                 reasons.append(coded('formula', 'possible equation: displayed formula read as a whole line; verify it visually'))
-            if not reasons:
+            # A page excused from a flag above has its words in order already; a second copy adds nothing.
+            if not reasons and not decorated and not reordered:
                 view = layout_view(page)
                 if view:
                     content += '\n\n[Positions on the page]\n```\n' + view + '\n```'
