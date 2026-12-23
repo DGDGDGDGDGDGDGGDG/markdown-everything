@@ -318,7 +318,12 @@ def drop_repeated_notes(content):
     body = ' ' + ' '.join(' '.join(line for i, line in enumerate(lines) if i not in noted).split()) + ' '
     drop = set()
     for start, end in notes:
-        repeated = {i for i in range(start + 1, end) if ' ' + ' '.join(lines[i][2:].split()) + ' ' in body}
+        repeated, seen = set(), set()
+        for i in range(start + 1, end):
+            line = ' '.join(lines[i][2:].split())
+            if line in seen or ' ' + line + ' ' in body:
+                repeated.add(i)
+            seen.add(line)
         drop |= repeated
         if len(repeated) == end - start - 1:
             drop.add(start)

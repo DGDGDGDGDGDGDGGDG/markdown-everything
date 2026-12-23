@@ -34,6 +34,23 @@ rows, lefts = rows_of(prose)
 rows[0].append((300, 'beside'))
 rows[1].append((300, 'beside'))
 assert not pdf_pipeline.plain_prose(rows, lefts)  # text side by side
+# a line listed twice in one note is kept once
+twice = 'Axis 1020 and 1020.\n\n' + head + '\n- 10<sup>20</sup>\n- 10<sup>20</sup>'
+assert structure.drop_repeated_notes(twice).count('10<sup>20</sup>') == 1
+
+# a link destination is dropped only when the page shows the whole address
+link = 'Link destination: https://example.com/a'
+assert pdf_pipeline.address_shown(link, 'See https://example.com/a.')
+for text in ('See https://example.com/ab', 'See https://example.com/a/b', 'See https://example.com/a.pdf', 'See the report'):
+    assert not pdf_pipeline.address_shown(link, text), text
+
+# lines hung under list markers are not a layout: the view would only repeat the page
+hung = [57, 75, 75] * 4
+rows = {i: [(x, f'[{i}] words' if x == 57 else 'words')] for i, x in enumerate(hung)}
+assert pdf_pipeline.plain_prose(rows, hung)
+nested = [57, 75, 93] * 4
+rows = {i: [(x, '• words')] for i, x in enumerate(nested)}
+assert not pdf_pipeline.plain_prose(rows, nested)  # sub-items keep the view
 
 # the matcher gives the same scores as comparing each pair of pictures cell by cell
 random = np.random.default_rng(0)
