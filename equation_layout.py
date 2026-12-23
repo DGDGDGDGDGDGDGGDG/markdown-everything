@@ -154,7 +154,8 @@ def words_left(items):
 
 def vincula(pool, bars):
     """Rules that start at a root sign's right edge: the line over a radicand."""
-    return [b for b in bars if any(c.text == '√' and abs(b[0] - c.x1) <= 3 and c.top - 3 <= b[2] <= c.bottom + 1 for c in pool)]
+    roots = [c for c in pool if c.text == '√']
+    return [b for b in bars if any(abs(b[0] - c.x1) <= 3 and c.top - 3 <= b[2] <= c.bottom + 1 for c in roots)]
 
 
 def letter_index(pool):

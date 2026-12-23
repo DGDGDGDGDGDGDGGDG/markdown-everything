@@ -9,6 +9,7 @@ import re
 import unicodedata
 from bisect import bisect_left, bisect_right
 from collections import Counter
+from functools import lru_cache
 from pathlib import Path
 from html import escape, unescape
 from statistics import median
@@ -407,14 +408,26 @@ def drawn_underscores(page):
                 rules.append((left, right, item[1].y))
             elif item[0] == 're' and item[1].height <= 1 and drawing.get('fill') is not None:
                 rules.append((item[1].x0, item[1].x1, (item[1].y0 + item[1].y1) / 2))
+    # A page of drawings holds thousands of rules and words: each rule looks only at those near it.
+    level = sorted(rules, key=lambda r: r[2])
+    heights = [r[2] for r in level]
+    ends = sorted(words, key=lambda w: w[2])
+    starts = sorted(words, key=lambda w: w[0])
+    end_at, start_at = [w[2] for w in ends], [w[0] for w in starts]
+
+    def beside(found, at, x, side, y):
+        near = found[bisect_left(at, x - 2):bisect_right(at, x + 2)]
+        return [w for w in near if abs(w[side] - x) <= 1 and w[1] - .5 <= y <= w[3] + 1.5 and y >= w[1] + .6 * (w[3] - w[1])]
+
     pairs = []
     for left, right, y in rules:
         # A rule that runs on into another is a piece of an underline or of a table's line: an underscore stands alone.
         if any(abs(other - y) <= .5 and start <= right + 1 and end >= left - 1
-               and (abs(start - left) > 1 or abs(end - right) > 1) for start, end, other in rules):
+               and (abs(start - left) > 1 or abs(end - right) > 1)
+               for start, end, other in level[bisect_left(heights, y - 1):bisect_right(heights, y + 1)]):
             continue
-        before = [w for w in words if abs(w[2] - left) <= 1 and w[1] - .5 <= y <= w[3] + 1.5 and y >= w[1] + .6 * (w[3] - w[1])]
-        after = [w for w in words if abs(w[0] - right) <= 1 and w[1] - .5 <= y <= w[3] + 1.5 and y >= w[1] + .6 * (w[3] - w[1])]
+        before = beside(ends, end_at, left, 2, y)
+        after = beside(starts, start_at, right, 0, y)
         if len(before) == 1 and len(after) == 1 and 1 <= right - left <= 1.2 * (before[0][3] - before[0][1]):
             pairs.append((before[0][4], after[0][4]))
     return pairs
@@ -3328,6 +3341,11 @@ def figure_bands(found):
     return prose, bands
 
 
+@lru_cache(maxsize=1 << 16)
+def has_letters(text):
+    return bool(re.search(r'[A-Za-z]{2}', text))
+
+
 def cut_at(line, x):
     """A PDF line's words as the pieces on each side of x, when a column gap lies across it. A short line with a
     wide word space (a running head) stays whole, and a line with no gap keeps the order of its words (turned text)."""
@@ -3335,7 +3353,7 @@ def cut_at(line, x):
     for i in range(1, len(ordered)):
         a, b = ordered[i - 1], ordered[i]
         if a[2] <= x <= b[0] and b[0] - a[2] >= .8 * (b[3] - b[1]) and any(
-                sum(bool(re.search(r'[A-Za-z]{2}', w[4])) for w in side) >= 3 for side in (ordered[:i], ordered[i:])):
+                sum(has_letters(w[4]) for w in side) >= 3 for side in (ordered[:i], ordered[i:])):
             return [ordered[:i], ordered[i:]]
     return [line]
 
@@ -3355,19 +3373,34 @@ def two_columns(found, width):
         lines.setdefault(w[5:7], []).append(w)
 
     def wordy(piece):
-        return sum(bool(re.search(r'[A-Za-z]{2}', w[4])) for w in piece) >= 3
+        return sum(has_letters(w[4]) for w in piece) >= 3
 
     def long_line(piece):
-        return wordy(piece) and max(w[2] for w in piece) - min(w[0] for w in piece) >= .18 * width
+        return max(w[2] for w in piece) - min(w[0] for w in piece) >= .18 * width and wordy(piece)
+
+    # What does not depend on x is worked out once: each piece's ends and length, and where each line can be cut.
+    def measured(piece):
+        return piece, min(w[0] for w in piece), max(w[2] for w in piece), long_line(piece)
+
+    cuttable = []
+    for line in lines.values():
+        ordered = sorted(line, key=lambda w: w[0])
+        cuts = [(a[2], b[0], (measured(ordered[:i]), measured(ordered[i:])))
+                for i, (a, b) in enumerate(zip(ordered, ordered[1:]), 1)
+                if b[0] - a[2] >= .8 * (b[3] - b[1]) and (wordy(ordered[:i]) or wordy(ordered[i:]))]
+        cuttable.append(((measured(line),), cuts))
 
     best = None
     for x in range(int(.4 * width), int(.6 * width) + 1, 2):
-        sides = [[], [], []]
-        for line in lines.values():
-            for piece in cut_at(line, x):
-                side = 0 if max(w[2] for w in piece) <= x + 1 else 1 if min(w[0] for w in piece) >= x - 1 else 2
+        sides, long = [[], [], []], [[], [], []]
+        for whole, cuts in cuttable:
+            pieces = next((two for end, start, two in cuts if end <= x <= start), whole)  # cut_at's rule
+            for piece, first, last, is_long in pieces:
+                side = 0 if last <= x + 1 else 1 if first >= x - 1 else 2
                 sides[side].append(piece)
-        left, right, across = ([p for p in side if long_line(p)] for side in sides)
+                if is_long:
+                    long[side].append(piece)
+        left, right, across = long
         if len(left) < 8 or len(right) < 8 or len(across) > .2 * (len(left) + len(right)):
             continue
         # each column's lines start at one edge
