@@ -3206,9 +3206,9 @@ def blank_cell_rows(rows):
     return {k: ' | '.join(' '.join(c) for c in row) for k, row in grid.items()}
 
 
-def figure_rows(found):
-    """How many visual rows hold four or more figures."""
-    return sum(sum(bool(re.fullmatch(r'[-+(\u2013\u2212]?\d*[.,]?\d+%?\)?', w[4])) for w in row) >= 4
+def figure_rows(found, share=0):
+    """How many visual rows hold four or more figures, making up at least this share of the row's words."""
+    return sum(sum(bool(re.fullmatch(r'[-+(\u2013\u2212]?\d*[.,]?\d+%?\)?', w[4])) for w in row) >= max(4, share * len(row))
                for row in visual_rows(found))
 
 
@@ -3483,7 +3483,12 @@ def figure_rows_scattered(page, content):
 
 def number_table(page):
     """True for a page of figures set out in rows, which must not be read column by column."""
-    return figure_rows(page.get_text('words')) >= 5
+    words = page.get_text('words')
+    if figure_rows(words) < 5:
+        return False
+    # On a page of three columns of prose, a printed row crosses all three: dates and notice numbers ("84 FR 40213")
+    # then pass for a row of figures. There a row of figures is one that is mostly figures.
+    return not set_in_three_columns(page) or figure_rows(words, share=.5) >= 5
 
 
 def side_by_side(found):
@@ -3832,6 +3837,8 @@ def side_panels(page):
         if (len(drawing['items']) >= 4 or drawing['items'][0][0] == 're') and rect.width >= 70 and rect.height >= max(120, rect.width) \
                 and rect.width <= .5 * page.rect.width:
             frames.append(tuple(rect))
+    if halves := spread(page):
+        return halves
     if not 2 <= len(frames) <= 40:
         return []
     words = page_words(page)
@@ -3845,6 +3852,24 @@ def side_panels(page):
         if len(row) >= 2 and all(len(visual_rows(h)) >= 3 and sum(bool(re.search(r'[^\W\d_]{2}', w[4])) for w in h) >= .6 * len(h)
                                  for h in held):
             return row
+    return []
+
+
+def spread(page):
+    """The two pages of a spread saved as one wide page, one of them on a background of its own, or [].
+
+    Read row by row, the lines of the two pages take turns. Only a fill that covers exactly one half, top to
+    bottom, on a page twice as wide as a page of text counts: a coloured side bar is narrower or wider.
+    """
+    width, height = page.rect.width, page.rect.height
+    if width < 1.6 * height:
+        return []
+    for drawing in page.get_drawings():
+        rect = drawing['rect']
+        if drawing.get('fill') and tuple(drawing['fill']) != (1.0, 1.0, 1.0) and rect.height >= .95 * height \
+                and abs(rect.width - width / 2) <= .01 * width \
+                and min(abs(rect.x0 - width / 2), abs(rect.x1 - width / 2)) <= .01 * width:
+            return [(0, 0, width / 2, height), (width / 2, 0, width, height)]
     return []
 
 

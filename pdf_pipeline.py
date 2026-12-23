@@ -1029,6 +1029,9 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=(), password=
                     apart = [cross_check.parted(reading, body_pairs) for reading in (content, second_reading)]
                     if apart[0] >= 2 and apart[1] * 3 <= apart[0]:
                         verdict = 'second'
+                    # three columns of prose have one order, the page's: a reading that moved blocks of it loses
+                    if apart[0] - apart[1] >= 3 and structure.set_in_three_columns(page):
+                        verdict = 'second'
                 if verdict == 'second':
                     original_name = f'page-{n}-first-reading.md'
                     (output / original_name).write_text(content, encoding='utf-8')
