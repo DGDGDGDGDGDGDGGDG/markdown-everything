@@ -1,6 +1,10 @@
 # Project status
 
-Updated: 22 December 2026, ruled and labelled tables, accent signs, twelfth set.
+Updated: 23 December 2026, margin headings and dated lists.
+
+## Side headings and dated lists (23 December 2026)
+
+Rules only, OCR off. (1) A page with headings in a margin of their own, as government reports set them, is now read with each heading written before the text beside it; before, the margin was read ahead of the whole page, or a box of rules around heading and section was written as a table. (2) A list of dated entries set in columns, with the years running down one column and on into the next, is read column by column. On the reading-order development set: 2932/2972 -> 2950/2972 pairs (99.3%), 17 -> 20 of 29 pages fully correct. On 10 new random report pages: 804/804 pairs before and after. On 5 more new pages, picked at random among those the margin-heading rule changes (so they cannot show what it misses): 390/404 -> 404/404 pairs, 1 -> 5 pages fully correct; two ambiguous snippets in that truth were reworded after the first scoring, which raised both figures. Still open: side-by-side columns on slides, a chart title written after its chart text, titles in fonts with a broken character map. Margin headings are not recognised where wide table rows reach into the margin. ROADMAP reviewed; README reviewed: no change needed.
 
 ## Side-by-side account tables and prime signs, 23 December 2026
 

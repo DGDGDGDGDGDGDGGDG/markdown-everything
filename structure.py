@@ -3885,6 +3885,63 @@ def in_columns(page):
     return bool(any(column_joins(page)) or column_parts(page_words(page), page.rect.width) or set_in_three_columns(page))
 
 
+def side_headings(page):
+    """(left edge of the body, heading blocks) of a page with headings in a margin of their own beside the text.
+
+    Government reports set each section's heading in a narrow left column, level with the first line of the
+    section. Read as a column it comes before all the text, and read row by row it is cut into the sentences. It
+    counts when the headings are in larger type than the body, the body is one wide column to their right and no
+    line crosses between them. Returns None for any other page.
+    """
+    width, height = page.rect.width, page.rect.height
+    lines = {}
+    for w in page_words(page):
+        lines.setdefault(w[5:7], []).append(w)
+    boxes = sorted(line_boxes(lines), key=lambda b: (b[1], b[0]))
+    wide = [b for b in boxes if b[2] - b[0] >= .4 * width]
+    if len(wide) < 6:
+        return None
+    edge = median(b[0] for b in wide) - 3
+    body = [b for b in boxes if b[0] >= edge]
+    left = [b for b in boxes if b[0] < edge]
+    if not left or any(b[2] > edge for b in left):
+        return None
+    size = median(b[3] - b[1] for b in wide)
+    # running heads and page numbers may stand in the margin too, in any type
+    heads = [b for b in left if .08 * height < b[1] < .9 * height]
+    if not heads or any(b[3] - b[1] < 1.15 * size for b in heads) \
+            or max(b[2] for b in heads) - min(b[0] for b in heads) > .35 * width:
+        return None
+    blocks = []
+    for b in heads:
+        if blocks and b[1] - blocks[-1][-1][3] < .8 * (b[3] - b[1]):
+            blocks[-1].append(b)
+        else:
+            blocks.append([b])
+    # each heading starts level with a line of the body
+    if not all(any(abs(b[1] - block[0][1]) <= 1.2 * size for b in body) for block in blocks):
+        return None
+    return edge, [(block[0][1], block[-1][3]) for block in blocks]
+
+
+def side_heading_text(page, edge, blocks):
+    """The page with each margin heading written before the text it stands beside."""
+    words = page_words(page)
+    margin = {}
+    for w in words:
+        if w[0] < edge:
+            margin.setdefault(w[5:7], []).append(w)
+    items = [(min(w[1] for w in row), 1, 0, ' '.join(w[4] for w in row))
+             for row in visual_rows([w for w in words if w[0] >= edge])]
+    for line in margin.values():
+        top = min(w[1] for w in line)
+        # a heading stands at its block's top, ahead of the body line level with it
+        block = next((i for i, (y0, y1) in enumerate(blocks) if y0 - 1 <= top <= y1), None)
+        key = top if block is None else blocks[block][0] - 5  # one key for the block, so its lines stay together
+        items.append((key, 0, top, ' '.join(w[4] for w in sorted(line, key=lambda w: w[0]))))
+    return '\n'.join(item[-1] for item in sorted(items, key=lambda item: item[:3]))
+
+
 def side_panels(page):
     """Frames drawn side by side, each a column of its own words, such as the screens of a wireframe.
 
@@ -3934,6 +3991,54 @@ def spread(page):
     return []
 
 
+YEAR_SPAN = re.compile(r'((?:19|20)\d\d) ?[-–] ?(?:(?:19|20)\d\d|Present)$', re.IGNORECASE)
+
+
+def dated_columns(words):
+    """A list of dated entries set in columns, as [above it, each column, below it], or [] for anything else.
+
+    Such as the past holders of an office: each entry starts with its years, and the years run down one column and
+    carry on at the top of the next, so reading row by row jumps about in time. That the years do run so is what
+    tells the columns apart from a table or a timeline read across.
+    """
+    lines = {}
+    for w in words:
+        lines.setdefault(w[5:7], []).append(w)
+    labels = []  # (left, top, first year)
+    for line in lines.values():
+        line = sorted(line, key=lambda w: w[0])
+        height = line[0][3] - line[0][1]
+        starts = [0] + [i for i in range(1, len(line)) if line[i][0] - line[i - 1][2] > height] + [len(line)]
+        for a, b in zip(starts, starts[1:]):
+            if match := YEAR_SPAN.match(' '.join(w[4] for w in line[a:b])):
+                labels.append((line[a][0], line[a][1], int(match[1])))
+    columns = []
+    for label in sorted(labels):
+        if columns and label[0] - columns[-1][0][0] <= 5:
+            columns[-1].append(label)
+        else:
+            columns.append([label])
+    if len(columns) < 2 or any(len(c) < 3 for c in columns):
+        return []
+    columns = [sorted(c, key=lambda label: label[1]) for c in columns]
+    if any(abs(c[0][1] - columns[0][0][1]) > 5 for c in columns):
+        return []
+    years = [label[2] for c in columns for label in c]
+    if years != sorted(years) and years != sorted(years, reverse=True):
+        return []
+    top = columns[0][0][1] - 2
+    pitch = max(b[1] - a[1] for c in columns for a, b in zip(c, c[1:]))
+    bottom = max(c[-1][1] for c in columns) + pitch
+    edges = [c[0][0] - 3 for c in columns]
+    # the last column is as wide as the widest step between columns
+    right = edges[-1] + max(b - a for a, b in zip(edges, edges[1:]))
+    inside = lambda w: top <= w[1] < bottom and edges[0] <= w[0] < right
+    parts = [[w for w in words if not inside(w) and w[1] < top]]
+    parts += [[w for w in words if inside(w) and a <= w[0] < b] for a, b in zip(edges, [*edges[1:], right])]
+    parts += [[w for w in words if not inside(w) and w[1] >= top]]
+    return parts
+
+
 def panel_words(words, box):
     return [w for w in words if box[0] <= (w[0] + w[2]) / 2 <= box[2] and box[1] <= (w[1] + w[3]) / 2 <= box[3]]
 
@@ -3944,7 +4049,8 @@ def panel_text(words, panels):
     A label in the gap between two panels, such as the word on an arrow, is written with the two it stands between.
     """
     top, bottom = min(p[1] for p in panels), max(p[3] for p in panels)
-    read = lambda found: [' '.join(w[4] for w in row) for row in visual_rows(found)]
+    read = lambda found: [' '.join(w[4] for w in row) for part in dated_columns(found) or [found]
+                          for row in visual_rows(part)]
     runs = []  # words printed together go together, so that a label over a panel's edge is not cut in two
     size = median(w[3] - w[1] for w in words)
     for w in words:
@@ -3981,6 +4087,10 @@ def page_text(page, tables, *, horizontal_only=False, markdown=False):
     used = set().union(*(t['words'] for t in tables)) if tables else set()
     if not tables and not horizontal_only and (panels := side_panels(page)):
         return clean(panel_text(page_words(page), panels)), True
+    if not tables and not horizontal_only and (aside_heads := side_headings(page)):
+        return clean(side_heading_text(page, *aside_heads)), True
+    if not tables and not horizontal_only and (dated := dated_columns(page_words(page))):
+        return clean('\n'.join(' '.join(w[4] for w in row) for part in dated for row in visual_rows(part))), True
     free = [w for w in page_words(page) if w[5:8] not in used]
     free = fold_fractions(free, fraction_rules(page), page.rect.width)[0]
     if horizontal_only:
