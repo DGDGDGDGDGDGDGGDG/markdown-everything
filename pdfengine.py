@@ -65,6 +65,16 @@ TEX_HIGH_CODES = {
 TEX_HIGH_CODES['CMBS'] = TEX_HIGH_CODES['CMSY']
 
 
+def tex_encoding(font):
+    """The Computer Modern encoding a TeX math font uses, by its name; Latin Modern copies of the two share them."""
+    name = font.split('+')[-1]
+    if name.startswith('LMMathSymbols'):
+        return 'CMSY'
+    if name.startswith('LMMathItalic'):
+        return 'CMMI'
+    return font[:4]
+
+
 # One typesetter's math set (fonts named AdvP + six hex digits) puts brackets, plus and equals on other codes.
 PI_FONT = re.compile(r'(?:[A-Z]{6}\+)?AdvP[0-9A-F]{6}$')
 PI_CODES = {'ð': '(', 'Þ': ')', 'þ': '+', '¼': '='}
@@ -605,11 +615,12 @@ class Page:
             font, size_unit, color, mode = info
             if raw.FPDFText_IsHyphen(textpage, i) == 1 and code < 0x20:
                 code = ord('-')
-            tex = TEX_CODES.get(font[0][:4])
+            encoding = tex_encoding(font[0])
+            tex = TEX_CODES.get(encoding)
             if code < 0x20 and tex:
                 value = tex[code]
-            elif chr(code) in TEX_HIGH_CODES.get(font[0][:4], ()):
-                value = TEX_HIGH_CODES[font[0][:4]][chr(code)]
+            elif chr(code) in TEX_HIGH_CODES.get(encoding, ()):
+                value = TEX_HIGH_CODES[encoding][chr(code)]
             elif code == 0x3e and TRANSPOSE_FONT.search(font[0]):
                 value = '\u22a4'  # the transpose sign (\top) stands on the code of ">" in TeX symbol fonts, which have no greater-than
             elif chr(code) in CMSY_CODES and CMSY_FONT.match(font[0]):

@@ -480,6 +480,10 @@ def under_other_text(spans, lines, left, right, y):
                for line in lines for other in line)
 
 
+# A raised run with no digit that still changes the reading: an ion's sign (Ag⁺) or a step in brackets (X⁽ᵗ⁾).
+CHARGE_OR_INDEX = re.compile(r'[A-Za-z)\]]<sup>(?:[+\u2212]|\([a-z]{1,2}\)) ?</sup>|[A-Za-z)\]]<sup>-</sup>(?=\()')  # a hyphen as a minus only before a state (Cl⁻(aq))
+
+
 def superscript_lines(page):
     """Source lines with small raised or lowered runs marked <sup> or <sub>.
 
@@ -572,7 +576,7 @@ def superscript_lines(page):
         # A small raised number that stands alone before a slash is a fraction written inline (1/2), not a power.
         line = re.sub(r'<sup>(\d+)</sup>([/\u2044])(?:<sub>(\d+)</sub>|(\d+))(?!\w)',
                       lambda m: m[0] if raised_after_base(m.string[:m.start()]) else f'{m[1]}/{m[3] or m[4]}', line)
-        if has_number and re.search(r'</su[pb]>', line):
+        if (has_number or CHARGE_OR_INDEX.search(line)) and re.search(r'</su[pb]>', line):
             result.append(line)
     return result
 
