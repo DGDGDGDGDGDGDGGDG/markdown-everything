@@ -11,7 +11,6 @@ COMMANDS = {
     'inbox': ('inbox', 'Convert or watch an inbox and mark review items done'),
     'review': ('vlm', 'Review flagged places of an output folder with a local VLM (opt-in)'),
     'merge': ('merge', 'Merge Markdown files in a chosen order into one document'),
-    'mcp': ('mcp_server', 'Serve the converter to agents over MCP (needs the mcp extra)'),
 }
 
 
