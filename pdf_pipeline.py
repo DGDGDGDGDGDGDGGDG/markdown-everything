@@ -16,6 +16,7 @@ from markitdown import MarkItDown
 import pdfminer.layout
 
 sys.path.insert(0, str(Path(__file__).parent))  # bundled Python does not add this
+import code_listing
 import cross_check
 import equation_layout
 import headings
@@ -1231,7 +1232,20 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=(), password=
                             page.get_pixmap(matrix=pdfengine.Matrix(2, 2), clip=bounds, alpha=False).save(str(region))
                             regions.append({'image': region.name, 'bbox': list(bounds)})
                             result, _ = get_ocr()(str(region))
-                            note_ocr(result, 2, (bounds.x0, bounds.y0))
+                            zoom = 2
+                            if code_listing.listing(result):  # small code reads much better from a larger picture
+                                page.get_pixmap(matrix=pdfengine.Matrix(3, 3), clip=bounds, alpha=False).save(str(region))
+                                closer, _ = get_ocr()(str(region))
+                                if code_listing.listing(closer):
+                                    result, zoom = closer, 3
+                            result = [item for item in result or [] if not code_listing.noise(item[1], float(item[2]))]
+                            note_ocr(result, zoom, (bounds.x0, bounds.y0))
+                            code = code_listing.listing(result)
+                            if code:
+                                pictured_text.append(picture_text.entry('ocr', [item[1] for item in result], bounds))
+                                content += (f'\n\n[Code listing read by OCR from image region {image_index}, one line per numbered line; '
+                                            'verify against page]\n```\n' + '\n'.join(code) + '\n```')
+                                continue
                             if result:
                                 pictured_text.append(picture_text.entry('ocr', [item[1] for item in result], bounds))
                             ocr_found += structure.ocr_entries(result, held_text(page, text, 2, (bounds.x0, bounds.y0)))

@@ -4693,6 +4693,8 @@ def chart_roles(labels, plot=None, swatches=(), bars=()):
         return None
     if len(ticks) < 3 or any(b[1] - a[3] > 8 * size for a, b in zip(ticks, ticks[1:])):
         ticks = []
+        if plot is None:  # widely spaced numbers and no drawn plot: nothing to measure a chart from
+            return None
     left = plot[0] if plot else max(l[2] for l in ticks) + .4 * size
     if plot:
         ticks = [l for l in column([l for l in numbers if l[2] <= left + .5 * size]) if len(l[4]) < 14]
