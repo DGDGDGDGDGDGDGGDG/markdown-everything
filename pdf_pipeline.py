@@ -43,6 +43,8 @@ def _stable_box_grouping():
     numbers the boxes in the order it first meets them instead.
     """
     group = pdfminer.layout.LTLayoutContainer.group_textboxes
+    if getattr(group, 'in_reading_order', False):
+        return  # already patched: a worker process loads this file twice, as the main script and as a module
 
     def in_reading_order(self, laparams, boxes):
         order = {}
@@ -52,6 +54,7 @@ def _stable_box_grouping():
         finally:
             del pdfminer.layout.id
 
+    in_reading_order.in_reading_order = True
     pdfminer.layout.LTLayoutContainer.group_textboxes = in_reading_order
 
 

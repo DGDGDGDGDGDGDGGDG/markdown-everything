@@ -23,7 +23,9 @@ _SYMBOL_HIGH = {
 SYMBOL = {0xf000 + 0x20 + i: c for i, c in enumerate(_SYMBOL_LOW)}
 SYMBOL.update({0xf000 + k: v for k, v in _SYMBOL_HIGH.items()})
 WINGDINGS = {0xf0a7: '▪', 0xf0b7: '•', 0xf0d8: '➢', 0xf0fc: '✓', 0xf076: '❖', 0xf0a8: '◻', 0xf0e8: '→',
-             0xf0fb: '✗', 0xf0fe: '☑', 0xf06e: '■', 0xf071: '❑', 0xf0a1: '○', 0xf09f: '•'}
+             0xf0fb: '✗', 0xf0fe: '☑', 0xf06e: '■', 0xf071: '❑', 0xf0a1: '○', 0xf09f: '•', 0xf0e0: '→'}
+# The other thin arrows of Wingdings proper; only the font's name tells them from the Symbol font's signs.
+WINGDINGS_ARROWS = {0xf0df: '←', 0xf0e1: '↑', 0xf0e2: '↓'}
 # With no font to go by, a code both tables know is read as the bullet or tick it is almost always used for.
 _AMBIGUOUS = {code: WINGDINGS[code] for code in WINGDINGS if code in SYMBOL and code != 0xf0b7}
 
@@ -39,7 +41,8 @@ def symbol_char(code, font=''):
     """The character a private-use code stands for in a symbol font, or None. The font's name picks the table."""
     name = font.casefold()
     if 'wingding' in name or 'webding' in name:
-        return WINGDINGS.get(code)
+        arrow = WINGDINGS_ARROWS.get(code) if re.search(r'wingdings(?![ -]?[23])', name) else None
+        return arrow or WINGDINGS.get(code)
     if 'symbol' in name:
         return SYMBOL.get(code)
     return _AMBIGUOUS.get(code) or SYMBOL.get(code)
