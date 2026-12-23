@@ -21,8 +21,6 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# The local server for agents, started with "markdown-converter mcp".
-mcp = ["mcp==2.4.1"]
 # Reads words in scans and pictures. Without it they are flagged as unread.
 ocr = ["rapidocr==3.10.0", "onnxruntime>=1.17"]
 # Only the tests use these, to build sample files; the converter reads Office files and PDFs itself.
@@ -33,4 +31,4 @@ markdown-converter = "markdown_converter.cli:main"
 
 [tool.setuptools]
 packages = ["markdown_converter"]
-py-modules = ["flagcodes", "headings", "picture_text", "positions", "convert", "pdf_pipeline", "pages", "office", "docx_reader", "pptx_reader", "inbox", "sheets", "xlsx_reader", "structure", "decorations", "vlm", "ollama_signin", "merge", "conversion_metadata", "cross_check", "ocr_guard", "ocr_prepare", "legacy_office", "pdfengine", "pdftext", "pdfgeometry", "figure_text", "vector_chart", "banded_tables", "textlayer", "equation_layout", "glyphcodes", "glyphshape", "outline_digits", "shape_templates", "mcp_server", "parallel"]
+py-modules = ["flagcodes", "headings", "picture_text", "positions", "convert", "pdf_pipeline", "pages", "office", "docx_reader", "pptx_reader", "inbox", "sheets", "xlsx_reader", "structure", "decorations", "vlm", "ollama_signin", "merge", "conversion_metadata", "cross_check", "ocr_guard", "ocr_prepare", "legacy_office", "pdfengine", "pdftext", "pdfgeometry", "figure_text", "vector_chart", "banded_tables", "textlayer", "equation_layout", "glyphcodes", "glyphshape", "outline_digits", "shape_templates", "parallel"]

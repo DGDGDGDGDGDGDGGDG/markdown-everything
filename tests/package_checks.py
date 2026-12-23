@@ -48,7 +48,7 @@ class PackageChecks(unittest.TestCase):
     def test_wheel_contains_subprocess_scripts_and_entrypoint(self):
         with zipfile.ZipFile(WHEEL) as wheel:
             names = wheel.namelist()
-            for module in ['convert', 'pdf_pipeline', 'pages', 'office', 'docx_reader', 'pptx_reader', 'inbox', 'sheets', 'xlsx_reader', 'structure', 'decorations', 'vlm', 'ollama_signin', 'merge', 'conversion_metadata', 'cross_check', 'ocr_guard', 'ocr_prepare', 'legacy_office', 'pdfengine', 'pdftext', 'pdfgeometry', 'mcp_server', 'parallel']:
+            for module in ['convert', 'pdf_pipeline', 'pages', 'office', 'docx_reader', 'pptx_reader', 'inbox', 'sheets', 'xlsx_reader', 'structure', 'decorations', 'vlm', 'ollama_signin', 'merge', 'conversion_metadata', 'cross_check', 'ocr_guard', 'ocr_prepare', 'legacy_office', 'pdfengine', 'pdftext', 'pdfgeometry', 'parallel']:
                 self.assertIn(module + '.py', names)
                 self.assertEqual(wheel.read(module + '.py'), (ROOT / (module + '.py')).read_bytes())
             self.assertIn('markdown_converter/__main__.py', names)

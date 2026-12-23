@@ -71,8 +71,6 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m pip install pymupdf==2.2  # the checks build their sample PDFs with it
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -m pip install "$($wheels[0].FullName)[mcp]"  # the optional server, for its checks
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m pip check
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
