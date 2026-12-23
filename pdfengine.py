@@ -55,6 +55,16 @@ TEX_CODES = {
 }
 
 
+# The same two encodings above 32: signs that stand on the codes of digits and punctuation. Only codes these fonts
+# have no such character for are listed, so a font that does carry a character map is left as it reads.
+TEX_HIGH_CODES = {
+    'CMMI': {'!': 'ω', '"': 'ε', '#': 'ϑ', '%': 'ϱ', "'": 'φ', '@': '∂', '`': 'ℓ'},
+    'CMSY': {'!': '→', '$': '↔', "'": '≃', '(': '⇐', ')': '⇒', '0': '′', '1': '∞', '2': '∈', '3': '∋', '8': '∀',
+             '9': '∃', ':': '¬', ';': '∅', '?': '⊥', 'r': '∇'},
+}
+TEX_HIGH_CODES['CMBS'] = TEX_HIGH_CODES['CMSY']
+
+
 # One typesetter's math set (fonts named AdvP + six hex digits) puts brackets, plus and equals on other codes.
 PI_FONT = re.compile(r'(?:[A-Z]{6}\+)?AdvP[0-9A-F]{6}$')
 PI_CODES = {'ð': '(', 'Þ': ')', 'þ': '+', '¼': '='}
@@ -598,6 +608,8 @@ class Page:
             tex = TEX_CODES.get(font[0][:4])
             if code < 0x20 and tex:
                 value = tex[code]
+            elif chr(code) in TEX_HIGH_CODES.get(font[0][:4], ()):
+                value = TEX_HIGH_CODES[font[0][:4]][chr(code)]
             elif code == 0x3e and TRANSPOSE_FONT.search(font[0]):
                 value = '\u22a4'  # the transpose sign (\top) stands on the code of ">" in TeX symbol fonts, which have no greater-than
             elif chr(code) in CMSY_CODES and CMSY_FONT.match(font[0]):
@@ -1148,6 +1160,8 @@ def _font(handle):
     # A font the file neither embeds nor describes is drawn as a standard font, so it takes that font's size.
     if not raw.FPDFFont_GetIsEmbedded(handle) and (name in STANDARD_METRICS or not raw.FPDFFont_GetFlags(handle)):
         up, down = STANDARD_METRICS[_standard_name(name)]
-    if not 0 < up - down <= 3:
+    # A subset that keeps a few flat signs (the "<" of a TX math font) may state nothing above the baseline, which
+    # would set them on a line of their own. (The big signs of an extension font hang low and are left as stated.)
+    if not 0 < up - down <= 3 or (up <= 0 and down > -.4):
         up, down = .8, -.2
     return name, flags, up, down, handle, 1 if name.endswith('-V') else 0

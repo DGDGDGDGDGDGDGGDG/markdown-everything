@@ -3507,6 +3507,34 @@ def side_by_side(found):
     return [found]
 
 
+def account_columns(page):
+    """The text of a page of two account tables set as columns, a gutter apart (a budget appendix), or ''.
+
+    Read row by row, a line of one takes turns with a line of the other. Both sides are known by the dot leaders that
+    run from their labels to their figures, and no word crosses the gutter between them near the middle.
+    """
+    found = page_words(page)
+    if not found or sum(bool(LEADER_WORD.search(w[4])) for w in found) < 20:
+        return ''
+    spans = sorted((w[0], w[2]) for w in found)
+    low, high, end = spans[0][0], max(stop for _, stop in spans), spans[0][1]
+    cuts = []
+    for start, stop in spans[1:]:
+        if start > end + 2:
+            cuts.append((start + end) / 2)
+        end = max(end, stop)
+    # the gap nearest the middle first: a gap between two columns of figures of one table may be near it too
+    for cut in sorted(cuts, key=lambda c: abs((c - low) / (high - low) - .5)):
+        if not .4 < (cut - low) / (high - low) < .6:
+            break
+        parts = [[w for w in found if w[0] < cut], [w for w in found if w[0] >= cut]]
+        if all(sum(bool(LEADER_WORD.search(w[4])) for w in part) >= 10
+               and sum(sum(bool(FIGURE_CELL.fullmatch(w[4])) for w in row) >= 2 for row in visual_rows(part)) >= 5
+               for part in parts):
+            return clean('\n\n'.join('\n'.join(' '.join(w[4] for w in row) for row in visual_rows(part)) for part in parts))
+    return ''
+
+
 def wide_table(found, width):
     """(top, bottom) of a table of figures set across both halves of the page, with its heading rows and the
     full-width lines that follow it (its caption), or None. Its rows run on from figures in the left half into nothing but figures in the right half;
