@@ -1222,6 +1222,7 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=(), password=
                                      'verify the page against its picture'))
             source_blocks = [] if (nonvisible_metadata or hiding_layers) else [block for block in structure.indented_source_blocks(page) if block not in content]
             if source_blocks:
+                content = structure.whole_source_rows(content, source_blocks)
                 content += '\n\n[Supplemental monospaced source text; leading spacing estimated, verify]\n'
                 for source_block in source_blocks:
                     fence = '`' * max(3, max((len(m.group()) + 1 for m in re.finditer(r'`+', source_block)), default=3))
@@ -1287,7 +1288,10 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=(), password=
             content = structure.drop_pie_ocr_lines(structure.drop_empty_tables(content, text))
             for table in tables:
                 native_table = native_table_markdown(table)
-                if not grid_written(native_table, content):
+                held = content
+                if table.get('contents'):  # its entries may be written with raised signs that the grid holds flat
+                    held = re.sub(r'</?su[bp]>', '', content)
+                if not grid_written(native_table, held):
                     content += '\n\n[Supplemental native table grid; verify]\n\n' + native_table
             if positioned:
                 content = structure.mark_in_tables(content, positioned)
