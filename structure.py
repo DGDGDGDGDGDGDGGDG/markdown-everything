@@ -295,6 +295,19 @@ NOTE_HEADINGS = ('[Supplemental source text with superscripts', '[Stacked fracti
                  '[Equations with their numbers', '[Displayed equations read as whole lines', '[Large brace with rows')
 
 
+def bare_math(text):
+    """A formula without the choices of writing it: spacing, braces, and brackets round a single term."""
+    text = re.sub(r'<su([pb])>(.*?)</su[pb]>', lambda m: ('^' if m[1] == 'p' else '_') + m[2], unescape(text))
+    text = re.sub(r'([_^])\{([^{}]*)\}', r'\1\2', text)
+    return ' '.join(re.sub(r'\((\w+)\)', r'\1', text).split())
+
+
+def said_already(line, body):
+    """Whether a formula with a division stands in the text already, however either is spaced."""
+    marks = ''.join(bare_math(line).split())
+    return len(marks) >= 3 and '/' in marks and bool(re.search(r'(?<![\w.])' + r'\s*'.join(map(re.escape, marks)) + r'(?![\w.]*\w)', body))
+
+
 def drop_repeated_notes(content):
     """Leave out of the notes under a page each line the text above already holds, written the same way.
 
@@ -316,12 +329,13 @@ def drop_repeated_notes(content):
         return content
     noted = {i for start, end in notes for i in range(start, end)}
     body = ' ' + ' '.join(' '.join(line for i, line in enumerate(lines) if i not in noted).split()) + ' '
+    said = bare_math(body)
     drop = set()
     for start, end in notes:
         repeated, seen = set(), set()
         for i in range(start + 1, end):
             line = ' '.join(lines[i][2:].split())
-            if line in seen or ' ' + line + ' ' in body:
+            if line in seen or ' ' + line + ' ' in body or said_already(line, said):
                 repeated.add(i)
             seen.add(line)
         drop |= repeated
@@ -3681,10 +3695,155 @@ def side_figure(words, width):
     return side, sorted(pairs)
 
 
+def fraction_rules(page):
+    """The drawn bars that stand clear of any other drawing: a bar beside a tick, a shape or a curve is part of a
+    chart or a diagram."""
+    bars = drawn_bars(page)
+    if not bars or len(bars) > 600:
+        return []
+    other = [pdfengine.Rect(d['rect']) for d in page.get_drawings()
+             if any(not (i[0] == 'l' and abs(i[1].y - i[2].y) < .5 or i[0] == 're' and i[1].height <= 1.5) for i in d['items'])]
+    clear = []
+    for left, right, y in bars:
+        area = pdfengine.Rect(left - 3, y - 12, right + 3, y + 12)
+        if not any(o.x0 <= area.x1 and o.x1 >= area.x0 and o.y0 <= area.y1 and o.y1 >= area.y0
+                   and not (o + (-1, -1, 1, 1)).contains(area) for o in other):
+            clear.append((left, right, y))
+    return clear
+
+
+def fold_fractions(words, bars, width):
+    """Words with each stacked fraction of a printed line written in that line as top/bottom.
+
+    A fraction drawn inside a line sets its top above the line and its bottom below it, so reading the words row by
+    row moves both away from the sentence they belong to. A drawn bar counts only when it has words above and below
+    it that stand alone there, and a word of the line stands level with the bar beside it: text above an underline
+    or a table rule sits higher than that.
+    Returns (words, the sides of the fractions written).
+    """
+    if not words or not bars:
+        return words, []
+    size = median(w[3] - w[1] for w in words)
+    words, folded = list(words), []
+    for left, right, y in sorted(bars, key=lambda b: b[1] - b[0]):
+        if not 2.5 <= right - left <= width * .4 or \
+                any(b != (left, right, y) and abs(b[0] - left) < 3 and abs(b[1] - right) < 3 and abs(b[2] - y) < 3 * size for b in bars):
+            continue  # ruled lines of a table or a form
+        over = [w for w in words if w[0] < right and w[2] > left and abs((w[1] + w[3]) / 2 - y) < 1.15 * size]
+        if any('√' in w[4] and w[0] < left + 3 and w[1] - 3 <= y <= w[1] + .5 * (w[3] - w[1]) for w in over):
+            continue  # the line over a root
+        inside = [w for w in over if w[0] >= left - 2.5 and w[2] <= right + 2.5]
+        top = [w for w in inside if (w[1] + w[3]) / 2 < y - .2 * size]
+        bottom = [w for w in inside if (w[1] + w[3]) / 2 > y + .2 * size]
+        if not top or not bottom or len(top) > 8 or len(bottom) > 8 or len(inside) != len(over) or len(top) + len(bottom) != len(inside):
+            continue  # words run past the bar, or through it
+        if any(b[0] - a[2] > 1.5 * size for side in (top, bottom) for a, b in zip(sorted(side), sorted(side)[1:])
+               if abs(a[3] - b[3]) < .3 * size):
+            continue  # words set far apart, such as the labels along an axis, are no one side of a fraction
+        hosts = [w for w in words if (w[2] <= left + 1 or w[0] >= right - 1) and max(left - w[2], w[0] - right) <= 1.2 * size
+                 and abs((w[1] + w[3]) / 2 - y) <= .22 * size and w[3] - w[1] >= .7 * size]
+        if not hosts:
+            continue
+        if any(abs((o[1] + o[3]) / 2 - (w[1] + w[3]) / 2) < .25 * size and max(o[0] - w[2], w[0] - o[2]) < .45 * size
+               for w in inside for o in words if o[2] <= left or o[0] >= right):
+            continue  # a row that carries on beside the bar is prose, not one side of a fraction
+        sides = []
+        for side in (top, bottom):
+            text = ' '.join(w[4] for w in sorted(side, key=lambda w: w[0]))
+            sides.append(f'({text})')
+        host = min(hosts, key=lambda w: max(left - w[2], w[0] - right))
+        used = {id(w) for w in inside}
+        words = [w for w in words if id(w) not in used]
+        at = next(i for i, w in enumerate(words) if w is host) + (host[2] <= left + 1)
+        spare = max(0, (host[3] - host[1]) / 2 - (right - left)) / 2  # a box far taller than wide reads as turned text
+        words.insert(at, (left - spare, host[1], right + spare, host[3], '/'.join(sides), *host[5:]))
+        folded += [' '.join(w[4] for w in top), ' '.join(w[4] for w in bottom)]
+    return words, folded
+
+
+def in_columns(page):
+    """Whether the page's prose runs in two or three columns, where rebuilding it from positions is less sure."""
+    return bool(any(column_joins(page)) or column_parts(page_words(page), page.rect.width) or set_in_three_columns(page))
+
+
+def side_panels(page):
+    """Frames drawn side by side, each a column of its own words, such as the screens of a wireframe.
+
+    Read row by row, their lines take turns. A panel is a tall drawn shape; panels count when two or more share
+    their top and height, stand apart, and each holds three lines of text or more. Returns their boxes, left to
+    right, or [] when the page has no such row of panels.
+    """
+    frames = []
+    for drawing in page.get_drawings():
+        rect = drawing['rect']
+        if (len(drawing['items']) >= 4 or drawing['items'][0][0] == 're') and rect.width >= 70 and rect.height >= max(120, rect.width) \
+                and rect.width <= .5 * page.rect.width:
+            frames.append(tuple(rect))
+    if not 2 <= len(frames) <= 40:
+        return []
+    words = page_words(page)
+    for first in sorted(frames, key=lambda f: f[1]):
+        row = []
+        for f in sorted(frames):
+            if abs(f[1] - first[1]) <= 5 and abs(f[3] - first[3]) <= 5 and (not row or f[0] >= row[-1][2] + 4):
+                row.append(f)
+        # each holds words: the frames of two plots hold mostly numbers
+        held = [panel_words(words, f) for f in row]
+        if len(row) >= 2 and all(len(visual_rows(h)) >= 3 and sum(bool(re.search(r'[^\W\d_]{2}', w[4])) for w in h) >= .6 * len(h)
+                                 for h in held):
+            return row
+    return []
+
+
+def panel_words(words, box):
+    return [w for w in words if box[0] <= (w[0] + w[2]) / 2 <= box[2] and box[1] <= (w[1] + w[3]) / 2 <= box[3]]
+
+
+def panel_text(words, panels):
+    """The text of a page of side-by-side panels: what is above them, each panel in turn, then what is around them.
+
+    A label in the gap between two panels, such as the word on an arrow, is written with the two it stands between.
+    """
+    top, bottom = min(p[1] for p in panels), max(p[3] for p in panels)
+    read = lambda found: [' '.join(w[4] for w in row) for row in visual_rows(found)]
+    runs = []  # words printed together go together, so that a label over a panel's edge is not cut in two
+    size = median(w[3] - w[1] for w in words)
+    for w in words:
+        last = runs[-1][-1] if runs else None
+        if last and last[5:7] == w[5:7] and w[0] - last[2] < .6 * size:
+            runs[-1].append(w)
+        else:
+            runs.append([w])
+    middles = {id(w): ((r[0][0] + r[-1][2]) / 2, (w[1] + w[3]) / 2) for r in runs for w in r}
+    held = [[w for w in words if p[0] <= middles[id(w)][0] <= p[2] and p[1] <= middles[id(w)][1] <= p[3]] for p in panels]
+    used = {id(w) for found in held for w in found}
+    free = [w for w in words if id(w) not in used]
+    blocks = ['\n'.join(read([w for w in free if (w[1] + w[3]) / 2 < top]))]
+    blocks += ['\n'.join(read(found)) for found in held]
+    beside = [w for w in free if top <= (w[1] + w[3]) / 2 <= bottom]
+    for left, right in zip(panels, panels[1:]):
+        between = [w for w in beside if left[2] - 2 <= middles[id(w)][0] <= right[0] + 2]
+        if between:
+            names = [read(panel_words(words, p))[0] for p in (left, right)]
+            blocks.append('\n'.join(f'Between {names[0]} and {names[1]}: {line}' for line in read(between)))
+            used |= {id(w) for w in between}
+    blocks.append('\n'.join(read([w for w in beside if id(w) not in used])))
+    blocks.append('\n'.join(read([w for w in free if (w[1] + w[3]) / 2 > bottom])))
+    return '\n\n'.join(b for b in blocks if b)
+
+
+def inline_fractions(page):
+    """The sides of the stacked fractions that page_text would write into their lines on this page."""
+    return fold_fractions(page_words(page), fraction_rules(page), page.rect.width)[1]
+
+
 def page_text(page, tables, *, horizontal_only=False, markdown=False):
     """The page's own words in reading order. Table rows are kept together."""
     used = set().union(*(t['words'] for t in tables)) if tables else set()
+    if not tables and not horizontal_only and (panels := side_panels(page)):
+        return clean(panel_text(page_words(page), panels)), True
     free = [w for w in page_words(page) if w[5:8] not in used]
+    free = fold_fractions(free, fraction_rules(page), page.rect.width)[0]
     if horizontal_only:
         allowed = {(block['number'], index) for block in page.get_text('dict')['blocks']
                    for index, line in enumerate(block.get('lines', []))

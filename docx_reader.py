@@ -644,7 +644,7 @@ class Reader:
             if names is not None:
                 alt = names.get('descr') or names.get('title') or ''
             alt = alt or picture.get(O + 'title', '')
-            segments.append(('raw', f"![{escape(' '.join(alt.split()))}](picture)", None, link))
+            segments.append(('raw', f"![{escape(' '.join(alt.split())) or 'picture with no description'}](picture)", None, link))
         for box in _find(element, {W + 'txbxContent'}, stop=(MC + 'Fallback',)):
             self.body(box, boxes)
 

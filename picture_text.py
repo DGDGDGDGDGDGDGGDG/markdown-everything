@@ -80,6 +80,11 @@ def arrows(page):
             ends.append(min(near, key=lambda b: (b[0][2] - b[0][0]) * (b[0][3] - b[0][1])) if near else None)
         if None in ends or ends[0] == ends[1]:
             continue
+        # a connector that stops on the edge of a frame joins the frames, not a small box just inside one of them
+        if any(_holds(tuple(other['rect']), end[0]) and _near(point, tuple(other['rect']), TOUCH)
+               and not _holds(tuple(other['rect']), (*point, *point))
+               for point, end in zip((start, end), ends) for other in drawings):
+            continue
         if tips[0] and not tips[1]:
             ends.reverse()
         sign = '<->' if all(tips) else '->'
