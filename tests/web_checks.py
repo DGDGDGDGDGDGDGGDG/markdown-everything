@@ -18,7 +18,7 @@ import zipfile
 # Modules that shipped code imports only on paths the page never takes.
 LEFT_OUT = {
     'glyphcodes', 'glyphshape', 'pdfengine', 'pdfgeometry', 'pdftext', 'textlayer',  # reading PDFs
-    'pdf_pipeline', 'structure',  # PDFs and the review copy
+    'pdf_pipeline', 'structure', 'parallel',  # PDFs and the review copy
     'legacy_office',  # .doc, .ppt and .xls
     'ocr_guard',  # words in pictures
     'vlm',  # vision model review

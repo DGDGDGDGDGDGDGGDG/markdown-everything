@@ -133,7 +133,7 @@ def scan(folder, wait=False, retries=None):
         print(f'Converting {source.name} ...', flush=True)
         protected = False
         try:
-            output, check, flags = convert.convert_file(source)
+            output, check, flags = convert.convert_file(source, jobs=0)
         except Exception as exc:
             output, check = None, None
             protected = isinstance(exc, pdfengine.PasswordError)

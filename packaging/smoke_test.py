@@ -120,6 +120,15 @@ def main():
                 shutil.rmtree(folder)
         run('pdf', 'native.pdf', 'extracted', '--ocr-pages', '1')
         run('pages', 'extracted', '1')
+        # enough pages that the program starts worker processes, which a frozen build has to do itself
+        with pymupdf.open() as document:
+            for number in range(1, 13):
+                document.new_page().insert_text((72, 72), f'Page {number} about estuaries')
+            document.save(samples / 'long.pdf')
+        output = run('pdf', 'long.pdf', 'long', '--jobs', '2')
+        written = samples / 'long' / 'extracted.md'
+        if 'in parallel' in output or not written.exists() or 'Page 12 about estuaries' not in written.read_text(encoding='utf-8'):
+            failures.append(f'pdf: converting on two processes failed\n{output}')
         extracted = samples / 'extracted' / 'extracted.md'
         if not extracted.exists() or 'harbours' not in extracted.read_text(encoding='utf-8'):
             failures.append('pdf: the page text was not extracted')

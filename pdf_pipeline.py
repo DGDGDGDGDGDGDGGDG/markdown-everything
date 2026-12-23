@@ -20,6 +20,7 @@ import cross_check
 import equation_layout
 import headings
 import outline_digits
+import parallel
 import textlayer
 import figure_text
 import ocr_prepare
@@ -31,7 +32,7 @@ import vector_chart
 import decorations
 import conversion_metadata
 from pages import parse_pages
-from ocr_guard import MISSING, OcrNotInstalled, load_engine
+from ocr_guard import MISSING, OcrNotInstalled, installed, load_engine
 
 
 def _stable_box_grouping():
@@ -551,7 +552,8 @@ def contents_block(outline):
 
 
 def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=(), password=None,
-                page_images='flagged', image_scale=REVIEW_SCALE, image_format='png', link_pages=False):
+                page_images='flagged', image_scale=REVIEW_SCALE, image_format='png', link_pages=False, jobs=1,
+                _part=None):
     """Extract a PDF and write the existing page-review files; return page records.
 
     Paths are accepted as strings or Path objects. Reviewed decoration IDs apply only
@@ -562,6 +564,8 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=(), password=
     It is never written to the output folder.
     page_images 'flagged' saves page-N pictures of pages that need a look, 'all' of every page, at
     image_scale times 72 dots per inch in image_format; link_pages shows each saved one in extracted.md.
+    jobs is the number of processes that convert pages at once (0 picks by page count and cores, see parallel);
+    a script that passes another value than 1 needs the usual `if __name__ == '__main__':` guard.
     The extraction summary is printed just as it is for the command-line workflow.
     """
     source, output = Path(source), Path(output)
@@ -581,6 +585,8 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=(), password=
 
     def get_ocr():
         nonlocal ocr_engine, ocr_error
+        if _part and installed():
+            raise parallel.NeedsParent()
         if ocr_engine is None and ocr_error is None:
             try:
                 ocr_engine = FlipCounting(load_engine())
@@ -612,7 +618,7 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=(), password=
                   f'{document.page_count} MB (--image-format jpg is smaller).')
         outline = document.outline()
         sections = section_paths(outline, document.page_count)
-        page_lines, wide_pages = [], 0  # without bookmarks the section names come from the headings on the pages
+        page_lines, wide_pages = {}, set()  # without bookmarks the section names come from the headings on the pages
         attachments = []
         for attachment_index in range(document.embfile_count()):
             info = document.embfile_info(attachment_index)
@@ -622,32 +628,35 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=(), password=
         # a layer that is switched off can hide content; layers that are all on (a printer's marks layer, say) hide none,
         # so the table and layout readers run as on any page, though the text still comes from the original page
         hiding_layers = {key: v for key, v in layers.items() if not v.get('on')} if layers else {}
-        image_placements, candidates = decorations.discover(document)
+        image_placements, candidates = _part[1] if _part else decorations.discover(document)
         approved = set(ignore_decoration)
         unknown = approved - {item['id'] for item in candidates}
         if unknown:
             raise ValueError('unknown decoration ID(s) for this PDF: ' + ', '.join(sorted(unknown)))
         forced_ocr = parse_pages(ocr_pages, range(1, document.page_count + 1))
-        added_by_request = []
+        added_by_request = set()
         ignored = {}
         for item in candidates:
             item['ignored'] = item['id'] in approved
             if item['ignored']:
                 for occurrence in item['occurrences']:
                     ignored[(occurrence['page'], occurrence['index'])] = item['id']
-        decorations.save_previews(document, candidates, output)
-        (output / 'decorations.json').write_text(json.dumps(candidates, indent=2), encoding='utf-8')
-        for index, page in enumerate(document):
+        if not _part:
+            decorations.save_previews(document, candidates, output)
+            (output / 'decorations.json').write_text(json.dumps(candidates, indent=2), encoding='utf-8')
+
+        def convert_page(index, page):
             n = index + 1
             ignored_ids = sorted({value for (pn, _), value in ignored.items() if pn == n})
             if page.rotation:  # same appearance, but text positions then read the right way up
                 page.remove_rotation()
             if not outline:
                 try:
-                    wide_pages += page.rect.width > page.rect.height * 1.2
-                    page_lines.append(headings.lines_of(page))
+                    if page.rect.width > page.rect.height * 1.2:
+                        wide_pages.add(index)
+                    page_lines[index] = headings.lines_of(page)
                 except Exception:  # section names are extra: they never cost the page
-                    page_lines.append([])
+                    page_lines[index] = []
             normalized_orientation = False
             shown_size = (page.rect.width, page.rect.height)
             picture_turn = 0  # degrees, anticlockwise, that bring a picture of such a page back to how it is shown
@@ -1164,7 +1173,7 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=(), password=
                         else:
                             content += '\n\n[Local OCR of the whole page, on request; verify against page]\n' + ocr_text
                         reasons.append(coded('other', 'Requested OCR read text that the extraction does not have; verify against page'))
-                        added_by_request.append(n)
+                        added_by_request.add(n)
                 except OcrNotInstalled:
                     ocr_status = 'not_run'
                     content += unread(n, f'Requested OCR did not run. Check {image_name}')
@@ -1320,8 +1329,42 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=(), password=
             records.append({**extras, 'page': n, 'reasons': reasons, 'flags': page_record['flags'],
                             'flag_details': page_record['flag_details'], 'section': section, 'sections': sections[n - 1], 'image': image_name, 'regions': regions, 'table_alternative': table_alternative, 'reading_order_alternative': reading_order_alternative, 'error': extraction_error,
                             'ignored_decorations': ignored_ids})
+
+        if _part:
+            for index in _part[0]:
+                try:
+                    convert_page(index, document[index])
+                except parallel.NeedsParent:
+                    pass
+            done = {record['page'] for record in records}
+            return (list(zip(records, structured, markdown)),
+                    {index: lines for index, lines in page_lines.items() if index + 1 in done},
+                    wide_pages, added_by_request, unread_pages)
+        workers = parallel.worker_count(jobs, document.page_count)
+        if workers > 1:
+            options = dict(ignore_decoration=tuple(ignore_decoration), ocr_pages=ocr_pages, password=password,
+                           page_images=page_images, image_scale=image_scale, image_format=image_format,
+                           link_pages=link_pages)
+            for pages, lines, wide, added, unread_there in parallel.convert(
+                    source, output, options, document.page_count, workers, (image_placements, candidates)):
+                for record, entry, text in pages:
+                    records.append(record)
+                    structured.append(entry)
+                    markdown.append(text)
+                page_lines.update(lines)
+                wide_pages |= wide
+                added_by_request |= added
+                unread_pages |= unread_there
+        done = {record['page'] for record in records}
+        for index, page in enumerate(document):
+            if index + 1 not in done:
+                convert_page(index, page)
+        if records:
+            records, structured, markdown = map(list, zip(*sorted(
+                zip(records, structured, markdown), key=lambda page: page[0]['page'])))
+        page_lines = [page_lines[index] for index in sorted(page_lines)]
     section_source = 'bookmarks' if outline else None
-    found = [] if outline else headings.outline(page_lines, slides=wide_pages * 2 > len(page_lines))
+    found = [] if outline else headings.outline(page_lines, slides=len(wide_pages) * 2 > len(page_lines))
     if found:
         section_source = 'headings'
         sections = section_paths(found, len(page_lines))
@@ -1342,7 +1385,7 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=(), password=
         print(f'{len(unread_pages)} page(s) have scans or pictures that were not read: {MISSING}.')
     if forced_ocr:
         print(f'Requested OCR on {len(forced_ocr)} page(s); new text on: '
-              f'{", ".join(map(str, added_by_request)) or "none"}.')
+              f'{", ".join(map(str, sorted(added_by_request))) or "none"}.')
     print(f'Extracted {len(records)} pages; {sum(bool(r["reasons"]) for r in records)} flagged. Output: {output}')
     return structured
 
@@ -1394,6 +1437,7 @@ def main(argv=None):
     add_ocr_option(parser)
     pdfengine.add_password_option(parser)
     add_picture_options(parser)
+    parallel.add_jobs_option(parser)
     vlm.add_options(parser)
     args = parser.parse_args(argv)
     vlm.check_options(parser, args)
@@ -1401,7 +1445,7 @@ def main(argv=None):
     try:
         pdfengine.with_password_prompt(
             lambda given: extract_pdf(args.pdf, args.output, ignore_decoration=args.ignore_decoration,
-                                      ocr_pages=args.ocr_pages, password=given,
+                                      ocr_pages=args.ocr_pages, password=given, jobs=args.jobs,
                                       **picture_options(args)), password, args.pdf.name)
     except (ValueError, RuntimeError, pdfengine.FileDataError, pdfengine.EmptyFileError) as exc:
         if str(exc).startswith(('unknown decoration ID(s) for this PDF:', 'Invalid page or range')):
