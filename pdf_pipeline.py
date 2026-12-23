@@ -395,6 +395,47 @@ def held_text(page, text, scale, origin=(0, 0)):
     return structure.text_covered(page, scale, origin)
 
 
+def only_decoration(drawings, clusters, words, page_rect):
+    """Whether everything drawn on a page is furniture: margin marks, a line or two, a box behind text.
+
+    Anything else, or any doubt, keeps the diagram flag: slanted or upright lines, curves, empty shapes,
+    boxes side by side, or more lines than a heading and a footer need.
+    """
+    width, height = page_rect.width, page_rect.height
+    def in_margin(r):
+        return (r.y1 <= page_rect.y0 + height * .12 or r.y0 >= page_rect.y1 - height * .12
+                or r.x1 <= page_rect.x0 + width * .06 or r.x0 >= page_rect.x1 - width * .06)
+    rules, backdrops = 0, []
+    for drawing in drawings:
+        r = drawing['rect'] & page_rect
+        if in_margin(r):
+            continue
+        if r.height <= 2 and r.width > 20:
+            rules += 1
+        elif (drawing.get('color') is None and r.width >= width * .4
+              and any(r.x0 <= (w[0] + w[2]) / 2 <= r.x1 and r.y0 <= (w[1] + w[3]) / 2 <= r.y1 for w in words)):
+            backdrops.append(r)
+        else:
+            return False
+    side_by_side = any(min(a.y1, b.y1) > max(a.y0, b.y0) and (a.x1 <= b.x0 or b.x1 <= a.x0)
+                       for i, a in enumerate(backdrops) for b in backdrops[i + 1:])
+    return rules <= 2 and not side_by_side and all(in_margin(r) for r in clusters)
+
+
+def same_order(markdown, *readings):
+    """Whether the Markdown follows one of the page's own readings, give or take spacing and script tags."""
+    words = tokens(re.sub(r'</?su[bp]>', '', markdown))
+    for reading in readings:
+        other = tokens(reading)
+        if ''.join(other) == ''.join(words):
+            return True
+        matcher = SequenceMatcher(None, other, words)
+        edits = sum(max(i2 - i1, j2 - j1) for tag, i1, i2, j1, j2 in matcher.get_opcodes() if tag != 'equal')
+        if matcher.ratio() >= .995 or edits < 4:
+            return True
+    return False
+
+
 def layout_checks(page):
     """Find meaning carried by position or styling that plain extraction drops."""
     lines = [l for b in page.get_text('dict')['blocks'] if 'lines' in b for l in b['lines']]
@@ -795,12 +836,13 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=(), password=
                 dy = max(a.y0 - b.y1, b.y0 - a.y1, 0)
                 return dx <= 2 and dy <= 2
             # Connected small pieces may form a diagram; isolated bullet points usually don't.
-            small_cluster = any(adjacent(a, b) for i, a in enumerate(small_rects[:300])
-                                for b in small_rects[i + 1:300])
-            has_graphics = any(meaningful_drawing(d) for d in drawings) or small_cluster
+            clusters = [a for i, a in enumerate(small_rects[:300])
+                        if any(adjacent(a, b) for b in small_rects[i + 1:300])]
+            meaningful = [d for d in drawings if meaningful_drawing(d)]
+            has_graphics = bool(meaningful or clusters)
             if len(text.split()) < 20 and (not text.strip() or images or has_graphics):
                 reasons.append(coded('scan', 'little extractable text; possible scan or short visual page'))
-            if has_graphics:
+            if has_graphics and not only_decoration(meaningful, clusters, page.get_text('words'), page.rect):
                 reasons.append(coded('diagram', 'vector graphics may include charts, diagrams or tables'))
             table_found = False
             written_rows = 0  # table rows the page was rewritten with from its own checked tables
@@ -959,7 +1001,8 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=(), password=
                 edits = sum(max(i2 - i1, j2 - j1)
                             for tag, i1, i2, j1, j2 in matcher.get_opcodes()
                             if tag != 'equal')
-                order_disagreement = matcher.ratio() < .995 and edits >= 4
+                order_disagreement = (matcher.ratio() < .995 and edits >= 4
+                                      and not same_order(content, page.get_text(sort=True), page.get_text()))
                 if order_disagreement:
                     reasons.append(coded('order', 'Reading order differs between text extractors; verify important passages'))
             image_name = None
