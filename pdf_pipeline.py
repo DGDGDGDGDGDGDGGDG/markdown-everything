@@ -955,6 +955,15 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=(), password=
             if not (nonvisible_metadata or hiding_layers or rtl or vertical_native or tables or side_note) and structure.side_panels(page):
                 content, _ = structure.page_text(page, [])
                 reasons.append(coded('order', 'panels drawn side by side: each read whole, left to right; verify visually'))
+            if not (nonvisible_metadata or hiding_layers or rtl or vertical_native or side_note or columned) \
+                    and structure.side_headings(page):
+                tables = []  # a box of rules around a heading and its section is not a table
+                content, _ = structure.page_text(page, [])
+                reasons.append(coded('order', 'headings in the margin: each written before the text beside it; verify visually'))
+            if not (nonvisible_metadata or hiding_layers or rtl or vertical_native or tables or side_note or columned) \
+                    and structure.dated_columns(structure.page_words(page)) and not structure.side_panels(page):
+                content, _ = structure.page_text(page, [])
+                reasons.append(coded('order', 'dated entries in columns: each column read whole; verify visually'))
             if not (nonvisible_metadata or hiding_layers):
                 content = structure.tidy_tables(content, page, tables)
                 for step in (structure.wrapped_item_labels, structure.joined_run_ins):
