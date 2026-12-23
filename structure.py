@@ -3197,6 +3197,18 @@ LEADER_WORD = re.compile(r'[.\u2026\u00b7]{4,}')
 FIGURE_CELL = re.compile(r'[-+\u2013\u2212]?[\[(]?\d[\d,.]*[)\]]?')
 
 
+def whole_source_rows(content, blocks):
+    """Put back on one line each row of a monospaced block that a reading broke apart: a column of figures set far to
+    the right in program output is otherwise read as a line of its own."""
+    for row in (row for block in blocks for row in block.split('\n')):
+        parts = row.split()
+        if len(parts) < 2:
+            continue
+        broken = re.compile(r'(?m)^[ \t]*' + r'\s+'.join(map(re.escape, parts)) + r'[ \t]*$')
+        content = broken.sub(lambda m: ' '.join(parts) if '\n' in m.group() else m.group(), content, count=1)
+    return content
+
+
 def same_baseline_lines(lines, scripts_apart=False):
     """Join PDF lines that are one printed line: a style change (bold run, italic run) can start a new PDF line
     in the middle of a printed line, which reading by columns would then take for a column of its own.
