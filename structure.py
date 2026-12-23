@@ -3789,6 +3789,31 @@ def fold_fractions(words, bars, width):
     return words, folded
 
 
+def mend_inline_fractions(content, page):
+    """Where a page is kept as first read, write a fraction left flat in its line ("= 1 2 π") as top/bottom.
+
+    Only a place that reads exactly as the word before, the top, the bottom and the word after is changed, and only
+    when there is one such place."""
+    words = page_words(page)
+    folded, sides = fold_fractions(words, fraction_rules(page), page.rect.width)
+    if not sides:
+        return content
+    for word in folded:
+        parts = re.fullmatch(r'\(([^()\s]+)\)/\(([^()\s]+)\)', word[4])
+        if not parts:
+            continue
+        level = [w for w in folded if w is not word and abs((w[1] + w[3]) - (word[1] + word[3])) < .5 * (word[3] - word[1])]
+        before = max((w for w in level if w[0] < word[0]), key=lambda w: w[0], default=None)
+        after = min((w for w in level if w[0] > word[0]), key=lambda w: w[0], default=None)
+        if before is None or after is None:
+            continue
+        flat = [before[4], parts[1], parts[2], after[4]]
+        pattern = r'(?<!\S)' + re.escape(flat[0]) + ' +' + re.escape(flat[1]) + ' +' + re.escape(flat[2]) + ' *' + re.escape(flat[3])
+        if len(re.findall(pattern, content)) == 1:
+            content = re.sub(pattern, lambda _: f'{flat[0]} {word[4]} {flat[3]}', content)
+    return content
+
+
 def in_columns(page):
     """Whether the page's prose runs in two or three columns, where rebuilding it from positions is less sure."""
     return bool(any(column_joins(page)) or column_parts(page_words(page), page.rect.width) or set_in_three_columns(page))

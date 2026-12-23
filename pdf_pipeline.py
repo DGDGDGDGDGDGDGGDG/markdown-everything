@@ -1044,6 +1044,7 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=(), password=
                     reasons.append(coded('other', 'the two text readers disagree and neither is clearly better; compare the first reading with the page text and verify visually'))
                 content += side_note
             content = structure.repair_bar_codes(page, content)
+            content = textlayer.capital_case(content, page)
             if extraction_error:
                 reasons.append(coded('other', 'MarkItDown failed; used PDF text extractor'))
             missing = Counter(tokens(text)) - Counter(tokens(content))
@@ -1322,6 +1323,8 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=(), password=
                 content = structure.mark_in_place(content, positioned)
                 content += ('\n\n[Supplemental source text with superscripts and subscripts marked; lines may be incomplete, verify]\n'
                             + '\n'.join('- ' + line for line in positioned))
+            if sides and not rtl:
+                content = structure.mend_inline_fractions(content, page)
             if fractions:
                 content = structure.join_fractions(content, fractions)
                 content += ('\n\n[Stacked fractions on this page, as (top)/(bottom); verify]\n'
