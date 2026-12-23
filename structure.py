@@ -332,8 +332,12 @@ def drop_repeated_notes(content):
     said = bare_math(body)
     drop = set()
     for start, end in notes:
-        repeated = {i for i in range(start + 1, end) if ' ' + ' '.join(lines[i][2:].split()) + ' ' in body
-                    or said_already(lines[i][2:], said)}
+        repeated, seen = set(), set()
+        for i in range(start + 1, end):
+            line = ' '.join(lines[i][2:].split())
+            if line in seen or ' ' + line + ' ' in body or said_already(line, said):
+                repeated.add(i)
+            seen.add(line)
         drop |= repeated
         if len(repeated) == end - start - 1:
             drop.add(start)
