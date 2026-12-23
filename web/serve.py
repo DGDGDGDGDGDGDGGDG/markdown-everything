@@ -21,7 +21,7 @@ PAGE = ('index.html', 'style.css', 'app.js', 'worker.js')
 # tests/web_checks.py fails when one of these imports a module that is not accounted for.
 MODULES = ('convert.py', 'office.py', 'sheets.py', 'docx_reader.py', 'pptx_reader.py',
            'xlsx_reader.py', 'conversion_metadata.py',
-           'flagcodes.py', 'picture_text.py', 'positions.py')
+           'flagcodes.py', 'picture_text.py', 'positions.py', 'code_listing.py')
 CDN = 'https://cdn.jsdelivr.net'
 # The worker gets its rules from its own response, not from the page's <meta> tag.
 # It may fetch only this server and the Pyodide files, so it cannot send a file elsewhere.
