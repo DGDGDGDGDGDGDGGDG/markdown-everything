@@ -219,7 +219,7 @@ class Documents:
                     clip = pdfengine.Rect(whole.x0 + whole.width * a, whole.y0 + whole.height * b,
                                           whole.x0 + whole.width * (a + .52), whole.y0 + whole.height * (b + .52))
                 shown = clip or whole
-                zoom = min(3 if section else 2, (2000 if section else 1800) / max(shown.width, shown.height))
+                zoom = min(3 if section else 1.5, (2000 if section else 1800) / max(shown.width, shown.height))
                 target = document['out'] / f'view-{page}-{section or 0}.png'
                 sheet.get_pixmap(matrix=pdfengine.Matrix(zoom, zoom), clip=clip).save(str(target))
             where = f'Page {page} of {count}' + (f', section {section} of 4' if section else '')

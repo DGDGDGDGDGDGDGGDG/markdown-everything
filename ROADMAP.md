@@ -96,7 +96,7 @@ Measure deterministic/OCR runtime separately from VLM calls, reviewed image area
 
 ## MCP server for agents
 
-- **partial** `markdown-converter mcp` is in and tested on made-up files (see `status.md`). Tried in one command-line client. Remaining: compare answers and token use with the old way before claiming any saving, check time limits in other clients, and decide whether the standalone program should include it (it does not).
+- **partial** `markdown-converter mcp` is in and tested on made-up files (see `status.md`). Tried in one command-line client. Remaining: compare answers and token use with the old way before claiming any saving, check time limits in other clients, and decide whether the standalone program should include it (it does not). A first token estimate on one slide deck (see `status.md`) has the server slightly above the command.
 
 ## Standalone Windows program
 
