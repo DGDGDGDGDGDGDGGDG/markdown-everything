@@ -12,18 +12,24 @@ from pdf_pipeline import extract_pdf, same_order
 TEXT = 'An ordinary page of running prose with nothing that needs a second look at all.'
 
 
-def flags(draw):
+def convert(draw):
+    """The flag codes and the Markdown of a page of prose with an indented line."""
     with tempfile.TemporaryDirectory() as folder:
         source, output = Path(folder, 'page.pdf'), Path(folder, 'out')
         with pymupdf.open() as document:
             page = document.new_page()
             for line in range(6):
-                page.insert_text((72, 200 + line * 16), TEXT)
+                page.insert_text((110 if line == 3 else 72, 200 + line * 16), TEXT)
             draw(page)
             document.save(source)
         extract_pdf(source, output, jobs=1)
         report = json.loads((output / 'report.json').read_text(encoding='utf-8'))
-    return {item['code'] for item in report['pages'][0]['flag_details']}
+        markdown = next(p for p in output.glob('*.md') if 'alternative' not in p.name).read_text(encoding='utf-8')
+    return {item['code'] for item in report['pages'][0]['flag_details']}, markdown
+
+
+def flags(draw):
+    return convert(draw)[0]
 
 
 def main():
@@ -41,6 +47,11 @@ def main():
     }
     for name, draw in quiet.items():
         assert 'diagram' not in flags(draw), name
+    # a page excused from a flag is not written out a second time; an ordinary page still is
+    positions = '[Positions on the page]'
+    assert positions in convert(lambda p: None)[1]
+    for name, draw in quiet.items():
+        assert positions not in convert(draw)[1], name
     for name, draw in loud.items():
         assert 'diagram' in flags(draw), name
     words = 'alpha beta gamma delta epsilon zeta eta theta'

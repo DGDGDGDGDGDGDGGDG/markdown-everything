@@ -552,3 +552,5 @@ A new unseen set of 26 pages (lecture slides, lab sheets, textbook pages; facts 
 ## Plain pages flagged as diagrams (23 December 2026)
 
 A heading underline, a footer bar or a box behind the text no longer raises the diagram flag, and script tags or split words no longer count as a change of reading order. Slanted or upright lines, outlined shapes, boxes side by side and three or more rules still raise it. Check: `tests/quiet_flag_checks.py`. On a private sample of 484 pages, flagged pages went from 451 to 436; the newly unflagged pages were looked at and are plain text. Most pages are still flagged, mainly for formulas, tables, pictures and reading order together.
+
+Later the same day: a page excused this way is no longer written out a second time under its positions heading; ordinary pages keep that copy. ROADMAP reviewed: no item changes.
