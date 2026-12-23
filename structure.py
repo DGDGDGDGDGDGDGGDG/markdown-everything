@@ -2459,6 +2459,7 @@ def rule_tables(page, placed=None):
                 break
         else:
             runs.append([bar])
+    stacks = stacked_cells(page, found)
     result = []
     # A table with a printed line to a row, group names among them, is read first: its rows are whole lines.
     chars = None
@@ -2491,7 +2492,7 @@ def rule_tables(page, placed=None):
                 continue
             chars = math_chars(page) if chars is None else chars
             try:
-                tables = plain_rule_tables(run, found, median(w[3] - w[1] for w in inside), chars, drawings)
+                tables = plain_rule_tables(run, found, median(w[3] - w[1] for w in inside), chars, drawings, stacks)
             except Exception:  # an optional reader never costs the page
                 continue
             if run is opened and opened != ruled and not (len(tables) == 1 and tables[0]['bbox'][1] <= run[0][2]
@@ -2510,6 +2511,8 @@ def rule_tables(page, placed=None):
         region = pdfengine.Rect(left - 3, top, right + 3, bottom)
         if any(left - 3 <= x <= right + 3 and y0 < bottom and y1 > top for x, y0, y1 in uprights):
             continue  # ruled on the sides: a grid, which the other readers handle
+        if any(region.contains(pdfengine.Point((b[0] + b[1]) / 2, b[2])) for b, _, _ in stacks):
+            continue  # this reader would put the top and bottom of a stacked fraction on separate lines
         inside = [w for w in found if region.contains(centre(w)) and w[3] - w[1] > 2]
         if len(inside) < 8:
             continue
@@ -2648,7 +2651,35 @@ def grouped_labels(lines, rows, separators):
     return out
 
 
-def plain_rule_tables(rules, found, height, chars, drawings=()):
+def stacked_cells(page, found):
+    """Stacked fractions that may stand in table cells: (bar, their words, "(top)/(bottom)" or None if unsure).
+
+    A bar counts when words stand close above and below it, inside its width, other text is level with it and
+    it is hardly wider than they are: a rule under a column heading or above a total reaches further or stands further off.
+    """
+    result, chars, bars = [], None, drawn_bars(page)
+    for bar in bars:
+        left, right, y = bar
+        within = [w for w in found if w[0] >= left - 1 and w[2] <= right + 1]
+        # by the middle of each word, since word boxes are tight round the figures in some files and not in others
+        sides = [[w for w in within if 0 < y - (w[1] + w[3]) / 2 <= .95 * (w[3] - w[1])],
+                 [w for w in within if 0 < (w[1] + w[3]) / 2 - y <= .95 * (w[3] - w[1])]]
+        if not all(sides):
+            continue
+        both = sides[0] + sides[1]
+        size = max(w[3] - w[1] for w in both)
+        if right - left - max(max(w[2] for w in side) - min(w[0] for w in side) for side in sides) > .6 * size:
+            continue
+        # The rest of its row stands level with the bar; between two rows of a table nothing does.
+        if not any((w[2] < left or w[0] > right) and abs((w[1] + w[3]) / 2 - y) <= .25 * (w[3] - w[1]) for w in found):
+            continue
+        chars = fraction_chars(page) if chars is None else chars
+        box = pdfengine.Rect(left - 1.5, min(w[1] for w in both) - .5, right + 1.5, max(w[3] for w in both) + .5)
+        result.append((bar, both, cell_fraction(chars, bars, box)))
+    return result
+
+
+def plain_rule_tables(rules, found, height, chars, drawings=(), stacks=()):
     """Tables of figures set between horizontal rules, one printed line to a row.
 
     Rules of one width are taken in turn: a stretch between two of them belongs to a table when nearly
@@ -2658,6 +2689,16 @@ def plain_rule_tables(rules, found, height, chars, drawings=()):
     the other readers.
     """
     left, right = min(b[0] for b in rules), max(b[1] for b in rules)
+    # A stacked fraction is one word on the line of its bar, so its row stays one printed line.
+    within = [s for s in stacks if left - 3 <= s[0][0] and s[0][1] <= right + 3 and rules[0][2] < s[0][2] < rules[-1][2]]
+    if any(text is None for _, _, text in within):
+        return []  # no table is better than one with a fraction's parts in separate rows
+    other_parts, fraction_texts = {}, set()
+    for (x0, x1, y), parts, text in within:
+        key = parts[0][5:8]
+        found = [w for w in found if w not in parts] + [(x0, y - height / 2, x1, y + height / 2, text, *parts[0][5:])]
+        other_parts[key] = {w[5:8] for w in parts}
+        fraction_texts.add(text)
     bands = []
     for upper, lower in zip(rules, rules[1:]):
         inside = [w for w in found if left - 3 <= centre(w).x <= right + 3 and upper[2] < centre(w).y < lower[2]
@@ -2745,13 +2786,16 @@ def plain_rule_tables(rules, found, height, chars, drawings=()):
         # A column of nothing but bracketed figures, such as an error, belongs to the column before it.
         for i in range(len(spans) - 1, 1, -1):
             own = [row[i] for row in rows if row[i]]
-            if own and all(cell.startswith('(') for cell in own):
+            if own and all(cell.startswith('(') and cell not in fraction_texts for cell in own):
                 for row in rows + heads:
                     row[i - 1:i + 1] = [clean(' '.join(c for c in row[i - 1:i + 1] if c))]
         columns = len(rows[0]) if rows else 0
         data = [row for row in rows if any(row[1:])]
         figures = [cell for row in data for cell in row[1:] if cell]
-        if columns < 3 or len(data) < 2 or len(figures) < .7 * len(data) * (columns - 1):
+        written = sum(cell in fraction_texts for row in data for cell in row[1:])
+        # one row is enough when it is a full row under the heading and holds stacked fractions
+        single = len(rows) == 1 and written and all(rows[0])
+        if columns < 3 or (len(data) < 2 and not single) or len(figures) < .7 * len(data) * (columns - 1):
             continue
         # groups of rows parted by faint rules, each named once: the name is written on each of its rows
         separators = faint_rules(drawings, left, right, group[0][1], group[-1][1])
@@ -2770,7 +2814,8 @@ def plain_rule_tables(rules, found, height, chars, drawings=()):
         rows = filled_down(rows)
         result.append({'header': header, 'rows': rows,
                        'bbox': [left - 3, group[0][0], right + 3, group[-1][1]],
-                       'words': {w[5:8] for w in inside}, 'covered': False, 'fractions': 0, 'rule': True, 'plain': True})
+                       'words': {key for w in inside for key in other_parts.get(w[5:8], {w[5:8]})},
+                       'covered': False, 'fractions': written, 'rule': True, 'plain': True})
     return result
 
 
