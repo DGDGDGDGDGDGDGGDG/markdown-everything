@@ -22,7 +22,7 @@ CHECKS = (
     'glyph_ink_checks.py', 'script_fraction_checks.py', 'side_column_checks.py', 'layout_fault_checks.py',
     'line_prefix_checks.py', 'review_fix_3_checks.py', 'set10_fix_checks.py', 'set11_fix_checks.py', 'set58_review_checks.py', 'repeat_note_checks.py', 'loose_glyph_checks.py', 'heading_section_checks.py', 'stable_grouping_checks.py', 'open_rule_table_checks.py', 'set12_fix_checks.py', 'set12_review_checks.py', 'line_position_checks.py', 'column_parts_checks.py', 'set14_fix_checks.py', 'stepped_rule_table_checks.py',
     'statistics_table_checks.py', 'contents_and_sign_checks.py', 'boxed_and_listed_table_checks.py', 'budget_columns_checks.py', 'quiet_flag_checks.py', 'code_listing_checks.py',
-    'capital_and_cell_fraction_checks.py',
+    'capital_and_cell_fraction_checks.py', 'page_order_checks.py',
     'parallel_checks.py',
 )
 
