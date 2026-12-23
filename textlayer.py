@@ -159,6 +159,12 @@ def composed(text, fixes):
 def fix_text(text):
     """Private-use symbol codes and mojibake in a string, repaired where a table says what they are."""
     text = without_leaders(text)
+    # A triangle bullet of Wingdings 3 shares its code with the Symbol font's closing brace; alone at the start of a
+    # line, with no opening brace anywhere, it is the bullet.
+    if '\uf07d' in text and '\uf07b' not in text:
+        text = re.sub(r'(?m)^([ \t]*)\uf07d(?=[ \t]+\S)', '\\1•', text)
+    # Word's maths font often gives its root sign the code of a Sinhala letter: with no Sinhala beside it, it is the root.
+    text = re.sub('\u0da5(?![\u0d80-\u0dff])', '√', text) if not re.search('[\u0d80-\u0da4\u0da6-\u0dff]', text) else text
     if PRIVATE.search(text):
         text = PRIVATE.sub(lambda m: symbol_char(ord(m.group())) or m.group(), text)
     if MOJIBAKE.search(text):

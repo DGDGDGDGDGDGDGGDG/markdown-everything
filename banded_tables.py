@@ -662,6 +662,47 @@ def label_tables(page, placed, flat):
     return found
 
 
+def page_number_lists(page, placed):
+    """A contents list with no dotted leaders: entries on the left and their page numbers in one column on the right.
+    Read column by column the numbers come loose from their entries, so it is kept as a two-column table. The numbers
+    must end at one edge and never decrease, which the figures of an ordinary table rarely do."""
+    words = [w for w, _ in placed if w[4].strip()]
+    if len({w[5:8] for w in words}) != len(words):
+        return []
+    roman = re.compile(r'[ivxl]{1,6}')
+    blocks, current = [], []
+    for line in structure.line_groups(words, 2.5):
+        items = sorted(line['items'], key=lambda w: w[0])
+        last = items[-1]
+        height = last[3] - last[1]
+        entry = None
+        if len(items) > 1 and (re.fullmatch(r'\d{1,4}', last[4]) or roman.fullmatch(last[4])) \
+                and last[0] - items[-2][2] >= 2 * height and any(c.isalpha() for w in items[:-1] for c in w[4]) \
+                and not any(set(w[4]) <= set('.\u2026\u00b7') for w in items):
+            entry = {'items': items, 'y': line['y'], 'height': height, 'right': last[2],
+                     'page': int(last[4]) if last[4].isdigit() else None}
+        if current and (not entry or abs(entry['right'] - current[-1]['right']) > 4
+                        or entry['y'] - current[-1]['y'] > 4 * height):
+            blocks.append(current)
+            current = []
+        if entry:
+            current.append(entry)
+    blocks.append(current)
+    found = []
+    for block in blocks:
+        numbers = [e['page'] for e in block if e['page'] is not None]
+        if len(block) < 8 or len(numbers) < 6 or numbers != sorted(numbers) or len(set(numbers)) < 4:
+            continue
+        rows = [[' '.join(w[4] for w in e['items'][:-1]), e['items'][-1][4]] for e in block]
+        everything = [w for e in block for w in e['items']]
+        found.append({'header': rows[0], 'rows': rows[1:],
+                      'bbox': [min(w[0] for w in everything) - 3, min(w[1] for w in everything) - 1,
+                               max(w[2] for w in everything) + 3, max(w[3] for w in everything) + 1],
+                      'words': {w[5:8] for w in everything}, 'covered': False, 'fractions': 0, 'rule': True,
+                      'leaders': True})
+    return found
+
+
 def banded_tables(page, placed, drawings):
     upright, flat, fills = pieces(page, drawings)
     area = abs(page.rect)
@@ -675,6 +716,7 @@ def banded_tables(page, placed, drawings):
               if not any(pdfengine.Rect(r['bbox']).intersects(pdfengine.Rect(t['bbox'])) for r in ruled)]
     extra = []
     for reader, arguments in ((zebra_tables, (page, placed, fills, drawings)), (leader_tables, (page, placed)),
+                              (page_number_lists, (page, placed)),
                               (loose_tables, (page, placed, drawings)), (label_tables, (page, placed, flat))):
         try:
             extra += reader(*arguments)

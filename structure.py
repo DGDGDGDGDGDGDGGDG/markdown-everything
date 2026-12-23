@@ -1229,8 +1229,10 @@ def agreed_fractions(page, found, checked=None):
     for top, bottom in strict_fractions(page, checked):
         tail = squash(top) + squash(bottom)
         label = ''
+        # the label comes from the same fraction: both parts, not just the last characters, must agree
+        whole = lambda text: re.sub(r'\s|</?su[pb]>', '', unescape(text))
         for fraction in pool:
-            if squash(fraction).endswith(tail):
+            if squash(fraction).endswith(tail) and whole(fraction).endswith(whole(f'({top})/({bottom})')):
                 pool.remove(fraction)  # each generous fraction labels one strict fraction
                 match = re.fullmatch(r'(?:(.*) )?\(.*\)/\(.*\)', fraction)
                 head = (match.group(1) or '') if match else ''
