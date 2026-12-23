@@ -127,6 +127,12 @@ class Engine:
             return None, None
         return [[box.tolist(), text, float(score)] for box, text, score in zip(result.boxes, result.txts, result.scores)], None
 
+    def line(self, picture):
+        """(text, score) of a picture of one line of text, read without looking for text in it first."""
+        result = self.engine(bounded_picture(picture), use_det=False, use_cls=False)
+        texts = getattr(result, 'txts', None)
+        return (texts[0], float(result.scores[0])) if texts else ('', 0.0)
+
     def load(self, source):
         from rapidocr.utils.load_image import LoadImage
         return LoadImage()(source)

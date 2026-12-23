@@ -574,6 +574,9 @@ class FlipCounting:
             self.engine.flipped = None
         return self.engine(*args, **kwargs)
 
+    def line(self, picture):
+        return self.engine.line(picture)
+
 
 # A scan with a hidden text layer is not cleaned (see ocr_prepare), but the review picture (108 dots per inch) is
 # too coarse for small or faded print, so it is read from a sharper one. A very large page is held to 3000 px on
@@ -1233,18 +1236,22 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=(), password=
                             regions.append({'image': region.name, 'bbox': list(bounds)})
                             result, _ = get_ocr()(str(region))
                             zoom = 2
-                            if code_listing.listing(result):  # small code reads much better from a larger picture
+                            code, numbered = code_listing.code_lines(get_ocr(), result, str(region))
+                            if code:  # small code reads much better from a larger picture
                                 page.get_pixmap(matrix=pdfengine.Matrix(3, 3), clip=bounds, alpha=False).save(str(region))
                                 closer, _ = get_ocr()(str(region))
-                                if code_listing.listing(closer):
-                                    result, zoom = closer, 3
+                                closer_code, closer_numbered = code_listing.code_lines(get_ocr(), closer, str(region))
+                                if closer_code:
+                                    result, zoom, code, numbered = closer, 3, closer_code, closer_numbered
                             result = [item for item in result or [] if not code_listing.noise(item[1], float(item[2]))]
+                            if code_listing.stray(result):
+                                result = []
                             note_ocr(result, zoom, (bounds.x0, bounds.y0))
-                            code = code_listing.listing(result)
                             if code:
+                                kind = ('Code listing read by OCR from image region %d, one line per numbered line' if numbered else
+                                        'Code or terminal screenshot read by OCR from image region %d, line by line') % image_index
                                 pictured_text.append(picture_text.entry('ocr', [item[1] for item in result], bounds))
-                                content += (f'\n\n[Code listing read by OCR from image region {image_index}, one line per numbered line; '
-                                            'verify against page]\n```\n' + '\n'.join(code) + '\n```')
+                                content += f'\n\n[{kind}; verify against page]\n```\n' + '\n'.join(code) + '\n```'
                                 continue
                             if result:
                                 pictured_text.append(picture_text.entry('ocr', [item[1] for item in result], bounds))

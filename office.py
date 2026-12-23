@@ -109,9 +109,22 @@ def ocr_words(data, name):
             from ocr_guard import load_engine
             _engine = load_engine()
         result, _ = _engine(data)
-        return ' / '.join(item[1] for item in (result or []))
+        import code_listing
+        code = code_in(result, data)
+        if code:  # a screenshot of code keeps its lines and indentation, set under the picture's name
+            return '\n'.join(['', '  ```', *('  ' + line for line in code), '  ```'])
+        return '' if code_listing.stray(result) else ' / '.join(item[1] for item in (result or []))
     except Exception:
         return ''
+
+
+def code_in(result, data):
+    """The lines of a picture of code or a terminal, else []."""
+    import code_listing
+    try:
+        return code_listing.code_lines(_engine, result, io.BytesIO(data))[0]
+    except Exception:  # the plain reading still stands
+        return []
 
 
 def unread_note(name):
@@ -586,9 +599,11 @@ def slide_records(source, out, flags):
                         try:
                             result = _engine(data)[0]
                             ocr += structure.ocr_entries(result)
-                            if result:
-                                pictured.append(picture_text.entry('ocr', [item[1] for item in result],
-                                                                   found_boxes.get(rel.target)))
+                            import code_listing
+                            if result and not code_listing.stray(result):
+                                code = code_in(result, data)
+                                pictured.append(picture_text.entry('ocr', ['```', *code, '```'] if code else
+                                                                   [item[1] for item in result], found_boxes.get(rel.target)))
                         except Exception:
                             unread = True
                     else:

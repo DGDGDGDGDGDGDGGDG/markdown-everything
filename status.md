@@ -2,6 +2,10 @@
 
 Updated: 22 December 2026, ruled and labelled tables, accent signs, twelfth set.
 
+## Code screenshots and photos inside pages (23 December 2026)
+
+With OCR installed, a screenshot of code or a terminal that numbers no lines is now written as a code block, line by line, with its indentation and blank lines; closing brackets and list dashes the OCR passed over are read from the picture. It is recognised by fixed-width type and the look of code, so prose, forms and tables in pictures stay as they were. A lone "0" or "O" read off a photo is dropped. On made-up pages, code lines written exactly went from 8 to 48 of 51 on a second set of six snippets (35 when first run unseen, 48 after fixing what it missed), and from 23 to 53 of 57 on the first. These are synthetic, clean screenshots; photographed or blurred code was not measured.
+
 ## Fractions in a line, side-by-side panels, italic formula letters (23 December 2026)
 
 Found on constructed pages, fixed by rules. (1) A stacked fraction inside a printed line is written there as (top)/(bottom); before, its top and bottom landed above and below the sentence and could reorder a worked example. A page in two or three columns is not rebuilt for this. Notes under the page that only repeat such a fraction are left out. (2) Tall frames drawn side by side, such as wireframe screens, are read one at a time, with a label between two frames named after both. (3) Mathematical italic letters are written as plain letters (on one formula-heavy test page, 10% to 18% fewer tokens with two public tokenizers); bold, script and double-struck letters stay. (4) A figure already read by OCR is not read and written a second time (not run with a real OCR engine), and a Word picture without a description says so instead of linking with no text. OCR off, sets before -> after: set 4 490 -> 492/560, set 16 231 -> 232/250, set 19 212 -> 214/254, set 20 244 -> 245/258, eq-dev 95 -> 97/102, eq-fresh 73 -> 75/102; the other sets are unchanged. ROADMAP reviewed.

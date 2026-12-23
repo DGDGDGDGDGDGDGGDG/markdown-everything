@@ -1,9 +1,11 @@
-"""A screenshot of numbered source code, read by OCR, put back together line by line."""
+"""Screenshots of source code and terminals, read by OCR, put back together line by line."""
 import re
 from statistics import median
 
 LINES = 5  # the fewest numbered lines that make a listing
 MARKS = set('<>{}()[];=#:"\'')
+# what a line of code or a terminal shows and a line of prose or a chart label seldom does
+SIGNS = re.compile(r'[{}\[\]=<>;]|\w\(|[A-Za-z]_[A-Za-z]|^(\$ |>>> |#!?[ /]|//|(def|class|import|return)\b)|[:{]$|"\s*:|\$["\w{]')
 
 
 def noise(text, score):
@@ -12,12 +14,32 @@ def noise(text, score):
     return 2 <= len(word) <= 3 and word.isalpha() and len(set(word)) == 1 and score < .9
 
 
-def listing(ocr_result):
-    """The code lines of a picture whose left gutter numbers its lines; [] when it is anything else."""
+def _boxed(ocr_result):
+    """(left, top, right, bottom, text) of each box the OCR read."""
     boxes = []
     for points, text, _ in ocr_result or []:
         xs, ys = [p[0] for p in points], [p[1] for p in points]
         boxes.append((min(xs), min(ys), max(xs), max(ys), text.strip()))
+    return boxes
+
+
+def _closed(lines):
+    """A lone "{" where the block opened at that depth is still open is a "}" read the wrong way round."""
+    opened = []  # indents of the lines that opened a block
+    for at, line in enumerate(lines):
+        indent, text = len(line) - len(line.lstrip()), line.strip()
+        if text == '{' and indent in opened:
+            lines[at], text = line.replace('{', '}'), '}'
+        if text.startswith('}') and opened:
+            opened.pop()
+        if text.endswith('{'):
+            opened.append(indent)
+    return lines
+
+
+def listing(ocr_result):
+    """The code lines of a picture whose left gutter numbers its lines; [] when it is anything else."""
+    boxes = _boxed(ocr_result)
     numbers = [b for b in boxes if re.fullmatch(r'\d{1,4}', b[4])]
     if len(numbers) < LINES:
         return []
@@ -51,4 +73,109 @@ def listing(ocr_result):
         for box in sorted(rows.get(number, [])):
             line += ' ' * max(round((box[0] - left) / width) - len(line), 1 if line else 0) + box[4]
         lines.append(line)
-    return lines
+    return _closed(lines)
+
+
+def screenshot(ocr_result, ink=None, read=None):
+    """The lines of a picture of code or a terminal that numbers no lines, indentation kept; [] for anything else.
+
+    It must be set in a fixed-width type (boxes as wide as their letters are many) and read like code.
+    ink(left, top, right, bottom) is the (left, top, right, bottom) of what is drawn in that part of the picture, or
+    None; read(box) is (text, score) of one line read without looking for it first. With them a line the OCR passed
+    over, mostly a closing bracket on its own, and a list dash in front of a line are read too."""
+    boxes = _boxed(ocr_result)
+    rows = []
+    for box in sorted(boxes, key=lambda b: b[1] + b[3]):
+        middle = (box[1] + box[3]) / 2
+        if rows and middle - rows[-1][0] <= .5 * (box[3] - box[1]):
+            rows[-1][1].append(box)
+        else:
+            rows.append((middle, [box]))
+    widths = [(b[2] - b[0]) / len(b[4]) for b in boxes if len(b[4]) >= 8]
+    if len(rows) < 4 or len(widths) < 3:
+        return []
+    cell = median(widths)
+    if sum(abs(w - cell) <= .12 * cell for w in widths) < .8 * len(widths):
+        return []
+    if sum(any(SIGNS.search(b[4]) for b in row) for _, row in rows) < .4 * len(rows):
+        return []
+    steps = [b[0] - a[0] for a, b in zip(rows, rows[1:])]
+    pitch = median(s for s in steps if s <= 1.5 * min(steps))
+    left = min(b[0] for b in boxes)
+    right = max(b[2] for b in boxes)
+
+    def band(middle, start, end):
+        return ink(start, middle - .45 * pitch, end, middle + .45 * pitch) if ink else None
+
+    # how far inside its box the first letter of a line starts
+    edges = [band(m, b[0], b[2]) for m, row in rows for b in row if b[0] - left < .5 * cell]
+    inset = median([e[0] - left for e in edges if e] or [0])
+
+    def passed_over(middle):
+        drawn = band(middle, left, right)
+        if not drawn or drawn[3] - drawn[1] < .3 * pitch or not read:
+            return ''
+        text, score = read(drawn)
+        return ' ' * max(round((drawn[0] - left - inset) / cell), 0) + text.strip() if text.strip() and score >= .8 else ''
+
+    lines, previous = [], None
+    for middle, row in rows:
+        if previous is not None:
+            for slot in range(1, min(round((middle - previous) / pitch), 4)):
+                lines.append(passed_over(previous + slot * (middle - previous) / round((middle - previous) / pitch)))
+        line, end = '', None
+        for box in sorted(row):
+            text = box[4].replace('\u2161', '"')  # three quote marks read as Roman numerals
+            text = re.sub(r'\b[A-Z]+o[A-Z]+\b', lambda word: word[0].upper(), text)  # "FRoM": a capital O read small
+            gap = max(round((box[0] - left) / cell) - len(line), 0 if end is not None and box[0] - end < .5 * cell else 1) \
+                if line else max(round((box[0] - left) / cell), 0)
+            line, end = line + ' ' * gap + text, box[2]
+        first = min(row)
+        dash = band(middle, left, first[0] - .2 * cell) if first[0] - left > 1.5 * cell else None
+        if dash and .3 * cell <= dash[2] - dash[0] <= 1.3 * cell and dash[3] - dash[1] <= .35 * cell:
+            at = max(round((dash[0] - left - inset) / cell), 0)
+            line = ' ' * at + '- ' + line.lstrip()
+        lines.append(line)
+        previous = middle
+    for slot in (1, 2, 3):  # closing brackets under the last line read
+        below = passed_over(previous + pitch)
+        if not below:
+            break
+        lines.append(below)
+        previous += pitch
+    return _closed(lines)
+
+
+def code_lines(engine, result, picture):
+    """(lines, numbered) of a picture of code: its numbered listing, else its screenshot; ([], False) for neither."""
+    lines = listing(result)
+    if lines:
+        return lines, True
+    if not screenshot(result):  # judged on the words first: most pictures are not code
+        return [], False
+    import numpy
+    from PIL import Image
+    with Image.open(picture) as image:
+        pixels = numpy.asarray(image.convert('RGB'))
+    grey = pixels.mean(axis=2)
+
+    def ink(left, top, right, bottom):
+        left, top = max(int(left), 0), max(int(top), 0)
+        part = grey[top:max(int(bottom), top), left:max(int(right), left)]
+        if not part.size:
+            return None
+        marks = abs(part - numpy.median(part)) > 60
+        ys, xs = numpy.nonzero(marks)
+        return (left + xs.min(), top + ys.min(), left + xs.max() + 1, top + ys.max() + 1) if len(xs) >= 6 else None
+
+    def read(box):
+        pad = 8
+        part = pixels[max(box[1] - pad, 0):box[3] + pad, max(box[0] - pad, 0):box[2] + pad]
+        return engine.line(part)
+
+    return screenshot(result, ink, read), False
+
+
+def stray(result):
+    """A picture where all that was read is a lone character or two ("0" off a ring, "O" off a coin) holds no words."""
+    return bool(result) and len(result) <= 2 and all(len(item[1].strip()) <= 1 for item in result)
