@@ -76,7 +76,7 @@ def normalise(s, keep_sub=True, keep_sup=True, strict=False, names=False):
     # (1)/(√d_k) and 1/√d_k are one fraction: brackets round a side that is a single term carry no meaning, unless they
     # belong to a call (f(x)/y), are raised ((a/b)^2) or multiplied ((1/2)x), which would change the formula
     term = r"[\w√_^']+"
-    s = re.sub(r'(?<![\w)\]])\((' + term + r')\)(?=/)', r'\1', s)
+    s = re.sub(r'(?<![\w)\]}])\((' + term + r')\)(?=/)', r'\1', s)  # p_{data}(x) is a call too: its brace ends a name
     # a numerator that is a product of single-level brackets and terms (p_g(X)(1-D)(1-G)) needs no brackets of its own
     atoms = r"(?:[^()+\-−–—‐‑±∓≤≥≠,/=<>_^{}]|[_^]\{[^{}]*\}|[_^]\w)*"
     product = atoms + r"(?:\([^()]*\)" + atoms + r")+"
