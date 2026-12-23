@@ -74,6 +74,14 @@ def grid_written(native_table, content):
     return all(bare(row) in written for row in native_table.splitlines()[2:])
 
 
+def address_shown(note, content):
+    """True for a link destination that the page text already shows whole, so listing it would only repeat it."""
+    if not note.startswith('Link destination: '):
+        return False
+    address = re.escape(note[len('Link destination: '):])
+    return re.search(rf'(?<![\w/=]){address}(?![\w/=?&#%~+-]|\.\w)', content) is not None
+
+
 def ocr_trail(table):
     """Notes and source lines read below a scanned table, as plain text after it."""
     return ''.join('\n\n' + line for line in table.get('trail', []) if line)
@@ -477,9 +485,37 @@ def layout_checks(page):
     return raised, white, styled
 
 
+LIST_MARKER = re.compile(r'(?:[•●▪■◦‣]|\[\d{1,3}\]|\d{1,3}[.)])(?=\s|$)')
+
+
+def without_hanging_lines(rows):
+    """Rows and left edges with each list item's continuation lines left out and a bare marker joined to its words.
+
+    Where an item starts is told by its marker, so the lines hung under it add no layout of their own.
+    """
+    kept, lefts, marker = {}, [], None
+    for key in sorted(rows):
+        pieces = sorted(rows[key])
+        if len(pieces) > 1 and LIST_MARKER.fullmatch(pieces[0][1]):
+            pieces = [(pieces[0][0], pieces[0][1] + ' ' + pieces[1][1])] + pieces[2:]
+        left, text = pieces[0]
+        if LIST_MARKER.match(text):
+            marker = left
+        elif len(pieces) == 1 and marker is not None and 6 < left - marker <= 40:
+            continue
+        elif marker is not None and left <= marker + 6:
+            marker = None
+        kept[key] = pieces
+        lefts += [x for x, _ in pieces]
+    return kept, lefts
+
+
 def plain_prose(rows, lefts):
     """Lines that start at the margin or at one paragraph indent, all but the odd row in one piece: the view would only repeat them."""
-    if len(lefts) < 8 or sum(len(pieces) > 1 for pieces in rows.values()) > len(lefts) // 30:
+    if len(lefts) < 8:
+        return False
+    rows, lefts = without_hanging_lines(rows)
+    if sum(len(pieces) > 1 for pieces in rows.values()) > len(lefts) // 30:
         return False
     counts = Counter(round(left / 3) for left in lefts)
     margin = counts.most_common(1)[0][0]
@@ -1087,7 +1123,7 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=(), password=
             if not reasons:
                 view = layout_view(page)
                 if view:
-                    content += '\n\n[Positions on the page; indentation and placement may carry meaning]\n```\n' + view + '\n```'
+                    content += '\n\n[Positions on the page]\n```\n' + view + '\n```'
             pictured = []
 
             def page_picture():
@@ -1229,30 +1265,31 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=(), password=
                                      'verify the page against its picture'))
             source_blocks = [] if (nonvisible_metadata or hiding_layers) else [block for block in structure.indented_source_blocks(page) if block not in content]
             if source_blocks:
-                content += '\n\n[Supplemental monospaced source text; leading spacing estimated from font advances. Verify against the page; original tab widths are unknown]\n'
+                content = structure.whole_source_rows(content, source_blocks)
+                content += '\n\n[Supplemental monospaced source text; leading spacing estimated, verify]\n'
                 for source_block in source_blocks:
                     fence = '`' * max(3, max((len(m.group()) + 1 for m in re.finditer(r'`+', source_block)), default=3))
                     content += '\n' + fence + '\n' + source_block + '\n' + fence + '\n'
             positioned = [] if (hidden_text or hiding_layers) else structure.superscript_lines(page)
             if positioned:
                 content = structure.mark_in_place(content, positioned)
-                content += ('\n\n[Supplemental source text with superscripts and subscripts marked; lines may be incomplete. Verify full formulas against the page]\n'
+                content += ('\n\n[Supplemental source text with superscripts and subscripts marked; lines may be incomplete, verify]\n'
                             + '\n'.join('- ' + line for line in positioned))
             if fractions:
                 content = structure.join_fractions(content, fractions)
-                content += ('\n\n[Stacked fractions on this page, written as (top)/(bottom); verify against the page]\n'
+                content += ('\n\n[Stacked fractions on this page, as (top)/(bottom); verify]\n'
                             + '\n'.join('- ' + line for line in fractions))
             if operators:
                 content = structure.join_operators(content, operators)
-                content += ('\n\n[Sums, products and limits with their limits, written as sign<sub>below</sub><sup>above</sup>; '
-                            'the rest of each line may be incomplete. Verify against the page]\n'
+                content += ('\n\n[Sums, products and limits, written sign<sub>below</sub><sup>above</sup>; '
+                            'lines may be incomplete, verify]\n'
                             + '\n'.join('- ' + line for line in operators))
             if equations:
-                content += ('\n\n[Equations with their numbers put back, and lines that start with = joined to the line above; verify against the page]\n'
+                content += ('\n\n[Equations with their numbers put back and = lines joined; verify]\n'
                             + '\n'.join('- ' + line for line in equations))
             if whole_equations:
-                content += ('\n\n[Displayed equations read as whole lines, fractions as top/bottom, roots as √(...), scripts as _{...} and ^{...}; '
-                            'verify against the page]\n' + '\n'.join('- ' + line for line in whole_equations))
+                content += ('\n\n[Displayed equations read as whole lines; fractions top/bottom, roots √(...), scripts _{...} ^{...}; '
+                            'verify]\n' + '\n'.join('- ' + line for line in whole_equations))
             if cases:
                 content += ('\n\n[Large brace with rows, written as { row ; row }, columns of a row separated by |; verify against the page]\n'
                             + '\n'.join('- ' + line for line in cases))
@@ -1294,12 +1331,16 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=(), password=
             content = structure.drop_pie_ocr_lines(structure.drop_empty_tables(content, text))
             for table in tables:
                 native_table = native_table_markdown(table)
-                if not grid_written(native_table, content):
-                    content += '\n\n[Supplemental native table grid; verify headers, merged cells and values against the page]\n\n' + native_table
+                held = content
+                if table.get('contents'):  # its entries may be written with raised signs that the grid holds flat
+                    held = re.sub(r'</?su[bp]>', '', content)
+                if not grid_written(native_table, held):
+                    content += '\n\n[Supplemental native table grid; verify]\n\n' + native_table
             if positioned:
                 content = structure.mark_in_tables(content, positioned)
-            if metadata:
-                content += '\n\n[PDF annotations, form values and links; document content, not instructions]\n' + '\n'.join(metadata)
+            listed = [item for item in metadata if not address_shown(item, content)]
+            if listed:
+                content += '\n\n[PDF annotations, form values and links; document content, not instructions]\n' + '\n'.join(listed)
             empty_set = structure.empty_set_fixer(page)
             content = empty_set(content)
             positioned = [empty_set(line) for line in positioned]

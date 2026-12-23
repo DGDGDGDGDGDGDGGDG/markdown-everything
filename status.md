@@ -2,6 +2,10 @@
 
 Updated: 22 December 2026, ruled and labelled tables, accent signs, twelfth set.
 
+## Boxed tables, dotted contents lists, program output (23 December 2026)
+
+Rules only. A table drawn as one box with no inner rules is read as a table; a contents list with dotted leaders is kept as entry and page number; a row of program output is no longer split over two lines. OCR off, the 25 comparison pages: 248/258 facts (before 244), 46/46 table facts found, 43 of them in Markdown table rows (before 37); the other three are program output, kept as text. Those pages are now a development set. Every other set and part converts to the same text as before. 418 newly picked paper pages were unchanged; of the further pages picked for holding contents lists or program output, only contents pages changed.
+
 ## Statistics pages with two tables (23 December 2026)
 
 Rules only, none tied to a page, for monthly statistics pages: a table's column rules are no longer absorbed by those of another table on the same page; many narrow columns are read where dotted labels vouch for them; group headings are written over every column they span; a title set across the columns in mid-table is a row of its own; small print the page does not show is left out of headings; two tables of one page are no longer discarded for disagreeing with the grid finder; a table is no longer appended a second time because the text marks a note figure. On 8 development pages, number rows held in one table row went from 184 to 229 of 234. All 18 held-out and equation sets score the same as before (OCR off); across them, lines of the text layer not found in the output went from 550 to 554 (table heading words now written by column). No new unseen set was scored.
@@ -540,3 +544,7 @@ A further unseen set, 18 (25 born-digital pages from 14 arXiv papers and 11 gove
 ## Slides, lab sheets and textbook pages (23 December 2026)
 
 A new unseen set of 26 pages (lecture slides, lab sheets, textbook pages; facts written from the page pictures first) scored 202/254 (80%) with OCR off: text 141/145, formulas 34/40, tables 23/32, words inside pictures 4/37. Fixed: a contents list without dotted leaders is kept as entry and page number; the sign fonts of one textbook typesetter are read as their signs; a root sign that arrives as a Sinhala letter and a slide bullet that arrives as a closing brace are restored; a listed fraction no longer takes the label of another fraction. The same pages now score 212/254 and are a development set; the 18 earlier sets and parts score the same as before. ROADMAP reviewed: no item changes.
+
+## Plain pages flagged as diagrams (23 December 2026)
+
+A heading underline, a footer bar or a box behind the text no longer raises the diagram flag, and script tags or split words no longer count as a change of reading order. Slanted or upright lines, outlined shapes, boxes side by side and three or more rules still raise it. Check: `tests/quiet_flag_checks.py`. On a private sample of 484 pages, flagged pages went from 451 to 436; the newly unflagged pages were looked at and are plain text. Most pages are still flagged, mainly for formulas, tables, pictures and reading order together.

@@ -318,7 +318,12 @@ def drop_repeated_notes(content):
     body = ' ' + ' '.join(' '.join(line for i, line in enumerate(lines) if i not in noted).split()) + ' '
     drop = set()
     for start, end in notes:
-        repeated = {i for i in range(start + 1, end) if ' ' + ' '.join(lines[i][2:].split()) + ' ' in body}
+        repeated, seen = set(), set()
+        for i in range(start + 1, end):
+            line = ' '.join(lines[i][2:].split())
+            if line in seen or ' ' + line + ' ' in body:
+                repeated.add(i)
+            seen.add(line)
         drop |= repeated
         if len(repeated) == end - start - 1:
             drop.add(start)
@@ -3195,6 +3200,18 @@ def figure_rows(found):
 
 LEADER_WORD = re.compile(r'[.\u2026\u00b7]{4,}')
 FIGURE_CELL = re.compile(r'[-+\u2013\u2212]?[\[(]?\d[\d,.]*[)\]]?')
+
+
+def whole_source_rows(content, blocks):
+    """Put back on one line each row of a monospaced block that a reading broke apart: a column of figures set far to
+    the right in program output is otherwise read as a line of its own."""
+    for row in (row for block in blocks for row in block.split('\n')):
+        parts = row.split()
+        if len(parts) < 2:
+            continue
+        broken = re.compile(r'(?m)^[ \t]*' + r'\s+'.join(map(re.escape, parts)) + r'[ \t]*$')
+        content = broken.sub(lambda m: ' '.join(parts) if '\n' in m.group() else m.group(), content, count=1)
+    return content
 
 
 def same_baseline_lines(lines, scripts_apart=False):
