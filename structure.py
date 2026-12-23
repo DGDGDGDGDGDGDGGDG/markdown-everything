@@ -550,6 +550,10 @@ def superscript_lines(page):
                          and base and re.search(r'[\w)\]]$', base['text']))
             tag = ('sup' if rise >= .15 and (split or span['flags'] & pdfengine.TEXT_FONT_SUPERSCRIPT)
                    else 'sub' if rise <= -.12 else None)
+            if small and base['font'].upper().startswith('CMEX') and base['text'].strip()[-1:] in ('∑', '∏', '∫'):
+                # TeX's large operators hang below their own baseline, so a limit beside one is placed by its distance
+                # from that baseline: the upper limit stands just under it, the lower one about a whole size under it
+                tag = 'sup' if span['origin'][1] - base['origin'][1] < .65 * base['size'] else 'sub'
             if tag != shift:
                 pieces.append((f'</{shift}>' if shift else '') + (f'<{tag}>' if tag else ''))
             shift = tag
@@ -2062,12 +2066,21 @@ def reading_order(boxes):
             end = max(end, stop)
         return found
 
+    def shared_rows(group, cuts):
+        """Whether anything stands beside anything across the gutters: columns share heights, while lines that
+        merely alternate between the left and the middle (text and centred equations) are one column."""
+        parts = [[] for _ in range(len(cuts) + 1)]
+        for box in group:
+            parts[sum(box[0] > c for c in cuts)].append(box)
+        return any(min(a[3], b[3]) > max(a[1], b[1]) for i, part in enumerate(parts) for other in parts[i + 1:]
+                   for a in part for b in other)
+
     def order(group):
         nonlocal columns
         if len(group) < 2:
             return group
         cuts = gaps(group, 0, 2, 10)
-        if cuts:  # a clear gutter: finish one column before the next
+        if cuts and shared_rows(group, cuts):  # a clear gutter: finish one column before the next
             parts = [[] for _ in range(len(cuts) + 1)]
             for box in group:
                 parts[sum(box[0] > c for c in cuts)].append(box)
@@ -2109,6 +2122,8 @@ def reading_order(boxes):
                 while used < len(bands) and gaps([b for band in bands[:used + 1] for b in band], 0, 2, 10):
                     used += 1
                 top = [b for band in bands[:used] for b in band]
+                if not shared_rows(top, gaps(top, 0, 2, 10)):
+                    top, used = bands[0], 1
             rest = [b for band in bands[used:] for b in band]
             return (order(top) if gaps(top, 0, 2, 10) else order_band(top)) + order(rest)
         return order_band(group)
@@ -3763,7 +3778,7 @@ def fold_fractions(words, bars, width):
                 any(b != (left, right, y) and abs(b[0] - left) < 3 and abs(b[1] - right) < 3 and abs(b[2] - y) < 3 * size for b in bars):
             continue  # ruled lines of a table or a form
         over = [w for w in words if w[0] < right and w[2] > left and abs((w[1] + w[3]) / 2 - y) < 1.15 * size]
-        if any('√' in w[4] and w[0] < left + 3 and w[1] - 3 <= y <= w[1] + .5 * (w[3] - w[1]) for w in over):
+        if any('√' in w[4] and w[0] < left - 3 and w[1] - 3 <= y <= w[1] + .5 * (w[3] - w[1]) for w in over):
             continue  # the line over a root
         inside = [w for w in over if w[0] >= left - 2.5 and w[2] <= right + 2.5]
         top = [w for w in inside if (w[1] + w[3]) / 2 < y - .2 * size]

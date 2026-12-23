@@ -7,6 +7,7 @@ sums and other fractions. What is left on a line is written left to right, with 
 small characters as ^{...} and _{...}.
 """
 import re
+from collections import Counter
 import unicodedata
 from bisect import bisect_left, bisect_right
 from statistics import median
@@ -99,7 +100,7 @@ def page_chars(page):
                 for c in span.get('chars', []):
                     if not c['c'].strip() and not (c['c'] in '\t\n\x0b\x0c\r' and structure.large_symbol_font(span['font'])):
                         continue  # a space; code 0x0d of TeX's large-symbol font is a double bar, but arrives as a carriage return
-                    value = '√' if radical and c['c'] == 'p' else structure.large_symbol(span['font'], c['c'])
+                    value = '√' if radical and (c['c'] == 'p' or c['c'] in 'qrs' and 'CMEX' in span['font'].upper()) else structure.large_symbol(span['font'], c['c'])
                     value = FIXES.get((structure.large_symbol_font(span['font']), value), value)
                     if structure.large_symbol_font(span['font']) and value == c['c'] and (value < ' ' or '\ue000' <= value <= '\uf8ff'):
                         ink = c.get('ink')
@@ -394,6 +395,10 @@ def read(chars, bars, size, depth=0):
         text = group(read(inner, nested, size, depth + 1), size)[1]
         prefix = group(index, size)[1] if index else ''
         base = median(c.base for c in inner)
+        # a root over a fraction stands on the line of the fraction's bar, not on the line of its top
+        over = [b for b in nested if b[1] - b[0] >= .8 * (max(c.x1 for c in inner) - min(c.x0 for c in inner))]
+        if over:
+            base = over[0][2] + .25 * size
         pool.append(Ch(sign.x0 - (6 if index else 0), bar[1], bar[2] - 1, max(c.bottom for c in inner), base, size,
                        (f'{index_mark(prefix)}√' if prefix else '√') + (text if len(plain(text)) == 1 or ATOM.fullmatch(text) else '(' + text + ')'), True))
         if bar in bars:
@@ -781,8 +786,13 @@ def math_runs(segment, size, small=(), space=None):
     return runs
 
 
+def slide(page):
+    """A page wider than it is tall: a slide, set in large type and often with one equation across most of its width."""
+    return page.rect.width > page.rect.height
+
+
 def candidate_bars(page):
-    limit = min(200, page.rect.width * .4)
+    limit = page.rect.width * .75 if slide(page) else min(200, page.rect.width * .4)
     bars = [b for b in structure.drawn_bars(page) if 2.5 <= b[1] - b[0] <= limit]
     return bars if len(bars) <= 600 else []
 
@@ -956,13 +966,70 @@ def sound_prefix(line, pool, size, base, x0):
     return None
 
 
-def equation_text(page):
-    """Whole lines of the page's displayed equations: [(top of the line, text)], in reading order of the page."""
+def reading_key(text):
+    """The letters, digits and signs of a text, however they are spaced, bracketed, raised or accented."""
+    text = unicodedata.normalize('NFKD', re.sub(r'</?su[bp]>', '', text))
+    return Counter(c for c in text if not (c.isspace() or c in '()/_^{}' or unicodedata.combining(c) or unicodedata.category(c) in ('Sk', 'Cc', 'Co')))
+
+
+def body_key(line):
+    """reading_key of a body line; a Markdown table row counts by its cells, without the grid drawn round them."""
+    if line.startswith('|'):
+        if re.fullmatch(r'[|:\- ]+', line):
+            return Counter()
+        line = ' '.join(line.strip().strip('|').split(' | '))
+        line = re.sub(r'(^|\s)\|(?=\s|$)', ' ', line)
+    return reading_key(line)
+
+
+def put_in_place(content, placed):
+    """A displayed equation that the body has over several lines, in the order its pieces were drawn, is written
+    there as its one whole line. Only a run of two or more body lines holding exactly the characters of that line is replaced,
+    so nothing on the page is lost and nothing is added."""
+    for text in placed:
+        wanted = reading_key(text)
+        if sum(wanted.values()) < 4:
+            continue
+        lines = content.split('\n')
+        # the notes under the page's own text each open with a blank line and a bracket; a bracket of the page's own does not
+        notes = next((i for i in range(1, len(lines)) if not lines[i - 1] and re.match(r'\[[A-Z][a-z]+ [a-z]', lines[i])), len(lines))
+        for start in range(notes):
+            held, filled = Counter(), 0
+            for end in range(start, notes):
+                line = lines[end]
+                if line.startswith(('#', '```')):
+                    break
+                key = body_key(line)
+                if not filled and not key:
+                    break
+                held += key
+                filled += bool(line.strip())
+                if held - wanted:
+                    break
+                if held == wanted:
+                    break
+            else:
+                continue
+            # a grid is taken whole or not at all: the bars of a chain of fractions can be read as a small table
+            whole = not (lines[start].startswith('|') and start and lines[start - 1].startswith('|')
+                         or lines[min(end, notes - 1)].startswith('|') and end + 1 < notes and lines[end + 1].startswith('|')
+                         and held == wanted and body_key(lines[end + 1]))
+            flattened = filled == 1 and '^' in text and '^' not in lines[end] and '<su' not in lines[end]  # a power written as a plain letter
+            if held == wanted and (filled > 1 or flattened) and whole:
+                lines[start:end + 1] = [text]
+                content = '\n'.join(lines)
+                break
+    return content
+
+
+def equation_text(page, placed=None):
+    """Whole lines of the page's displayed equations: [(top of the line, text)], in reading order of the page.
+    `placed`, when given, is filled with the lines that are displayed equations, not formulas within prose."""
     chars = page_chars(page)
     if not chars:
         return []
     size = median(c.size for c in chars)
-    if not 5 <= size <= 16:
+    if not 5 <= size <= (40 if slide(page) else 16):
         return []
     bars = candidate_bars(page)
     space = word_space(chars, size)
@@ -1029,6 +1096,8 @@ def equation_text(page):
                     result.append((base, kept))
                 continue
             result.append((base, joined))
+            if placed is not None:
+                placed.append(joined)
     for base, run in inline:
         extra = attach_small(run, small, size, base)
         line = run + extra

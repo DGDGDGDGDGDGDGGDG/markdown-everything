@@ -1140,11 +1140,12 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=(), password=
                     reasons.append(coded('formula', f'Could not check for numbered or split equations: {exc}'))
             if equations:
                 reasons.append(coded('formula', 'possible equation: numbered or split over lines; verify it visually'))
+            placed_equations = []
             if hidden_text or hiding_layers:
                 whole_equations = []
             else:
                 try:
-                    whole_equations = equation_layout.equation_text(page)
+                    whole_equations = equation_layout.equation_text(page, placed_equations)
                 except Exception as exc:
                     whole_equations = []
                     reasons.append(coded('formula', f'Could not read displayed equations as whole lines: {exc}'))
@@ -1403,6 +1404,8 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=(), password=
             cases = [empty_set(line) for line in cases]
             equations = [empty_set(line) for line in equations]
             whole_equations = [empty_set(line) for line in whole_equations]
+            if placed_equations and not rtl:
+                content = equation_layout.put_in_place(content, [empty_set(text) for text in placed_equations])
             content = structure.drop_repeated_notes(textlayer.plain_italics(textlayer.joined_entries(textlayer.fix_text(content))))
             try:
                 content = structure.join_hyphenated(content)
