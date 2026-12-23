@@ -2,6 +2,10 @@
 
 Updated: 22 December 2026, ruled and labelled tables, accent signs, twelfth set.
 
+## Boxed tables, dotted contents lists, program output (23 December 2026)
+
+Rules only. A table drawn as one box with no inner rules is read as a table; a contents list with dotted leaders is kept as entry and page number; a row of program output is no longer split over two lines. OCR off, the 25 comparison pages: 248/258 facts (before 244), 46/46 table facts found, 43 of them in Markdown table rows (before 37); the other three are program output, kept as text. Those pages are now a development set. Every other set and part converts to the same text as before. 418 newly picked paper pages were unchanged; of the further pages picked for holding contents lists or program output, only contents pages changed.
+
 ## Statistics pages with two tables (23 December 2026)
 
 Rules only, none tied to a page, for monthly statistics pages: a table's column rules are no longer absorbed by those of another table on the same page; many narrow columns are read where dotted labels vouch for them; group headings are written over every column they span; a title set across the columns in mid-table is a row of its own; small print the page does not show is left out of headings; two tables of one page are no longer discarded for disagreeing with the grid finder; a table is no longer appended a second time because the text marks a note figure. On 8 development pages, number rows held in one table row went from 184 to 229 of 234. All 18 held-out and equation sets score the same as before (OCR off); across them, lines of the text layer not found in the output went from 550 to 554 (table heading words now written by column). No new unseen set was scored.

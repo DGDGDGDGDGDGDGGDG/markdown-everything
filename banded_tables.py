@@ -670,17 +670,34 @@ def page_number_lists(page, placed):
     if len({w[5:8] for w in words}) != len(words):
         return []
     roman = re.compile(r'[ivxl]{1,6}')
-    blocks, current = [], []
+    blocks, current, wrapped, dotted = [], [], None, []
     for line in structure.line_groups(words, 2.5):
-        items = sorted(line['items'], key=lambda w: w[0])
+        everything = sorted(line['items'], key=lambda w: w[0])
+        # a dotted leader between an entry and its number is part of neither
+        items = [w for w in everything if not set(w[4]) <= set('.\u2026\u00b7\ufffd')] or everything
+        led = len(everything) - len(items) >= 1 and sum(len(w[4]) for w in everything if w not in items) >= 3
         last = items[-1]
         height = last[3] - last[1]
+        # some typesetters run the dots on to the last word of the title
+        led = led or len(items) > 1 and bool(re.search(r'\.{4,}$', items[-2][4]))
+        if led:
+            dotted.append((line['y'], height))
         entry = None
         if len(items) > 1 and (re.fullmatch(r'\d{1,4}', last[4]) or roman.fullmatch(last[4])) \
-                and last[0] - items[-2][2] >= 2 * height and any(c.isalpha() for w in items[:-1] for c in w[4]) \
-                and not any(set(w[4]) <= set('.\u2026\u00b7') for w in items):
-            entry = {'items': items, 'y': line['y'], 'height': height, 'right': last[2],
+                and (led or last[0] - items[-2][2] >= 2 * height) and any(c.isalpha() for w in items[:-1] for c in w[4]):
+            entry = {'items': items, 'all': everything, 'led': led, 'left': items[0][0], 'y': line['y'],
+                     'height': height, 'right': last[2], 'before': [],
                      'page': int(last[4]) if last[4].isdigit() else None}
+        # the first line of a title that wraps: it runs far towards the numbers and the entry under it ends it
+        if wrapped and entry and entry['led'] and entry['y'] - wrapped[1] <= 1.7 * entry['height'] \
+                and entry['left'] >= wrapped[0][0][0] - 2:
+            entry['before'] = wrapped[0]
+        wrapped = None
+        if not entry and current and current[-1]['led'] and last[2] >= current[-1]['right'] - .25 * page.rect.width \
+                and last[2] <= current[-1]['right'] + 4 and line['y'] - current[-1]['y'] <= 2.5 * height \
+                and any(c.isalpha() for w in items for c in w[4]) and not led and not last[4].isdigit():
+            wrapped = (items, line['y'])
+            continue
         if current and (not entry or abs(entry['right'] - current[-1]['right']) > 4
                         or entry['y'] - current[-1]['y'] > 4 * height):
             blocks.append(current)
@@ -690,16 +707,82 @@ def page_number_lists(page, placed):
     blocks.append(current)
     found = []
     for block in blocks:
+        # a running head with its page number stands alone at the top of the page and is not the list's first entry
+        if len(block) > 1 and not block[0]['led'] and block[0]['y'] < .12 * page.rect.height \
+                and sum(e['led'] for e in block) > len(block) / 2:
+            block = block[1:]
+        # dotted lines just above or below that the list does not take in: it is only partly read, so leave it as text
+        if block and any(0 < block[0]['y'] - y <= 2.5 * h and not block[0]['before'] or 0 < y - block[-1]['y'] <= 2.5 * h
+                         for y, h in dotted):
+            continue
         numbers = [e['page'] for e in block if e['page'] is not None]
         if len(block) < 8 or len(numbers) < 6 or numbers != sorted(numbers) or len(set(numbers)) < 4:
             continue
-        rows = [[' '.join(w[4] for w in e['items'][:-1]), e['items'][-1][4]] for e in block]
-        everything = [w for e in block for w in e['items']]
+        rows = [[re.sub(r'\s*\.{4,}$', '', ' '.join(w[4] for w in e['before'] + e['items'][:-1])), e['items'][-1][4]] for e in block]
+        everything = [w for e in block for w in e['before'] + e['all']]
         found.append({'header': rows[0], 'rows': rows[1:],
                       'bbox': [min(w[0] for w in everything) - 3, min(w[1] for w in everything) - 1,
                                max(w[2] for w in everything) + 3, max(w[3] for w in everything) + 1],
                       'words': {w[5:8] for w in everything}, 'covered': False, 'fractions': 0, 'rule': True,
-                      'leaders': True})
+                      'leaders': True, 'contents': True})
+    return found
+
+
+def boxed_grids(page, placed, drawings):
+    """A table drawn as one box with no rules inside: short entries that stand in columns under one another, as in a
+    chart of letters and their names. Every row must fit the same columns and nothing but words may be drawn in the
+    box, which the labels of a figure and the lines of a boxed text do not do."""
+    area = abs(page.rect)
+    found = []
+    for drawing in drawings:
+        box = drawing['rect']
+        if not any(item[0] == 're' for item in drawing['items']) or box.width < .4 * page.rect.width \
+                or box.height < 30 or abs(box) > .5 * area:
+            continue
+        inner = box + (2, 2, -2, -2)
+        if any(d['rect'].x0 < inner.x1 and d['rect'].x1 > inner.x0 and d['rect'].y0 < inner.y1 and d['rect'].y1 > inner.y0
+               and d['rect'] != box for d in drawings):
+            continue
+        words = [w for w, _ in placed if w[4].strip() and box.contains(structure.centre(w))]
+        if len(words) < 9 or len({w[5:8] for w in words}) != len(words):
+            continue
+        rows = []
+        for line in structure.line_groups(words, 4):
+            runs = []
+            for w in sorted(line['items'], key=lambda w: w[0]):
+                if runs and w[0] - runs[-1][-1][2] < .6 * (w[3] - w[1]):
+                    runs[-1].append(w)
+                else:
+                    runs.append([w])
+            rows.append(runs)
+        if len(rows) < 3:
+            continue
+        centre = lambda run: (run[0][0] + run[-1][2]) / 2
+        columns = []
+        for x in sorted(centre(run) for runs in rows for run in runs):
+            if columns and x - columns[-1][-1] <= 8:
+                columns[-1].append(x)
+            else:
+                columns.append([x])
+        if len(columns) < 4:
+            continue
+        cells = []
+        for runs in rows:
+            row = [''] * len(columns)
+            for run in runs:
+                k = next(i for i, column in enumerate(columns) if column[0] <= centre(run) <= column[-1])
+                text = ' '.join(w[4] for w in run)
+                if row[k] or len(run) > 4 or len(text) > 30 or text.endswith(('.', ':', ';')):
+                    row = None
+                    break
+                row[k] = text
+            if row is None:
+                break
+            cells.append(row)
+        if len(cells) != len(rows) or sum(map(bool, (c for row in cells for c in row))) < .75 * len(cells) * len(columns):
+            continue
+        found.append({'header': cells[0], 'rows': cells[1:], 'bbox': list(box), 'words': {w[5:8] for w in words},
+                      'covered': False, 'fractions': 0, 'rule': True, 'loose': True})
     return found
 
 
@@ -717,6 +800,7 @@ def banded_tables(page, placed, drawings):
     extra = []
     for reader, arguments in ((zebra_tables, (page, placed, fills, drawings)), (leader_tables, (page, placed)),
                               (page_number_lists, (page, placed)),
+                              (boxed_grids, (page, placed, drawings)),
                               (loose_tables, (page, placed, drawings)), (label_tables, (page, placed, flat))):
         try:
             extra += reader(*arguments)
