@@ -70,6 +70,16 @@ SLASH_FONT = re.compile(r'(?:[A-Z]{6}\+)?AdvTT[0-9a-f]{8}\.I$')
 GPO_FONT = re.compile(r'(?:[A-Z]{6}\+)?BGsddV\d*$')
 GPO_CODES = {'∂': '+', '¥': '−'}
 
+# One textbook typesetter's sign fonts (names end in 2k) put signs and Greek on the codes of digits and letters.
+PUBLISHER_FONT = re.compile(r'(?:[A-Z]{6}\+)?(Optr2k|Grk2k|Rads2K|PBB2k|ISUIP2k)$')
+PUBLISHER_CODES = {
+    'Optr2k': {'1': '+', '2': '−', '3': '×', '5': '=', 'L': '≈'},
+    'Grk2k': dict(zip('abdelmpqrst', 'αβδελμπθρστ')),
+    'Rads2K': {'1': '√'},
+    'PBB2k': {'a': '(', 'b': ')'},
+    'ISUIP2k': {'a': '∑'},
+}
+
 
 TRANSPOSE_FONT = re.compile(r'(?:^|\+)(?:CMSY|txsys)', re.IGNORECASE)
 
@@ -596,6 +606,8 @@ class Page:
                 value = PI_CODES[chr(code)]
             elif chr(code) in GPO_CODES and GPO_FONT.match(font[0]):
                 value = GPO_CODES[chr(code)]
+            elif (sign_font := PUBLISHER_FONT.match(font[0])) and chr(code) in PUBLISHER_CODES[sign_font[1]]:
+                value = PUBLISHER_CODES[sign_font[1]][chr(code)]
             elif code == 0x3d and SLASH_FONT.match(font[0]):
                 value = '/'
             elif code == 0 and font[0].startswith('CMEX'):
