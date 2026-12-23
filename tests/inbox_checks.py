@@ -28,7 +28,7 @@ class InboxChecks(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
 
-    def fake(self, source):
+    def fake(self, source, jobs=1):
         self.calls.append(source.name)
         self.during.pop(source.name, lambda: None)()
         if source.name in self.broken:

@@ -33,7 +33,7 @@ class InstalledChecks(unittest.TestCase):
         return self.run_command([CLI, *map(str, args)], folder)
 
     def test_imports_use_installed_modules(self):
-        for name in ['markdown_converter', 'convert', 'pdf_pipeline', 'pages', 'office', 'docx_reader', 'pptx_reader', 'inbox',
+        for name in ['markdown_converter', 'convert', 'pdf_pipeline', 'parallel', 'pages', 'office', 'docx_reader', 'pptx_reader', 'inbox',
                      'sheets', 'xlsx_reader', 'structure', 'decorations', 'vlm', 'ollama_signin', 'merge', 'conversion_metadata', 'ocr_guard']:
             with self.subTest(module=name):
                 module = importlib.import_module(name)
