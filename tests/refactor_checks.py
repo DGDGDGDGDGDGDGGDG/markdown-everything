@@ -75,7 +75,7 @@ class RefactorChecks(unittest.TestCase):
         with patch.object(pdf_pipeline, 'extract_pdf', wraps=pdf_pipeline.extract_pdf) as extract:
             with contextlib.redirect_stdout(io.StringIO()):
                 text, folder, flags = convert.convert_pdf(self.source)
-            extract.assert_called_once_with(self.source, folder, ocr_pages=(), password=None)
+            extract.assert_called_once_with(self.source, folder, ocr_pages=(), password=None, jobs=1)
             self.assertIn('document page 1', ' '.join(text.split()))
             self.assertTrue(flags)
         broken = self.folder / 'broken.pdf'
