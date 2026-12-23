@@ -27,11 +27,26 @@ def account_page(left, right):
 LEFT = [f'Outlays {i}' for i in range(14)]
 RIGHT = [f'Supplies {i}' for i in range(14)]
 lines = structure.account_columns(account_page(LEFT, RIGHT)).splitlines()
-assert [line.split(' .')[0] for line in lines if line] == LEFT + RIGHT, lines
-assert lines[0].split()[-2:] == ['1,000', '2,100'], lines[0]
+rows = [line for line in lines if line.startswith('| O') or line.startswith('| S')]
+assert [line[2:].split(' .')[0] for line in rows] == LEFT + RIGHT, lines  # each side whole, one table row to a line
+assert rows[0].split(' | ')[1:] == ['1,000', '2,100 |'], rows[0]
 assert not structure.account_columns(account_page(LEFT, []))  # one table only
 
 assert pdfengine.TEX_HIGH_CODES['CMMI']['`'] == 'ℓ' and pdfengine.TEX_HIGH_CODES['CMSY']["'"] == '≃'
 assert not set(pdfengine.TEX_HIGH_CODES['CMSY']) & set('|\\/*-~.,fghijk')  # codes a mapped font may give as they are
+
+
+
+# a line whose only raised runs are a prime and a letter keeps both marked
+def span(text, x0, x1, size=10, baseline=100, flags=0):
+    return {'text': text, 'size': size, 'bbox': (x0, baseline - size, x1, baseline + 2), 'origin': (x0, baseline),
+            'flags': flags, 'font': 'CMR10'}
+
+
+lines = [[span('Let v', 40, 63), span('\u2032', 63, 66, 7, 96, 1), span(' lie in R', 66, 102), span('d', 102, 106, 7, 96, 1)]]
+read_lines, structure.joined_lines = structure.joined_lines, lambda page: lines
+marked = structure.superscript_lines(pymupdf.open().new_page())
+structure.joined_lines = read_lines
+assert marked == ['Let v<sup>\u2032</sup> lie in R<sup>d</sup>'], marked
 
 print('budget column and math sign checks passed')

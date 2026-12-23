@@ -538,7 +538,7 @@ def superscript_lines(page):
                     pieces.append((f'</{nested}>' if nested else '') + f'<{tag}>')
                 nested = tag
                 pieces.append(escape(value))
-                has_number = has_number or bool(tag == 'sub' and re.fullmatch(r'[A-Za-z]{1,5}[,\d]*', value.strip()) or re.search(r'\d', value))
+                has_number = has_number or bool(tag == 'sub' and re.fullmatch(r'[A-Za-z]{1,5}[,\d]*', value.strip()) or re.search(r'[\d\u2032\u2033]', value))
                 previous = span
                 continue
             if nested:
@@ -560,7 +560,7 @@ def superscript_lines(page):
             pieces.append(escape(value))
             # A lowered letter run (x_i, A_n) counts too, when it is short and sits against its base.
             has_number = has_number or bool(tag == 'sub' and re.fullmatch(r'[A-Za-z]{1,5}[,\d]*', value.strip())
-                                            or tag and re.search(r'\d', value))
+                                            or tag and re.search(r'[\d\u2032\u2033]', value))
             if not tag:
                 base = span
             previous = span
@@ -3527,6 +3527,52 @@ def side_by_side(found):
     return [found]
 
 
+YEAR_HEADING = re.compile(r'(?:19|20)\d\d (?:actual|est\.|estimate|enacted|request)', re.I)
+
+
+def account_side(rows):
+    """One side of side_by_side account tables as lines, its rows of figures written as a Markdown table.
+
+    rows: the printed rows as lists of words. The year headings name the columns; without them, the commonest number
+    of figures that end a row does. A row inside the table without figures (a sub-heading) is a row with empty cells.
+    """
+    def figure(word):
+        return bool(FIGURE_CELL.fullmatch(word) or re.fullmatch(r'\.{6,}', word))
+
+    def trailing(words):
+        """How many figures follow the dot leader of a row (an empty cell is a run of dots too)."""
+        at = next((i for i, w in enumerate(words) if LEADER_WORD.search(w)), len(words))
+        return len(words) - at - 1 if all(figure(w) for w in words[at + 1:]) else 0
+
+    texts = [' '.join(w[4] for w in row) for row in rows]
+    heading = max((len(YEAR_HEADING.findall(t)) for t in texts), default=0)
+    counts = Counter(k for row in rows if (k := trailing([w[4] for w in row])) >= 2)
+    n = heading if heading >= 2 else counts.most_common(1)[0][0] if counts else 0
+    data = [bool(n) and len(row) > n and all(figure(w[4]) for w in row[-n:])
+            and any(LEADER_WORD.search(w[4]) for w in row[:-n]) for row in rows]
+    if not any(data):
+        return '\n'.join(texts)
+
+    def cells(values):
+        return '| ' + ' | '.join(v.replace('|', '\\|') for v in values) + ' |'
+
+    first, last = data.index(True), len(data) - 1 - data[::-1].index(True)
+    headed = next((i for i in range(first - 1, -1, -1) if len(YEAR_HEADING.findall(texts[i])) == n), None)
+    header = [''] * (n + 1)
+    if headed is not None:
+        years = YEAR_HEADING.findall(texts[headed])
+        header = [texts[headed][:texts[headed].index(years[0])].strip(), *years]
+    start = first
+    while start - 1 > (headed if headed is not None else -1) and texts[start - 1].endswith(':'):
+        start -= 1  # the sub-headings over the first figures
+    out = [t for i, t in enumerate(texts[:start]) if i != headed]
+    out += ['', cells(header), cells(['---'] * (n + 1))]
+    for i in range(start, last + 1):
+        words = [w[4] for w in rows[i]]
+        out.append(cells([' '.join(words[:-n]), *words[-n:]] if data[i] else [texts[i], *[''] * n]))
+    return '\n'.join(out + [''] + texts[last + 1:])
+
+
 def account_columns(page):
     """The text of a page of two account tables set as columns, a gutter apart (a budget appendix), or ''.
 
@@ -3551,7 +3597,7 @@ def account_columns(page):
         if all(sum(bool(LEADER_WORD.search(w[4])) for w in part) >= 10
                and sum(sum(bool(FIGURE_CELL.fullmatch(w[4])) for w in row) >= 2 for row in visual_rows(part)) >= 5
                for part in parts):
-            return clean('\n\n'.join('\n'.join(' '.join(w[4] for w in row) for row in visual_rows(part)) for part in parts))
+            return clean('\n\n'.join(account_side(visual_rows(part)) for part in parts))
     return ''
 
 
