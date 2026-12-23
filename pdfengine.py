@@ -467,7 +467,7 @@ class Page:
         self._to_page = {0: Matrix(1, 0, 0, -1, -x0, y1), 90: Matrix(0, 1, 1, 0, -y0, -x0),
                          180: Matrix(-1, 0, 0, 1, x1, -y0), 270: Matrix(0, -1, -1, 0, y1, x1)}[turn]
         self.rect = Rect(0, 0, height, width) if turn in (90, 270) else Rect(0, 0, width, height)
-        self._objects = self._textchars = self._blocks = None
+        self._objects = self._textchars = self._blocks = self._drawings = None
         self._grouped = {}  # what get_text has built from the blocks, so that a repeat call need not build it again
 
     def _close(self):
@@ -793,6 +793,12 @@ class Page:
         return result
 
     def get_drawings(self):
+        # Read once per page; each caller gets its own dictionaries and item lists (the points and boxes are shared).
+        if self._drawings is None:
+            self._drawings = self._read_drawings()
+        return [{**d, 'items': list(d['items'])} for d in self._drawings]
+
+    def _read_drawings(self):
         result = []
         for kind, obj, matrix, sequence in self._walk():
             if kind == raw.FPDF_PAGEOBJ_PATH:
