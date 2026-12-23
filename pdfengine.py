@@ -6,6 +6,7 @@ finds tables. All positions are in page space: the page as displayed, origin top
 """
 import ctypes
 import getpass
+import marshal
 import math
 import os
 import re
@@ -467,6 +468,7 @@ class Page:
                          180: Matrix(-1, 0, 0, 1, x1, -y0), 270: Matrix(0, -1, -1, 0, y1, x1)}[turn]
         self.rect = Rect(0, 0, height, width) if turn in (90, 270) else Rect(0, 0, width, height)
         self._objects = self._textchars = self._blocks = None
+        self._grouped = {}  # what get_text has built from the blocks, so that a repeat call need not build it again
 
     def _close(self):
         if self._textchars is not None:
@@ -752,10 +754,15 @@ class Page:
     def get_text(self, kind='text', sort=False, **kwargs):
         blocks = self._text_blocks()
         if kind == 'words':
-            words = pdftext.as_words(blocks)
-            return pdftext.sort_words(words) if sort else words
+            if kind not in self._grouped:
+                self._grouped[kind] = pdftext.as_words(blocks)
+            words = self._grouped[kind]
+            return pdftext.sort_words(words) if sort else list(words)
         if kind in ('dict', 'rawdict'):
-            return pdftext.as_dict(blocks, kind == 'rawdict')
+            # Kept packed: unpacking is far cheaper than building, and every caller gets its own copy to change.
+            if kind not in self._grouped:
+                self._grouped[kind] = marshal.dumps(pdftext.as_dict(blocks, kind == 'rawdict'))
+            return marshal.loads(self._grouped[kind])
         return pdftext.sorted_text(blocks) if sort else pdftext.as_text(blocks)
 
     def get_texttrace(self):

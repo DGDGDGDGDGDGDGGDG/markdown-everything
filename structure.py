@@ -398,29 +398,37 @@ def drawn_underscores(page):
     """Pairs of words that a drawn underscore joins: TeX sets \\_ as a short rule on the baseline, which has no
     character, so the two words extract with a space between (conv2 x for conv2_x)."""
     words = page.get_text('words')
-    pairs = []
+    rules = []
     for drawing in page.get_drawings():
         for item in drawing['items']:
             # TeX draws the underscore as a thin filled rectangle; other writers stroke a line.
             if item[0] == 'l' and abs(item[1].y - item[2].y) <= .3:
                 left, right = sorted((item[1].x, item[2].x))
-                y = item[1].y
+                rules.append((left, right, item[1].y))
             elif item[0] == 're' and item[1].height <= 1 and drawing.get('fill') is not None:
-                left, right = item[1].x0, item[1].x1
-                y = (item[1].y0 + item[1].y1) / 2
-            else:
-                continue
-            before = [w for w in words if abs(w[2] - left) <= 1 and w[1] - .5 <= y <= w[3] + 1.5 and y >= w[1] + .6 * (w[3] - w[1])]
-            after = [w for w in words if abs(w[0] - right) <= 1 and w[1] - .5 <= y <= w[3] + 1.5 and y >= w[1] + .6 * (w[3] - w[1])]
-            if len(before) == 1 and len(after) == 1 and 1 <= right - left <= 1.2 * (before[0][3] - before[0][1]):
-                pairs.append((before[0][4], after[0][4]))
+                rules.append((item[1].x0, item[1].x1, (item[1].y0 + item[1].y1) / 2))
+    pairs = []
+    for left, right, y in rules:
+        # A rule that runs on into another is a piece of an underline or of a table's line: an underscore stands alone.
+        if any(abs(other - y) <= .5 and start <= right + 1 and end >= left - 1
+               and (abs(start - left) > 1 or abs(end - right) > 1) for start, end, other in rules):
+            continue
+        before = [w for w in words if abs(w[2] - left) <= 1 and w[1] - .5 <= y <= w[3] + 1.5 and y >= w[1] + .6 * (w[3] - w[1])]
+        after = [w for w in words if abs(w[0] - right) <= 1 and w[1] - .5 <= y <= w[3] + 1.5 and y >= w[1] + .6 * (w[3] - w[1])]
+        if len(before) == 1 and len(after) == 1 and 1 <= right - left <= 1.2 * (before[0][3] - before[0][1]):
+            pairs.append((before[0][4], after[0][4]))
     return pairs
 
 
 def join_underscores(content, pairs):
-    """The words in these pairs written with an underscore between them, wherever they stand side by side."""
-    for left, right in set(pairs):
-        content = re.sub(r'(?<!\S)' + re.escape(left) + ' ' + re.escape(right) + r'(?!\S)', lambda m: left + '\\_' + right, content)
+    """The words in these pairs written with an underscore between them, wherever they stand side by side.
+
+    A name with two underscores arrives as two pairs that share their middle word, so a word already joined on one
+    side still counts as a word on that side. The pairs are taken in page order, never in a set's order, which
+    changes from run to run."""
+    for left, right in dict.fromkeys(pairs):
+        content = re.sub(r'(?:(?<!\S)|(?<=\\_))' + re.escape(left) + ' ' + re.escape(right) + r'(?=\s|\\_|$)',
+                         lambda m: left + '\\_' + right, content)
     return content
 
 
