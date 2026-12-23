@@ -548,3 +548,7 @@ A further unseen set, 18 (25 born-digital pages from 14 arXiv papers and 11 gove
 ## Slides, lab sheets and textbook pages (23 December 2026)
 
 A new unseen set of 26 pages (lecture slides, lab sheets, textbook pages; facts written from the page pictures first) scored 202/254 (80%) with OCR off: text 141/145, formulas 34/40, tables 23/32, words inside pictures 4/37. Fixed: a contents list without dotted leaders is kept as entry and page number; the sign fonts of one textbook typesetter are read as their signs; a root sign that arrives as a Sinhala letter and a slide bullet that arrives as a closing brace are restored; a listed fraction no longer takes the label of another fraction. The same pages now score 212/254 and are a development set; the 18 earlier sets and parts score the same as before. ROADMAP reviewed: no item changes.
+
+## Plain pages flagged as diagrams (23 December 2026)
+
+A heading underline, a footer bar or a box behind the text no longer raises the diagram flag, and script tags or split words no longer count as a change of reading order. Slanted or upright lines, outlined shapes, boxes side by side and three or more rules still raise it. Check: `tests/quiet_flag_checks.py`. On a private sample of 484 pages, flagged pages went from 451 to 436; the newly unflagged pages were looked at and are plain text. Most pages are still flagged, mainly for formulas, tables, pictures and reading order together.
