@@ -900,6 +900,7 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=(), password=
             tables, rejected = structure.checked_tables(page)
             if nonvisible_metadata or hiding_layers:
                 tables = []  # raw table/format supplements can reintroduce hidden glyphs
+            columned = ''
             if normalized_orientation and not (nonvisible_metadata or hiding_layers) and structure.number_table(page):
                 rows, _ = structure.page_text(page, tables, horizontal_only=True)
                 content = '[Native numeric table rows after orientation normalization; verify column headers and values]\n\n' + rows
@@ -982,7 +983,7 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=(), password=
             detected_rows = max(detected_rows, written_rows)  # two tables of one page: one grid is no measure of both
             # Words run together (no spaces) show the first extractor lost the line layout on this page.
             run_together = any(word.lower() not in text.lower() for word in re.findall(r'[A-Za-z]{25,}', content))
-            if (not (nonvisible_metadata or hiding_layers) and pipe_rows >= 6
+            if (not (nonvisible_metadata or hiding_layers or columned) and pipe_rows >= 6
                     and ((((not tables and not table_found) or detected_rows * 4 <= pipe_rows) and (has_superscript or math_symbols or equation or '(cid:' in content))
                          or (run_together and pipe_rows >= 2 * detected_rows)
                          or structure.columns_mixed(page, content))):
@@ -1005,7 +1006,7 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=(), password=
                     reasons.append(coded('table', 'table rows of the first reading kept beside the rebuilt text'))
             words = structure.page_words(page)
             body_pairs = structure.side_figure(words, page.rect.width)[1] or structure.column_pairs(words)
-            if (not (nonvisible_metadata or hiding_layers or rtl or normalized_orientation or extraction_error)
+            if (not (nonvisible_metadata or hiding_layers or rtl or normalized_orientation or extraction_error or columned)
                     # a page with sideways lines is judged only if they are a note beside three columns of prose or a side figure
                     and (not rotated_text or side_note and content.endswith(side_note) and (structure.set_in_three_columns(page) or body_pairs))
                     and not tables and len(text.split()) >= 10):

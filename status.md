@@ -2,6 +2,10 @@
 
 Updated: 22 December 2026, ruled and labelled tables, accent signs, twelfth set.
 
+## Side-by-side account tables and prime signs, 23 December 2026
+
+Two faults of the change that read side-by-side account tables: the two sides were written as plain lines, and a line whose raised runs were primes and letters only lost its marks. Each side is now written whole with its rows of figures as a Markdown table, and a raised prime counts like a raised figure. OCR off, fact totals on all saved sets unchanged. ROADMAP unseen figures corrected.
+
 ## Reading-order score (23 December 2026)
 
 New measure, `tests/reading_order_score.py`: per page, short snippets written from the page picture in their true order, scored as the share of snippet pairs that come out in that order, with missing snippets counted apart. A sidebar, caption or table may sit anywhere as long as it stays in one piece. First set: 29 born-digital English pages (two and three columns, side headings, slides, mixed report layouts), OCR off. First run, before any change: 2811/2956 pairs in order (95.1%), 6 of 428 snippets missing, 15 pages fully correct. Three fixes made from it: the two halves of a spread are read one after the other; dates and notice numbers on a three-column page no longer pass for a table of figures; a first reading that moved blocks of a three-column page gives way to the page's own order. After them: 2932/2972 (98.7%), 5 missing, 17 pages fully correct. The set is now a development set, so the second figure is not an unseen result. A pair score is lenient: one line out of place among fifteen costs only a few pairs, so the pages fully correct say more. Older sets: every fact total unchanged; set 5 went from 149 to 9 split text-layer lines. Still open: side headings of a report boxed as a table with the text beside them, side-by-side columns on slides and name grids read row by row, and titles in fonts with a broken character map (read only with OCR). ROADMAP reviewed; README reviewed: no change needed.
