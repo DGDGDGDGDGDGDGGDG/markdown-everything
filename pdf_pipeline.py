@@ -109,6 +109,23 @@ def on_page(char, page_rect):
     return box.intersects(page_rect)
 
 
+OFF_PAGE_LIMIT = 600  # characters of off-page source text written out for one page
+
+
+def off_page_note(pieces):
+    """One line for all the text that lies outside a page: a slide export can hold thousands of one-word pieces there,
+    which would bury the page. Repeats are written once, and past the limit only the number left out is given."""
+    kept, used, left = [], 0, 0
+    for piece in dict.fromkeys(pieces):
+        if used + len(piece) > OFF_PAGE_LIMIT:
+            left += 1
+            continue
+        kept.append(piece)
+        used += len(piece) + 1
+    more = f' [{left} more pieces not written; see the original]' if left else ''
+    return 'Off-page PDF source text: ' + ' '.join(kept) + more
+
+
 def visible_native_text(page):
     """Separate exact non-painted / off-page source glyphs, keeping visible duplicates.
 
@@ -120,16 +137,22 @@ def visible_native_text(page):
         return codepoint, round(origin[0], 2), round(origin[1], 2)
     visible = {key(c[0], c[2]) for s in traces if s['type'] != 3
                for c in s['chars'] if pdfengine.Rect(c[3]).intersects(page.rect)}
-    blocked, extras = set(), []
+    blocked, extras, beyond = set(), [], []
     for span in traces:
         hidden = span['type'] == 3
         outside = not pdfengine.Rect(span['bbox']).intersects(page.rect)
         if not hidden and not outside:
             continue
         label = 'Non-painted PDF source text (render mode 3)' if hidden else 'Off-page PDF source text'
-        extras.append(label + ': ' + ''.join(chr(c[0]) for c in span['chars']))
+        text = ''.join(chr(c[0]) for c in span['chars'])
+        if hidden:
+            extras.append(label + ': ' + text)
+        elif text.strip():
+            beyond.append(text.strip())
         if hidden:
             blocked.update(key(c[0], c[2]) for c in span['chars'] if key(c[0], c[2]) not in visible)
+    if beyond:
+        extras.append(off_page_note(beyond))
     if not extras:
         return None, []
     lines = []
@@ -1012,6 +1035,7 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=(), password=
                     kept_tables = [k for k in kept_tables if sum((structure.words(k) - held).values()) > .3 * sum(structure.words(k).values())]
                 reasons.append(coded('table', f'first extractor wrote table rows that do not match the page (no table detected, words run together, or columns mixed); text rebuilt in reading order, '
                                f'first reading saved as {original_name}; verify visually'))
+                kept_tables = [k for k in kept_tables if not structure.merged_copy(k, content)]
                 if kept_tables:
                     content += ('\n\n[Table rows kept from the first reading: regular rows whose every word is on the page; verify against the page]\n\n'
                                 + '\n\n'.join(kept_tables))
@@ -1050,6 +1074,7 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=(), password=
                     (output / original_name).write_text(content, encoding='utf-8')
                     kept_tables = structure.real_table_blocks(content, text, page.get_text(sort=True))
                     content = second_reading
+                    kept_tables = [k for k in kept_tables if not structure.merged_copy(k, content)]
                     if kept_tables:
                         content += ('\n\n[Table rows kept from the first reading: regular rows whose every word is on the page; verify against the page]\n\n'
                                     + '\n\n'.join(kept_tables))
@@ -1153,12 +1178,12 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=(), password=
                     reasons.append(coded('formula', f'Could not check for numbered or split equations: {exc}'))
             if equations:
                 reasons.append(coded('formula', 'possible equation: numbered or split over lines; verify it visually'))
-            placed_equations = []
+            placed_equations, coefficients = [], []
             if hidden_text or hiding_layers:
                 whole_equations = []
             else:
                 try:
-                    whole_equations = equation_layout.equation_text(page, placed_equations)
+                    whole_equations = equation_layout.equation_text(page, placed_equations, coefficients)
                 except Exception as exc:
                     whole_equations = []
                     reasons.append(coded('formula', f'Could not read displayed equations as whole lines: {exc}'))
@@ -1388,7 +1413,7 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=(), password=
                     links = []
                     reasons.append(coded('diagram', f'Could not read the arrows of diagrams: {exc}'))
                 if links:
-                    content += '\n\n[Arrows between boxes of a diagram; verify against the page]\n' + '\n'.join('- ' + l for l, _ in links)
+                    content += '\n\n[Arrows between boxes of a diagram; verify against the page, which may have others]\n' + '\n'.join('- ' + l for l, _ in links)
                     pictured_text += [picture_text.entry('diagram', [line], box) for line, box in links]
                     reasons.append(coded('diagram', 'arrows between diagram boxes read from the drawing; verify against the page'))
             if unread_pictures and picture_text.UNREAD_REASON not in reasons:
@@ -1417,6 +1442,9 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=(), password=
             cases = [empty_set(line) for line in cases]
             equations = [empty_set(line) for line in equations]
             whole_equations = [empty_set(line) for line in whole_equations]
+            if coefficients and not rtl:
+                content, missed = equation_layout.write_binomials(content, coefficients)
+                content += ''.join(f'\n\n[Binomial coefficient on this page: binom({a}, {b}); verify]' for a, b in missed)
             if placed_equations and not rtl:
                 content = equation_layout.put_in_place(content, [empty_set(text) for text in placed_equations])
             content = structure.drop_repeated_notes(textlayer.plain_italics(textlayer.joined_entries(textlayer.fix_text(content))))
