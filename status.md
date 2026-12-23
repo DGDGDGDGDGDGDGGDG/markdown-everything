@@ -2,6 +2,10 @@
 
 Updated: 22 December 2026, ruled and labelled tables, accent signs, twelfth set.
 
+## Fractions in a line, side-by-side panels, italic formula letters (23 December 2026)
+
+Found on constructed pages, fixed by rules. (1) A stacked fraction inside a printed line is written there as (top)/(bottom); before, its top and bottom landed above and below the sentence and could reorder a worked example. A page in two or three columns is not rebuilt for this. Notes under the page that only repeat such a fraction are left out. (2) Tall frames drawn side by side, such as wireframe screens, are read one at a time, with a label between two frames named after both. (3) Mathematical italic letters are written as plain letters (on one formula-heavy test page, 10% to 18% fewer tokens with two public tokenizers); bold, script and double-struck letters stay. (4) A figure already read by OCR is not read and written a second time (not run with a real OCR engine), and a Word picture without a description says so instead of linking with no text. OCR off, sets before -> after: set 4 490 -> 492/560, set 16 231 -> 232/250, set 19 212 -> 214/254, set 20 244 -> 245/258, eq-dev 95 -> 97/102, eq-fresh 73 -> 75/102; the other sets are unchanged. ROADMAP reviewed.
+
 ## Boxed tables, dotted contents lists, program output (23 December 2026)
 
 Rules only. A table drawn as one box with no inner rules is read as a table; a contents list with dotted leaders is kept as entry and page number; a row of program output is no longer split over two lines. OCR off, the 25 comparison pages: 248/258 facts (before 244), 46/46 table facts found, 43 of them in Markdown table rows (before 37); the other three are program output, kept as text. Those pages are now a development set. Every other set and part converts to the same text as before. 418 newly picked paper pages were unchanged; of the further pages picked for holding contents lists or program output, only contents pages changed.

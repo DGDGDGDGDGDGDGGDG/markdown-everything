@@ -305,6 +305,9 @@ def add_figure_text(page, n, output, content, tables, reasons, regions, get_ocr,
     try:
         plots = [r[0] for r in structure.chart_regions(page)[0]]
         areas = figure_text.figure_areas(page, [t['bbox'] for t in tables if t.get('bbox')])
+        # side-by-side panels are read whole with the page text: their labels are not listed again
+        panels = [pdfengine.Rect(p) for p in structure.side_panels(page)]
+        areas = [a for a in areas if not any(p.intersects(pdfengine.Rect(*a)) for p in panels)]
         charted = [any(figure_text._inside(a, p) > .3 for p in plots) for a in areas]
         base = content  # the labels of one figure are never held as already written by the label block of another figure
         for number, (area, plotted) in enumerate(zip(areas, charted), 1):
@@ -337,6 +340,10 @@ def add_figure_text(page, n, output, content, tables, reasons, regions, get_ocr,
                 if FIGURE_REASON not in reasons:
                     reasons.append(FIGURE_REASON)
             clip = pdfengine.Rect(*area)
+            # a picture OCR has already read (alone or with the whole page) is not read and written a second time
+            if any(e['kind'] == 'ocr' and e['bbox'] and (clip & pdfengine.Rect(e['bbox'])).get_area() >= .8 * clip.get_area()
+                   for e in pictured_text):
+                continue
             region = output / f'page-{n}-figure-{number}.png'
             page.get_pixmap(matrix=pdfengine.Matrix(3, 3), clip=clip, alpha=False).save(str(region))
             result, _ = get_ocr()(str(region))
@@ -726,6 +733,8 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=(), password=
                 reasons.append(coded('other', 'PDF optional-content layers present; used original visible text, verify layout and alternate layer states'))
                 metadata.append('Optional-content layers: ' + json.dumps(
                     [{'name': v.get('name'), 'visible': v.get('on')} for v in layers.values()], ensure_ascii=False))
+            # the tops and bottoms of fractions that page_text writes into their lines
+            sides = [] if (nonvisible_metadata or hiding_layers) else structure.inline_fractions(page)
             rtl = any(unicodedata.bidirectional(c) in ('R', 'AL') for c in text)
             if rtl:
                 content = text
@@ -825,6 +834,14 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=(), password=
                 # page's prose in geometric order before appending OCR and extras.
                 content, _ = structure.page_text(page, [])
                 reasons.append(coded('order', 'inline highlights were misread as a table; prose rebuilt in reading order, verify visually'))
+            if not (nonvisible_metadata or hiding_layers or rtl or vertical_native or tables or side_note) \
+                    and not re.search(r'^\s*\|', content, re.MULTILINE) and sides and not structure.in_columns(page):
+                # The first reading wrote the top and bottom of a fraction away from the line it stands in.
+                content, _ = structure.page_text(page, [])
+                reasons.append(coded('order', 'stacked fractions in a line: text rebuilt in reading order with each written as top/bottom in its line; verify visually'))
+            if not (nonvisible_metadata or hiding_layers or rtl or vertical_native or tables or side_note) and structure.side_panels(page):
+                content, _ = structure.page_text(page, [])
+                reasons.append(coded('order', 'panels drawn side by side: each read whole, left to right; verify visually'))
             if not (nonvisible_metadata or hiding_layers):
                 content = structure.tidy_tables(content, page, tables)
                 for step in (structure.wrapped_item_labels, structure.joined_run_ins):
@@ -1192,6 +1209,9 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=(), password=
                     fence = '`' * max(3, max((len(m.group()) + 1 for m in re.finditer(r'`+', source_block)), default=3))
                     content += '\n' + fence + '\n' + source_block + '\n' + fence + '\n'
             positioned = [] if (hidden_text or hiding_layers) else structure.superscript_lines(page)
+            # a top or bottom already written in its line is no superscript or subscript
+            positioned = [line for line in positioned
+                          if not any(mark in sides for mark in re.findall(r'<su[pb]>(.*?)</su[pb]>', line))]
             if positioned:
                 content = structure.mark_in_place(content, positioned)
                 content += ('\n\n[Supplemental source text with superscripts and subscripts marked; lines may be incomplete. Verify full formulas against the page]\n'
@@ -1270,7 +1290,7 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=(), password=
             cases = [empty_set(line) for line in cases]
             equations = [empty_set(line) for line in equations]
             whole_equations = [empty_set(line) for line in whole_equations]
-            content = structure.drop_repeated_notes(textlayer.joined_entries(textlayer.fix_text(content)))
+            content = structure.drop_repeated_notes(textlayer.plain_italics(textlayer.joined_entries(textlayer.fix_text(content))))
             try:
                 content = structure.join_hyphenated(content)
             except Exception as exc:  # a tidy-up step never costs the page: keep the text with its line-end hyphens

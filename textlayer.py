@@ -341,3 +341,16 @@ def close_ligature_gaps(text, letters, vocabulary_text):
         else:
             out.append(token)
     return ' '.join(out)
+
+
+# Mathematical italic, Latin and Greek, and the italic h that Unicode keeps among the letter-like symbols.
+MATH_ITALIC = re.compile('[\u210e\U0001d434-\U0001d467\U0001d6e2-\U0001d71b]')
+
+
+def plain_italics(text):
+    """Formula letters in mathematical italic written as ordinary letters.
+
+    The slant says nothing a reader needs and each such letter costs several tokens. Bold, script and
+    double-struck letters stay as they are: they tell one symbol from another.
+    """
+    return MATH_ITALIC.sub(lambda m: unicodedata.normalize('NFKC', m[0]), text)
