@@ -37,6 +37,12 @@ from pages import parse_pages
 from ocr_guard import MISSING, OcrNotInstalled, installed, load_engine
 
 
+def lost_spaces(content, text):
+    """Long runs of letters that the page does not hold: the first reader dropped the spaces between words."""
+    low = text.lower()
+    return sum(word.lower() not in low for word in re.findall(r'[A-Za-z]{24,}', content)) >= 2
+
+
 def _stable_box_grouping():
     """Make pdfminer, which reads for MarkItDown, give one page the same text order on every run.
 
@@ -1080,7 +1086,7 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=(), password=
             body_pairs = structure.side_figure(words, page.rect.width)[1] or structure.column_pairs(words)
             if (not (nonvisible_metadata or hiding_layers or rtl or normalized_orientation or extraction_error or columned)
                     # a page with sideways lines is judged only if they are a note beside three columns of prose or a side figure
-                    and (not rotated_text or side_note and content.endswith(side_note) and (structure.set_in_three_columns(page) or body_pairs))
+                    and (not rotated_text or lost_spaces(content, text) or side_note and content.endswith(side_note) and (structure.set_in_three_columns(page) or body_pairs))
                     and not tables and len(text.split()) >= 10):
                 # Last check between the two readers: keep the better one, or flag the page when each is better somewhere.
                 # A page with a table detected is only judged when it is set in two columns of prose, where the first
