@@ -8,6 +8,7 @@ Workbooks are read straight from their XML by xlsx_reader.
 import csv
 import io
 import datetime
+import decimal
 import re
 import subprocess
 import tempfile
@@ -44,6 +45,18 @@ FORMAT_PIECE = re.compile(r'''"(?P<quoted>[^"]*)"|\\(?P<escaped>.)|(?P<spacer>[_
                           re.X | re.I | re.S)
 
 
+def rounded(number, places, comma=''):
+    """The number to so many places, exact halves going up as a spreadsheet rounds them."""
+    with decimal.localcontext() as context:
+        context.rounding = decimal.ROUND_HALF_UP
+        return format(decimal.Decimal(f'{number:.15g}'), f'{comma}.{places}f')
+
+
+def same_number(a, b):
+    """Equal to the 15 significant digits a spreadsheet keeps, however large or small."""
+    return f'{a:.15g}' == f'{b:.15g}'
+
+
 def formatted_number(value, fmt):
     """(text, exact) as a number format without percent shows the value, or None when the format is not one
     that is understood (conditions, fractions, scientific notation, digits split by text).
@@ -74,8 +87,11 @@ def formatted_number(value, fmt):
         if ',' in places:
             return None
         number = abs(value) / scale
-        digits = f'{number:{"," if "," in whole else ""}.{len(places)}f}'
-        exact = abs(float(digits.replace(',', '')) - number) <= 1e-9 * max(1, number)
+        digits = rounded(number, len(places), ',' if ',' in whole else '')
+        # Thousands or millions give the value back only where a K, M or B after the number says so.
+        unit = ''.join(after).strip().lower()
+        exact = (same_number(float(digits.replace(',', '')) * scale, abs(value))
+                 and (scale == 1 or unit.startswith({1000: 'k', 1000 ** 2: 'm', 1000 ** 3: 'b'}.get(scale, ' '))))
         head, dot, tail = digits.partition('.')
         optional = len(places) - len(places.rstrip('#'))
         while optional and tail.endswith('0'):
@@ -129,8 +145,8 @@ def shown(value, fmt):
         return plain
     if '%' in fmt:
         places = re.search(r'\.(0+)%', fmt)
-        text = f'{value * 100:.{len(places[1]) if places else 0}f}%'
-        return text if abs(float(text[:-1]) / 100 - value) < 1e-12 else f'{text} (exact {plain})'
+        text = rounded(value * 100, len(places[1]) if places else 0) + '%'
+        return text if same_number(float(text[:-1]) / 100, value) else f'{text} (exact {plain})'
     text, exact = formatted_number(value, fmt)
     if exact:
         return literal(text)
