@@ -8,6 +8,7 @@ Workbooks are read straight from their XML by xlsx_reader.
 import csv
 import io
 import datetime
+import decimal
 import re
 import subprocess
 import tempfile
@@ -22,7 +23,7 @@ from xlsx_reader import column_letter
 
 A = '{http://schemas.openxmlformats.org/drawingml/2006/main}'
 C = '{http://schemas.openxmlformats.org/drawingml/2006/chart}'
-MAX_CELLS = 20000
+MAX_CELLS = 200000
 
 
 def flag(where, reason, view=None):
@@ -36,32 +37,259 @@ def literal(value):
     return re.sub(r'([\\`*_{}\[\]|])', r'\\\1', text)
 
 
+# One piece of a number format: a literal ("..", \\x, [$sym-409], a plain sign), a spacer (_x, *x),
+# a colour, or the digit pattern.
+FORMAT_PIECE = re.compile(r'''"(?P<quoted>[^"]*)"|\\(?P<escaped>.)|(?P<spacer>[_*].)
+    |\[\$(?P<symbol>[^\]-]*)(?:-[^\]]*)?\]|(?P<colour>\[(?:black|blue|cyan|green|magenta|red|white|yellow|color\s*\d+)\])
+    |(?P<general>general)|(?P<digits>(?:[\#0?]|\.(?=[\#0?])|(?<=[\#0?,]),|(?<=[\#0?])\.)+)|(?P<plain>[$£€¥()+\-: ])|(?P<other>.)''',
+                          re.X | re.I | re.S)
+
+
+def rounded(number, places, comma=''):
+    """The number to so many places, exact halves going up as a spreadsheet rounds them."""
+    with decimal.localcontext() as context:
+        context.rounding = decimal.ROUND_HALF_UP
+        return format(decimal.Decimal(f'{number:.15g}'), f'{comma}.{places}f')
+
+
+def same_number(a, b):
+    """Equal to the 15 significant digits a spreadsheet keeps, however large or small."""
+    return f'{a:.15g}' == f'{b:.15g}'
+
+
+def formatted_number(value, fmt):
+    """(text, exact) as a number format without percent shows the value, or None when the format is not one
+    that is understood (conditions, fractions, scientific notation, digits split by text).
+    exact is False when the text does not give the stored value back."""
+    parts = fmt_sections(fmt)
+    index = 1 if value < 0 and len(parts) > 1 else 2 if value == 0 and len(parts) > 2 else 0
+    before, after, pattern, general = [], [], None, False
+    for piece in FORMAT_PIECE.finditer(parts[index]):
+        kind, text = piece.lastgroup, piece[piece.lastgroup]
+        if kind == 'other':
+            return None
+        if kind in ('digits', 'general'):
+            if pattern is not None or general:
+                return None
+            pattern, general = (text, False) if kind == 'digits' else (None, True)
+        elif kind not in ('spacer', 'colour'):
+            (after if pattern is not None or general else before).append(text)
+    sign = '-' if value < 0 and index == 0 else ''
+    exact = True
+    if general:
+        digits = f'{abs(value):.15g}'
+    elif pattern is None:  # only text is shown, such as the dash accountants use for zero
+        digits, sign = '', ''
+        exact = value == 0 and ''.join(before).strip(' $£€¥') == '-'
+    else:
+        scale = 1000 ** (len(pattern) - len(pattern.rstrip(',')))
+        whole, _, places = pattern.rstrip(',').partition('.')
+        if ',' in places:
+            return None
+        number = abs(value) / scale
+        digits = rounded(number, len(places), ',' if ',' in whole else '')
+        # Thousands or millions give the value back only where a K, M or B after the number says so.
+        unit = ''.join(after).strip().lower()
+        exact = (same_number(float(digits.replace(',', '')) * scale, abs(value))
+                 and (scale == 1 or unit.startswith({1000: 'k', 1000 ** 2: 'm', 1000 ** 3: 'b'}.get(scale, ' '))))
+        head, dot, tail = digits.partition('.')
+        optional = len(places) - len(places.rstrip('#'))
+        while optional and tail.endswith('0'):
+            tail, optional = tail[:-1], optional - 1
+        zeros = whole.count('0')
+        if ',' not in whole:
+            head = head.zfill(zeros)
+        if not zeros and head == '0':
+            head = ''
+        digits = head + (dot if tail else '') + tail
+    text = (sign + ''.join(before) + digits + ''.join(after)).strip()
+    if value < 0 and index == 1 and not any(mark in text for mark in '-('):
+        exact = False  # only the colour says it is negative
+    return text, exact and bool(text)
+
+
+def fmt_sections(fmt):
+    """The ;-separated sections, leaving a ; that is quoted or escaped where it is."""
+    parts = ['']
+    for token in re.findall(r'"[^"]*"|\\.|[_*].|\[[^\]]*\]|.', fmt, re.S):
+        if token == ';':
+            parts.append('')
+        else:
+            parts[-1] += token
+    return parts
+
+
 def uncertain_format(fmt):
-    # These formats need a fuller display interpreter; never treat a literal % as scaling.
-    return bool(fmt and (';' in fmt or re.search(r'"[^\"]*%[^\"]*"|\\%|\[[<>=]', fmt)
-                         or ('%' in fmt and ('_' in fmt or '*' in fmt or fmt.count('%') > 1))))
+    # Percent formats beyond the simple ones are not reconstructed: a literal % must never be treated as scaling.
+    if not fmt or fmt.lower() == 'general' or fmt == '@':
+        return False
+    if '%' in fmt:
+        return bool(';' in fmt or re.search(r'"[^\"]*%[^\"]*"|\\%|\[[<>=]', fmt)
+                    or '_' in fmt or '*' in fmt or fmt.count('%') > 1)
+    return any(formatted_number(sample, fmt) is None for sample in (1.0, -1.0, 0.0))
+
+
+# One piece of a date or time format. Anything else (eras, conditions) is not understood.
+DATE_PIECE = re.compile(r'''"(?P<quoted>[^"]*)"|\\(?P<escaped>.)|(?P<spacer>[_*].)
+    |(?P<elapsed>\[(?:h+|m+|s+)\])|\[\$(?P<symbol>[^\]-]*)(?:-(?P<locale>[^\]]*))?\]
+    |(?P<colour>\[(?:black|blue|cyan|green|magenta|red|white|yellow|color\s*\d+)\])
+    |(?P<half>am/pm|a/p)|(?P<fraction>(?<=s)\.0{1,3}|(?<=s\])\.0{1,3})|(?P<field>y+|m+|d+|h+|s+)
+    |(?P<plain>[-/.,: ()$+])|(?P<other>.)''', re.X | re.I | re.S)
+MONTHS = ('January February March April May June July August September October November December').split()
+DAYS = 'Monday Tuesday Wednesday Thursday Friday Saturday Sunday'.split()
+
+
+def english(locale):
+    """True for a [$-409] style tag that keeps month and day names in English."""
+    if not locale or locale.lower().startswith('en') or locale.upper() in ('F800', 'F400'):
+        return True
+    try:
+        return int(locale, 16) & 0x3FF in (0, 9)
+    except ValueError:
+        return False
+
+
+def date_pieces(fmt):
+    """[kind, text] pieces of the first section of a date format, or None when it is not understood.
+    m is told apart as month or minute ('n') by the hours before it or the seconds after it."""
+    pieces, foreign = [], False
+    for match in DATE_PIECE.finditer(fmt_sections(fmt)[0]):
+        kind, text = match.lastgroup, match[match.lastgroup]
+        if match['locale'] is not None or match['symbol'] is not None:
+            foreign = foreign or not english(match['locale'])
+            kind, text = 'plain', match['symbol']
+        if kind == 'other':
+            return None
+        if kind == 'field':
+            kind, text = text[0].lower(), text.lower()
+        elif kind == 'elapsed':
+            text = text.lower()
+        elif kind in ('quoted', 'escaped'):
+            kind = 'plain'
+        if kind not in ('spacer', 'colour'):
+            pieces.append([kind, text])
+    fields = [p for p in pieces if p[0] in ('y', 'm', 'd', 'h', 's', 'elapsed')]
+    for i, piece in enumerate(fields):
+        if piece[0] == 'm' and len(piece[1]) <= 2:
+            before = fields[i - 1] if i else ['', '']
+            after = fields[i + 1] if i + 1 < len(fields) else ['', '']
+            if before[0] == 'h' or before[1].startswith('[h') or after[0] == 's':
+                piece[0] = 'n'
+    if foreign and any(k in ('m', 'd') and len(t) > 2 for k, t in pieces):
+        return None
+    return pieces
+
+
+def iso(value):
+    """A date, time or length of time written in full."""
+    if isinstance(value, datetime.timedelta):
+        sign, value = '-' if value < datetime.timedelta() else '', abs(value)
+        minutes, seconds = divmod(value.days * 86400 + value.seconds, 60)
+        milli = f'.{value.microseconds // 1000:03d}' if value.microseconds else ''
+        return f'{sign}{minutes // 60}:{minutes % 60:02d}:{seconds:02d}{milli}'
+    if isinstance(value, datetime.datetime) and value.time() == datetime.time():
+        return value.strftime('%Y-%m-%d')
+    if not isinstance(value, (datetime.datetime, datetime.time)):
+        return value.isoformat()
+    precision = 'milliseconds' if value.microsecond else 'seconds' if value.second else 'minutes'
+    if isinstance(value, datetime.time):
+        return value.isoformat(precision)
+    return value.isoformat(' ', precision)
+
+
+def shown_date(value, fmt):
+    """A date or time as its format shows it, followed by the full value when the text leaves part of
+    it out or the day and month could be read either way. Formats not understood give the full value."""
+    full = iso(value)
+    pieces = date_pieces(fmt) if fmt else None
+    fields = [(k, t) for k, t in pieces or [] if k in ('y', 'm', 'd', 'h', 'n', 's', 'elapsed')]
+    if not fields:
+        return full
+    kinds = {k for k, _ in fields}
+    day = value if isinstance(value, datetime.date) else None
+    length = value if isinstance(value, datetime.timedelta) else None
+    if length is not None:
+        if 'elapsed' not in kinds or kinds & {'y', 'm', 'd'} or length < datetime.timedelta():
+            return full
+        unit = next(t[1] for k, t in fields if k == 'elapsed')
+        total = length.days * 86400 + length.seconds
+        hour, minute, second = total // 3600, total // 60 % 60, total % 60
+        micro = length.microseconds
+    else:
+        if 'elapsed' in kinds or (day is None and kinds & {'y', 'm', 'd'}):
+            return full
+        clock = value if day is None else value.time()
+        hour, minute, second, micro = clock.hour, clock.minute, clock.second, clock.microsecond
+    half = any(k == 'half' for k, _ in pieces)
+    places = max((len(t) - 1 for k, t in pieces if k == 'fraction'), default=0)
+    out = []
+    for kind, text in pieces:
+        wide = len(text)
+        if kind == 'y':
+            out.append(f'{day.year % 100:02d}' if wide <= 2 else str(day.year))
+        elif kind == 'm':
+            name = MONTHS[day.month - 1]
+            out.append(str(day.month) if wide == 1 else f'{day.month:02d}' if wide == 2
+                       else name[:3] if wide == 3 else name[0] if wide == 5 else name)
+        elif kind == 'd':
+            name = DAYS[day.weekday()]
+            out.append(str(day.day) if wide == 1 else f'{day.day:02d}' if wide == 2
+                       else name[:3] if wide == 3 else name)
+        elif kind == 'h':
+            out.append(str((hour % 12 or 12) if half else hour).zfill(min(wide, 2)))
+        elif kind in ('n', 's'):
+            out.append(str(minute if kind == 'n' else second).zfill(min(wide, 2)))
+        elif kind == 'elapsed':
+            amount = {'h': total // 3600, 'm': total // 60, 's': total}[unit]
+            out.append(str(amount).zfill(wide - 2))
+        elif kind == 'fraction':
+            out.append('.' + f'{micro:06d}'[:wide - 1])
+        elif kind == 'half':
+            letters = text.split('/')[0 if hour < 12 else 1]
+            out.append(letters.upper() if wide > 3 else letters)
+        else:
+            out.append(text)
+    text = ''.join(out).strip()
+    if length is not None:  # the leading unit counts everything above it
+        covered = {'h': {'h'}, 'm': {'h', 'n'}, 's': {'h', 'n', 's'}}[unit]
+    else:
+        covered = set()
+    hidden = any(amount and kind not in kinds | covered for kind, amount in
+                 (('h', hour), ('n', minute), ('s', second)))
+    hidden = hidden or (micro and f'{micro:06d}'[places:].strip('0'))
+    ambiguous = False
+    if day is not None:
+        # A two-digit year is read back as 1930 to 2029, as Excel reads it.
+        short = all(len(t) <= 2 for k, t in fields if k == 'y')
+        hidden = hidden or not {'y', 'm', 'd'} <= kinds or (short and not 1930 <= day.year <= 2029)
+        order = [k for k, _ in fields if k in ('y', 'm', 'd')]
+        numeric = all(len(t) <= 2 for k, t in fields if k == 'm')
+        # Year first is clear with four digits (2025-01-02); with two (25/01/02) any of the three could be the year.
+        year_first = order[:1] == ['y']
+        ambiguous = (numeric and {'m', 'd'} <= kinds
+                     and (short if year_first else day.month != day.day and day.day <= 12))
+    return f'{literal(text)} (exact {full})' if hidden or ambiguous else literal(text)
 
 
 def shown(value, fmt):
     """The value roughly as the spreadsheet displays it."""
-    if isinstance(value, datetime.datetime):
-        if value.time() == datetime.time():
-            return value.strftime('%Y-%m-%d')
-        precision = 'milliseconds' if value.microsecond else 'seconds' if value.second else 'minutes'
-        return value.isoformat(' ', precision)
+    if isinstance(value, (datetime.date, datetime.time, datetime.timedelta)):
+        return shown_date(value, fmt)
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return literal(value)
     plain = f'{value:.15g}'
     if uncertain_format(fmt):
         return plain + ' (number format: ' + literal(fmt) + '; display not reconstructed)'
-    if fmt and '%' in fmt:
+    if not fmt or fmt.lower() == 'general' or fmt == '@':
+        return plain
+    if '%' in fmt:
         places = re.search(r'\.(0+)%', fmt)
-        text = f'{value * 100:.{len(places[1]) if places else 0}f}%'
-        return text if abs(float(text[:-1]) / 100 - value) < 1e-12 else f'{text} (exact {plain})'
-    symbol = re.search(r'\[\$([^-\]]+)|([$£€¥])', fmt or '')
-    if symbol:
-        return f'{symbol[1] or symbol[2]}{plain}'
-    return plain
+        text = rounded(value * 100, len(places[1]) if places else 0) + '%'
+        return text if same_number(float(text[:-1]) / 100, value) else f'{text} (exact {plain})'
+    text, exact = formatted_number(value, fmt)
+    if exact:
+        return literal(text)
+    return f'{literal(text)} (exact {plain})' if text else plain
 
 
 def table(rows):

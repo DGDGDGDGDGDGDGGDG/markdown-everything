@@ -4,6 +4,7 @@ PDFium (pypdfium2) reads page objects and text, renders and writes pages; pdfmin
 document catalogue (annotations, form fields, links, layers); pdfplumber's line-based table finder
 finds tables. All positions are in page space: the page as displayed, origin top left, y downwards.
 """
+import bisect
 import ctypes
 import getpass
 import marshal
@@ -704,10 +705,32 @@ class Page:
                 if char.ink and size < 2 and char.ink[3] - char.ink[1] > 2.5 * size:
                     face = raw.FPDFTextObj_GetFont(obj)
                     tiny.append((len(result) - 1, ctypes.addressof(face.contents)))
+        self._mark_drawn_spaces(result, order)
         if tiny:
             _size_by_ink(result, tiny)
         self._name_unmapped(result, {index for index, _ in tiny})
         return textlayer.repair_chars(result), set(objects)
+
+    def _mark_drawn_spaces(self, result, order):
+        """Flag each character before which the page draws a space. PDFium gives no character for a space that is
+        a text object of its own, and the letters round it may stand too close for the gap alone to show it."""
+        read = {item[2] for item in result}
+        empty = sorted((sequence, self._to_page.point(matrix.e, matrix.f))
+                       for kind, _, matrix, sequence in self._walk()
+                       if kind == raw.FPDF_PAGEOBJ_TEXT and sequence not in read)
+        if not empty:
+            return
+        sequences = [sequence for sequence, _ in empty]
+        for (before, _, first), (char, _, last) in zip(result, result[1:]):
+            dx, dy = char.dir
+            width = (char.x - before.x) * dx + (char.y - before.y) * dy
+            for _, (x, y) in empty[bisect.bisect_right(sequences, first):bisect.bisect_left(sequences, last)]:
+                along = (x - before.x) * dx + (y - before.y) * dy
+                off = (y - before.y) * dx - (x - before.x) * dy
+                # only between two letters or figures of one size: in formulas such a space is spacing, not a word break
+                if 0 < along < width and abs(off) < .1 * char.size and before.c.isalnum() and char.c.isalnum() \
+                        and abs(before.size - char.size) < .1:
+                    char.spaced = True
 
     def _name_unmapped(self, result, bitmap=frozenset()):
         """Give characters PDFium reported as U+FFFD the glyph their code stands for in the font (see glyphcodes), and

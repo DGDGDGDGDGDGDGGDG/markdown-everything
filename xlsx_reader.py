@@ -21,13 +21,14 @@ MAX_LINK_CELLS = 10000
 
 # Built-in number formats from the Office Open XML standard (ECMA-376 part 1, 18.8.30).
 # Other ids below 164 depend on the reader's language (for example East Asian dates).
+# 14 and 22 follow the computer's region; they are written as US English Excel shows them.
 BUILTIN_FORMATS = {
     0: 'General', 1: '0', 2: '0.00', 3: '#,##0', 4: '#,##0.00',
     5: '"$"#,##0_);("$"#,##0)', 6: '"$"#,##0_);[Red]("$"#,##0)',
     7: '"$"#,##0.00_);("$"#,##0.00)', 8: '"$"#,##0.00_);[Red]("$"#,##0.00)',
     9: '0%', 10: '0.00%', 11: '0.00E+00', 12: '# ?/?', 13: '# ??/??',
-    14: 'mm-dd-yy', 15: 'd-mmm-yy', 16: 'd-mmm', 17: 'mmm-yy', 18: 'h:mm AM/PM',
-    19: 'h:mm:ss AM/PM', 20: 'h:mm', 21: 'h:mm:ss', 22: 'm/d/yy h:mm',
+    14: 'm/d/yyyy', 15: 'd-mmm-yy', 16: 'd-mmm', 17: 'mmm-yy', 18: 'h:mm AM/PM',
+    19: 'h:mm:ss AM/PM', 20: 'h:mm', 21: 'h:mm:ss', 22: 'm/d/yyyy h:mm',
     37: '#,##0_);(#,##0)', 38: '#,##0_);[Red](#,##0)', 39: '#,##0.00_);(#,##0.00)',
     40: '#,##0.00_);[Red](#,##0.00)',
     41: r'_(* #,##0_);_(* \(#,##0\);_(* "-"_);_(@_)',

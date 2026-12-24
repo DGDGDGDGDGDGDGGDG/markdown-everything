@@ -61,6 +61,15 @@ class Rect:
     __slots__ = ('x0', 'y0', 'x1', 'y1')
 
     def __init__(self, *args):
+        if len(args) == 1:
+            item = args[0]
+            if type(item) is Rect:  # the two commonest forms, built millions of times
+                self.x0, self.y0, self.x1, self.y1 = item.x0, item.y0, item.x1, item.y1
+                return
+            if type(item) is tuple and len(item) == 4:
+                x0, y0, x1, y1 = item
+                self.x0, self.y0, self.x1, self.y1 = float(x0), float(y0), float(x1), float(y1)
+                return
         values = []
         for item in args:
             if isinstance(item, (int, float)):
@@ -131,10 +140,12 @@ class Rect:
         return Rect(min(self.x0, other.x0), min(self.y0, other.y0), max(self.x1, other.x1), max(self.y1, other.y1))
 
     def intersects(self, other):
-        other = Rect(other)
-        if self.is_empty or other.is_empty:
+        if type(other) is not Rect:
+            other = Rect(other)
+        x0, y0, x1, y1, u0, v0, u1, v1 = self.x0, self.y0, self.x1, self.y1, other.x0, other.y0, other.x1, other.y1
+        if x0 >= x1 or y0 >= y1 or u0 >= u1 or v0 >= v1:
             return False
-        return not (self & other).is_empty
+        return not (max(x0, u0) >= min(x1, u1) or max(y0, v0) >= min(y1, v1))
 
     def contains(self, other):
         if len(other) == 2:  # a point: the left and top edges belong to the rectangle, the others do not

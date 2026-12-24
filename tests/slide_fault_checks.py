@@ -94,4 +94,61 @@ arrow([(450, 156), (450, 200), (300, 200), (300, 260)], [(300, 260), (297, 253),
 arrow([(110, 156), (265, 265)], [(265, 265), (258, 264), (262, 258)])
 found = [line for line, _ in picture_text.arrows(page)]
 assert found == ['Store -> Billing', 'Sales -> Billing'], found
+# a grid of figures with no rules beside a slide's text is its own table, not the ends of the text's lines
+page = pymupdf.open().new_page(width=720, height=405)
+for row in range(6):
+    page.insert_text((40, 100 + 18 * row), f'Point {"abcdef"[row]} about the block', fontsize=14)
+    for col in range(5):
+        page.insert_text((400 + 30 * col, 102 + 18 * row), str(10 * row + col), fontsize=10)
+grids = structure.value_grids(page, structure.placed_words(page))
+assert [len(grids), grids[0]['header'], len(grids[0]['rows'])] == [1, ['0', '1', '2', '3', '4'], 5], grids
+text = structure.page_text(page, grids)[0]
+assert 'Point a about the block\n' in text + '\n' and '10 11 12' not in text, text
+
+# a full stop set against one side of a fraction, or a sum sign beside it, does not leave the fraction flat
+word = lambda x0, top, x1, bottom, text, n: (x0, top, x1, bottom, text, 0, n, 0)
+folded = structure.fold_fractions([word(100, 100, 130, 110, 'are', 0), word(141, 97, 145, 104, 'p', 1),
+                                   word(137, 100, 154, 113, '1−p.', 2)], [(136, 150, 105)], 600)[0]
+assert [w[4] for w in folded] == ['are', '(p)/(1−p).'], folded
+folded = structure.fold_fractions([word(100, 100, 130, 110, 'is', 0), word(141, 96, 145, 103, '1', 1),
+                                   word(141, 106, 145, 113, 'n', 2), word(148, 97, 162, 109, '∑n', 3)],
+                                  [(140, 146, 105)], 600)[0]
+assert [w[4] for w in folded] == ['is', '(1)/(n)', '∑n'], folded
+
+# an accent printed as a character of its own does not stop a whole equation taking the place of its pieces
+assert equation_layout.put_in_place('ˆθ = a\nb', ['θ̂=a/b']) == 'θ̂=a/b'
+
+# open arrowheads, and a bent connector
+page = pymupdf.open().new_page()
+box(60, 120, 'Client')
+box(400, 120, 'Server')
+box(400, 300, 'Database')
+shape = page.new_shape()
+shape.draw_line((160, 138), (400, 138))
+shape.finish(color=(0, 0, 0), closePath=False)
+shape.commit()
+shape = page.new_shape()
+shape.draw_polyline([(395, 135), (400, 138), (395, 141)])
+shape.finish(color=(0, 0, 0), closePath=False)
+shape.commit()
+shape = page.new_shape()
+shape.draw_bezier((470, 156), (490, 200), (490, 260), (470, 300))
+shape.finish(color=(0, 0, 0), closePath=False)
+shape.commit()
+shape = page.new_shape()
+shape.draw_polyline([(470, 300), (469, 293), (475, 294), (470, 300)])
+shape.finish(color=(0, 0, 0), fill=(0, 0, 0))
+shape.commit()
+found = [line for line, _ in picture_text.arrows(page)]
+assert found == ['Client -> Server', 'Server -> Database'], found
 print('slide fault checks passed')
+
+# but a plain table with no rules keeps each row's label with its figures
+for heading in (('2021', '2022', '2023'), ('North', 'South', 'West')):
+    page = pymupdf.open().new_page(width=720, height=405)
+    for row, (label, *figures) in enumerate([('', *heading), ('Revenue', '120', '135', '150'), ('Costs', '80', '85', '90'),
+                                             ('Staff count', '12', '14', '15')]):
+        for x, value in zip((60, 300, 400, 500), (label, *figures)):
+            if value:
+                page.insert_text((x, 120 + 24 * row), value, fontsize=14)
+    assert structure.value_grids(page, structure.placed_words(page)) == []

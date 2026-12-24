@@ -35,6 +35,7 @@ CMEX = {
 }
 
 
+@lru_cache(maxsize=None)  # asked for every character of every page, about a few font names
 def large_symbol_font(font):
     """TeX's large-symbol font, under its usual names (cmex10, CMEX7, a subset prefix such as ABCDEF+CMEX10)."""
     return bool(re.match(r'(?:[A-Z]{6}\+)?(?:CMEX|cmex)\d*$', font or ''))
@@ -60,6 +61,8 @@ def large_symbol_text(span):
 def page_words(page):
     """page.get_text('words'), with the real signs for characters drawn in TeX's large-symbol font."""
     found = page.get_text('words', sort=False)
+    if not any(large_symbol_font(font[3]) for font in page.get_fonts()):
+        return found  # most pages: no character-by-character pass is needed
     signs = {}
     for b, block in enumerate(page.get_text('rawdict')['blocks']):
         for l, line in enumerate(block.get('lines', [])):
@@ -1638,12 +1641,26 @@ def equation_lines(page, fractions=None):
             if not part:
                 continue
             base = sum(c[2] for c in part) / len(part)
-            small = [c for c in kept if c[3] <= .85 * size and abs(c[2] - base) <= .75 * size
-                     and any(-.5 * size <= c[0] - m[1] <= .3 * size for m in part if abs(m[2] - base) <= .35 * size)]
+            near = sorted((c for c in kept if c[3] <= .85 * size and abs(c[2] - base) <= .75 * size), key=lambda c: c[0])
+            small = [c for c in near if any(-.5 * size <= c[0] - m[1] <= .3 * size for m in part if abs(m[2] - base) <= .35 * size)]
+            rest = []  # the rest of a script, such as the 1 of "t+1", follows the script's own characters
+            for c in near:
+                if c not in small and any(-.3 * size <= c[0] - s[1] <= .3 * size and abs(c[2] - s[2]) < .2 * size
+                                          for s in small + rest):
+                    rest.append(c)
+            # a long superscript over a long subscript cannot be told apart by place along the line: leave those
+            if not any(a[0] < b[1] - .5 and b[0] < a[1] - .5 and abs(a[2] - b[2]) >= .2 * size for a in rest for b in small + rest):
+                small += rest
             lines[column].append((base, sorted(part + small)))
+    # a bar on a line's axis that was not read as a fraction: the line written without it would have lost a part
+    unread = [b for b in drawn_bars(page) if b[1] - b[0] <= width * .5
+              and not any(abs(b[2] - s[2]) < 1 and s[0] - 1 <= b[0] and b[1] <= s[1] + 1 for s in spans)]
     result = []
     for column, (left, right) in columns.items():
-        joined_equations(lines[column], left, right, size, result)
+        whole = [(base, members) for base, members in lines[column]
+                 if not any(left <= b[0] and b[1] <= right and b[1] > members[0][0] and abs(b[2] - (base - .25 * size)) < .4 * size
+                            for b in unread)]
+        joined_equations(whole, left, right, size, result)
     return result
 
 
@@ -1896,7 +1913,12 @@ def tolerant_columns(group):
     if span < 200:
         return None
     best = None
+    starts, ends = sorted(b[0] for b in group), sorted(b[2] for b in group)
     for x in range(int(low + .3 * span), int(low + .7 * span) + 1, 2):
+        # counted from the sorted edges first: most places are crossed too often to be worth listing the boxes
+        count = len(group) - bisect_right(ends, x - 5) - (len(group) - bisect_left(starts, x + 5))
+        if count > max(2, .1 * len(group)) or (best and count > best[0]):
+            continue
         crossing = [b for b in group if b[0] < x + 5 and b[2] > x - 5]
         if len(crossing) > max(2, .1 * len(group)):
             continue
@@ -2058,8 +2080,10 @@ def grid_cuts(group):
     return cuts
 
 
-def reading_order(boxes):
-    """boxes: [(x0, y0, x1, y1, item)]. Return (items in reading order, whether columns were found)."""
+def reading_order(boxes, gutter=10):
+    """boxes: [(x0, y0, x1, y1, item)]. Return (items in reading order, whether columns were found).
+
+    `gutter` is the least width that parts two columns."""
     columns = False
 
     def gaps(group, low, high, minimum):
@@ -2084,7 +2108,7 @@ def reading_order(boxes):
         nonlocal columns
         if len(group) < 2:
             return group
-        cuts = gaps(group, 0, 2, 10)
+        cuts = gaps(group, 0, 2, gutter)
         if cuts and shared_rows(group, cuts):  # a clear gutter: finish one column before the next
             parts = [[] for _ in range(len(cuts) + 1)]
             for box in group:
@@ -2695,6 +2719,24 @@ def stacked_cells(page, found):
     return result
 
 
+def label_value_spans(lines, height):
+    """The two column spans of lines that are each a short label and a value, both from a fixed left edge, or None."""
+    pairs = []
+    for line in lines:
+        runs = sorted(runs_of(line['items'], height), key=lambda r: r[0])
+        if len(runs) != 2:
+            return None
+        pairs.append(runs)
+    lefts = [[pair[i][0] for pair in pairs] for i in (0, 1)]
+    if any(max(own) - min(own) > 2 for own in lefts) or max(p[0][2] for p in pairs) + height > min(lefts[1]) \
+            or median(len(p[0][4]) for p in pairs) > 30 or sum(p[0][4][:1].islower() for p in pairs) * 4 > len(pairs):
+        return None  # lines of prose in two columns are longer than labels and carry on mid-sentence
+    starts = [{round(w[0] / 3) for w in line['items'] if w[0] > min(lefts[1]) + height} for line in lines]
+    if any(sum(x in own for own in starts) * 5 >= len(lines) * 4 for x in set().union(*starts)):
+        return None  # words that start at one place on nearly every line: the values are columns of their own
+    return [[min(lefts[i]), max(p[i][2] for p in pairs)] for i in (0, 1)]
+
+
 def plain_rule_tables(rules, found, height, chars, drawings=(), stacks=()):
     """Tables of figures set between horizontal rules, one printed line to a row.
 
@@ -2745,8 +2787,8 @@ def plain_rule_tables(rules, found, height, chars, drawings=(), stacks=()):
         body = [w for band in group[1:] for w in band[2]]
         # A raised figure after a figure (a power) would be flattened into its cell.
         if len({w[5:8] for w in inside}) != len(inside) \
-                or has_power(chars, pdfengine.Rect(left - 3, group[0][0], right + 3, group[-1][1])):
-            continue
+                or has_power(chars, pdfengine.Rect(left - 3, group[0][1], right + 3, group[-1][1])):
+            continue  # a raised figure in the heading (a length of 2^10) loses nothing the plain line would keep
         lines = line_groups(body, height * .45)
         # a line of one run is a group name, not a row of cells: it takes no part in finding the columns
         def is_section(line):
@@ -2768,7 +2810,12 @@ def plain_rule_tables(rules, found, height, chars, drawings=(), stacks=()):
                     spans[-1][1] = x
                 else:
                     spans.append([x, x])
-        if not 3 <= len(spans) <= 14:
+        # Short labels and long values, each set from one left edge under a ruled heading: the values' own word
+        # gaps, lining up by chance, would part them into more columns than there are.
+        paired = len(group) == 2 and len(lines) + len(sections) >= 4 and label_value_spans(lines + sections, height)
+        if paired:
+            spans, lines, sections = paired, sorted(lines + sections, key=lambda l: l['y']), []
+        if not 2 <= len(spans) <= 14:
             continue
         def which(w):
             middle = (w[0] + w[2]) / 2
@@ -2811,7 +2858,14 @@ def plain_rule_tables(rules, found, height, chars, drawings=(), stacks=()):
         written = sum(cell in fraction_texts for row in data for cell in row[1:])
         # one row is enough when it is a full row under the heading and holds stacked fractions
         single = len(rows) == 1 and written and all(rows[0])
-        if columns < 3 or (len(data) < 2 and not single) or len(figures) < .7 * len(data) * (columns - 1):
+        if columns == 2:
+            # Two columns are also how prose and lists are set, so the rules must say more: one under every row and
+            # figures on the right, or a ruled heading over short labels and their values.
+            every_row = len(group) >= 4 and all(band[4] == 1 for band in group) and len(data) == len(rows) \
+                and all(re.fullmatch(r'[-+(\u2212$\u00a3\u20ac]*\d[\d,. %)]*', row[1]) for row in data)
+            if not (every_row or (paired and len(heads) == 1 and all(heads[0]))):
+                continue
+        elif (len(data) < 2 and not single) or len(figures) < .7 * len(data) * (columns - 1):
             continue
         # groups of rows parted by faint rules, each named once: the name is written on each of its rows
         separators = faint_rules(drawings, left, right, group[0][1], group[-1][1])
@@ -2824,7 +2878,7 @@ def plain_rule_tables(rules, found, height, chars, drawings=(), stacks=()):
         # a label set halfway down the rows it names leaves their first cells empty: not a group name, not read here
         if sections and sum(bool(row[0]) for row in data) < .8 * len(data):
             continue
-        if sum(any(c.isdigit() for c in cell) for cell in figures) < .7 * len(figures) and not word_rows(rows, columns):
+        if columns > 2 and sum(any(c.isdigit() for c in cell) for cell in figures) < .7 * len(figures) and not word_rows(rows, columns):
             continue
         header = [clean(' '.join(row[i] for row in heads if row[i])) for i in range(columns)]
         rows = filled_down(rows)
@@ -3168,7 +3222,122 @@ def checked_tables(page):
             overlapping = []
         if not overlapping:
             good.append(table)
+    # Tables between horizontal rules whose rows the readers above broke up or ran together.
+    from banded_tables import pieces, rows_between_rules
+    try:
+        upright, flat, _ = pieces(page, drawings)
+        between = rows_between_rules(page, placed, upright, flat)
+    except Exception:  # an optional reader never costs the page
+        between = []
+    for table in between:
+        rect = pdfengine.Rect(table['bbox'])
+        overlapping = [t for t in good if rect.intersects(pdfengine.Rect(t['bbox']))
+                       and (rect & pdfengine.Rect(t['bbox'])).height > 3]
+        # It takes the place of tables inside it that part fewer columns (their columns ran together) or that are
+        # pieces of it, and of one larger table whose text ran into a single cell.
+        inner = all((rect + (-3, -3, 3, 3)).contains(pdfengine.Rect(t['bbox'])) for t in overlapping)
+        jammed = all(len(t['header']) < len(table['header'])
+                     and max(len(c) for row in [t['header'], *t['rows']] for c in row) > 150 for t in overlapping)
+        width = len(table['header'])
+        # (a column written on almost no row is not one of its own: a word of the labels fell into it)
+        filled = [sum(sum(bool(row[i]) for row in t['rows']) * 2 > len(t['rows']) for i in range(len(t['header'])))
+                  for t in overlapping]
+        fewer = all(n < width or n == width < len(t['header']) for n, t in zip(filled, overlapping))
+        shattered = len(overlapping) >= 3 and all(len(t['header']) == width for t in overlapping)
+        # or where rules part its rows and a table found first ran the lines of one row into several
+        split = table['parted'] and len(overlapping) == 1 and len(overlapping[0]['header']) == width \
+            and len(overlapping[0]['rows']) > len(table['rows']) \
+            and any('\n' in c for row in overlapping[0]['rows'] for c in row)
+        if jammed or inner and (fewer or shattered or split):
+            good = [t for t in good if t not in overlapping] + [table]
+    # Statements on shaded rows: taken only where they hold everything the tables found there before held.
+    from banded_tables import shaded_tables
+    try:
+        statements = shaded_tables(page, placed, pieces(page, drawings)[2])
+    except Exception:  # an optional reader never costs the page
+        statements = []
+    for table in statements:
+        rect = pdfengine.Rect(table['bbox'])
+        overlapping = [t for t in good if rect.intersects(pdfengine.Rect(t['bbox']))
+                       and (rect & pdfengine.Rect(t['bbox'])).height > 3]
+        def amounts(*tables):
+            return Counter(re.sub(r'\D', '', ''.join(c for t in tables for row in [t.get('unspread', t['header']), *t['rows']] for c in row)))
+
+        def said(*tables):
+            return Counter(w for t in tables for row in [t.get('unspread', t['header']), *t['rows']] for c in row
+                           for w in re.findall(r'[^\W\d_]{2,}', c))
+        if all(rect.y0 - 8 <= t['bbox'][1] and t['bbox'][3] <= rect.y1 + 8 for t in overlapping) \
+                and not amounts(*overlapping) - amounts(table) and not said(*overlapping) - said(table):
+            good = [t for t in good if t not in overlapping] + [table]
+    from banded_tables import acronym_lists
+    try:
+        listed = acronym_lists(page, placed)
+    except Exception:  # an optional reader never costs the page
+        listed = []
+    good += [t for t in listed
+             if not any(pdfengine.Rect(t['bbox']).intersects(pdfengine.Rect(old['bbox'])) for old in good)]
+    good += [grid for grid in value_grids(page, placed)
+             if not any(pdfengine.Rect(grid['bbox']).intersects(pdfengine.Rect(t['bbox'])) for t in good)]
     return good, rejected
+
+
+GRID_VALUE = re.compile(r'[-+−]?\d{1,4}(?:\.\d{1,3})?%?')
+
+
+def value_grids(page, placed):
+    """Grids of figures with no rules set beside a slide's text, such as a block of pixel values next to bullets.
+
+    Read row by row with the page, their rows are joined to the lines of the text that happen to stand level with
+    them. A grid is three or more evenly spaced rows of the same three or more figures, column under column.
+    """
+    if page.rect.width <= page.rect.height:
+        return []
+    found = [w for w, _ in placed]
+    runs, beside, labelled = [], {}, set()
+    for row in visual_rows(found):
+        row = sorted(row, key=lambda w: w[0])
+        groups = [[]]
+        for w in row:  # figures with no word between them, near enough to one another to be one row of a grid
+            if not GRID_VALUE.fullmatch(w[4]) or groups[-1] and w[0] - groups[-1][-1][2] > 6 * (w[3] - w[1]):
+                groups.append([])
+            if GRID_VALUE.fullmatch(w[4]):
+                groups[-1].append(w)
+        for group in groups:
+            if len(group) >= 3:
+                runs.append(group)
+                beside[id(group)] = len(row) > len(group)
+                # a few words set like the figures, on their baseline and before them: the row's own label
+                height = group[0][3] - group[0][1]
+                left = [w for w in row if w[2] <= group[0][0]]
+                if 0 < len(left) <= 8 and all(abs(w[3] - w[1] - height) < .2 * height
+                                              and abs(w[3] - group[0][3]) < .15 * height for w in left):
+                    labelled.add(id(group))
+    grids = []
+    for run in sorted(runs, key=lambda r: (r[0][1], r[0][0])):
+        height = run[0][3] - run[0][1]
+        for grid in grids:
+            last = grid[-1]
+            step = run[0][1] - last[0][1]
+            if len(last) == len(run) and 0 < step < 3 * height \
+                    and all(abs((a[0] + a[2]) - (b[0] + b[2])) < 2 * height for a, b in zip(last, run)) \
+                    and (len(grid) < 2 or abs(step - (last[0][1] - grid[-2][0][1])) < .3 * height):
+                grid.append(run)
+                break
+        else:
+            grids.append([run])
+    tables = []
+    for grid in grids:
+        if len(grid) < 3 or not any(beside[id(run)] for run in grid):
+            continue  # nothing beside it: the page's own reading keeps its rows
+        if all(id(run) in labelled for run in grid[1:]):  # (the first row may be the column headings)
+            continue  # a plain table: taking the figures out would part them from their labels
+        rows = [[w[4] for w in run] for run in grid]
+        inside = [w for run in grid for w in run]
+        tables.append({'header': rows[0], 'rows': rows[1:], 'words': {w[5:8] for w in inside}, 'covered': False,
+                       'fractions': 0, 'rule': True,
+                       'bbox': [min(w[0] for w in inside), min(w[1] for w in inside),
+                                max(w[2] for w in inside), max(w[3] for w in inside)]})
+    return tables
 
 
 def table_notes_out(table, placed):
@@ -3474,7 +3643,7 @@ def cut_at(line, x):
 FIGURE_CELL = re.compile(r'[-+(\u2013\u2212$]?\d[\d.,]*[%BMKx]?\)?[*\u2020]?|[-\u2013\u2014]')
 
 
-def two_columns(found, width):
+def two_columns(found, width, close=False):
     """The words of a page set in two columns from top to bottom as [left, right, lines that span both], or None.
 
     Unlike column_joins this does not need the lines of the two columns to stand at the same heights: it looks for an
@@ -3524,7 +3693,9 @@ def two_columns(found, width):
         spans = [(min(p[0][1] for p in side), max(p[0][3] for p in side)) for side in (left, right)]
         if min(spans[0][1], spans[1][1]) - max(spans[0][0], spans[1][0]) < 60:
             continue
-        score = len(left) + len(right) - 4 * len(across)
+        # of two places as good, the one that fewer pieces of any length cross: a point inside a column's right edge
+        # puts its short lines on both columns, and what stands level with them goes with those
+        score = (len(left) + len(right) - 4 * len(across), -len(sides[2]) if close else 0)
         if best is None or score > best[0]:
             best = (score, x, sides)
     if best is None:
@@ -3702,7 +3873,7 @@ def wide_table(found, width):
     return top, bottom
 
 
-def column_parts(found, width):
+def column_parts(found, width, close=False):
     """The words of a page with two columns as [left column, right column, lines that span both, block above the
     columns], or None.
 
@@ -3721,12 +3892,12 @@ def column_parts(found, width):
     table = wide_table(found, width)
     if table:
         block, rest = split(table[1], table[0])
-        parts = two_columns(rest, width)
+        parts = two_columns(rest, width, close)
         if not parts:  # what stands above the table is no column either: the columns start below it
             block, rest = split(table[1])
-            parts = two_columns(rest, width)
+            parts = two_columns(rest, width, close)
         return parts and [parts[0], parts[1], parts[2] + block, []]
-    parts = two_columns(found, width)
+    parts = two_columns(found, width, close)
     if parts:
         return [*parts, []]
     if not found:
@@ -3740,7 +3911,7 @@ def column_parts(found, width):
     crossing = sorted({y for x0, x1, y in spans.values() if x0 < .45 * width and x1 > .55 * width and y < .7 * height})
     for y in crossing:
         above, below = split(y)
-        parts = two_columns(below, width)
+        parts = two_columns(below, width, close)
         if not parts:
             continue
         prose = Counter(w[5:7] for w in above)
@@ -3897,7 +4068,43 @@ def joined_roots(words, bars, size):
     return words, bars
 
 
+MANY_FRACTIONS = 8  # a page of prose with this many fractions is read by its columns, each on its own
+LONG_NUMBER = re.compile(r'\d,?\d{3}')
+
+
 def fold_fractions(words, bars, width):
+    """fold_in_column, one column at a time on a page of two with many fractions: the words across the gutter are
+    within reach of a fraction at a column's edge, but are no part of its line."""
+    if not words or len(bars) < MANY_FRACTIONS:
+        return fold_in_column(words, bars, width)
+    size = median(w[3] - w[1] for w in words)
+    # the columns are found without what stands on the bars: two rows of small figures side by side pass for a table
+    clear = [w for w in words if not any(w[0] < r and w[2] > l and abs((w[1] + w[3]) / 2 - y) < 1.15 * size for l, r, y in bars)]
+    parts = column_parts(clear, width, close=True)
+    if not parts or not parts[0] or not parts[1]:
+        return fold_in_column(words, bars, width)
+    gutter = (max(w[2] for w in parts[0]) + min(w[0] for w in parts[1])) / 2
+    spanning = [(w[1] - size, w[3] + size) for part in parts[2:] for w in part if w[0] < gutter < w[2]]
+
+    def column(left, right, y):
+        if any(top <= y <= bottom for top, bottom in spanning):
+            return 2
+        return 0 if (left + right) / 2 < gutter else 1
+
+    out, folded = [], []
+    for n in range(3):
+        part = [w for w in words if column(w[0], w[2], (w[1] + w[3]) / 2) == n]
+        if not part:
+            continue
+        found, sides = fold_in_column(part, [b for b in bars if column(*b) == n], width)
+        # a fraction at the column's edge is not widened into the gutter, which has to stay open
+        low, high = min(w[0] for w in part), max(w[2] for w in part)
+        out += [w if low <= w[0] and w[2] <= high else (max(w[0], low), w[1], min(w[2], high), *w[3:]) for w in found]
+        folded += sides
+    return out, folded
+
+
+def fold_in_column(words, bars, width):
     """Words with each stacked fraction of a printed line written in that line as top/bottom.
 
     A fraction drawn inside a line sets its top above the line and its bottom below it, so reading the words row by
@@ -3911,16 +4118,35 @@ def fold_fractions(words, bars, width):
     size = median(w[3] - w[1] for w in words)
     words, folded = list(words), []
     words, bars = joined_roots(words, bars, size)
+
+    def in_prose(bar):
+        # a word of the sentence stands level with the bar, beside it: the fraction sits inside a line of text
+        left, right, y = bar
+        return any((w[2] <= left + 1 or w[0] >= right - 1) and max(left - w[2], w[0] - right) <= 1.2 * size
+                   and abs((w[1] + w[3]) / 2 - y) <= .22 * size and sum(map(str.isalpha, w[4])) >= 2 for w in words)
+
+    lines_bars = [b for b in bars if in_prose(b)]
     for left, right, y in sorted(bars, key=lambda b: b[1] - b[0]):
         if not 2.5 <= right - left <= width * .4 or \
-                any(b != (left, right, y) and abs(b[0] - left) < 3 and abs(b[1] - right) < 3 and abs(b[2] - y) < 3 * size for b in bars):
+                any(b != (left, right, y) and abs(b[0] - left) < 3 and abs(b[1] - right) < 3 and abs(b[2] - y) < 3 * size
+                    and not (b in lines_bars and (left, right, y) in lines_bars) for b in bars):
             continue  # ruled lines of a table or a form
         over = [w for w in words if w[0] < right and w[2] > left and abs((w[1] + w[3]) / 2 - y) < 1.15 * size]
         if any('√' in w[4] and w[0] < left - 3 and w[1] - 3 <= y <= w[1] + .5 * (w[3] - w[1]) for w in over):
             continue  # the line over a root
-        inside = [w for w in over if w[0] >= left - 2.5 and w[2] <= right + 2.5]
-        top = [w for w in inside if (w[1] + w[3]) / 2 < y - .2 * size]
-        bottom = [w for w in inside if (w[1] + w[3]) / 2 > y + .2 * size]
+        if (left, right, y) in lines_bars:
+            # in closely set text the fraction of the next or the last line comes near: what is nearer its bar is its own
+            others = [b for b in lines_bars if abs(b[2] - y) >= .6 * size]  # not the bars of this line
+            over = [w for w in over if not any(
+                w[0] < r and w[2] > l and abs((w[1] + w[3]) / 2 - at) < abs((w[1] + w[3]) / 2 - y) for l, r, at in others)]
+        # a comma or full stop set tight against one side belongs to the sentence, not to the fraction
+        tails = {id(w): w[4][-1] for w in over if w[0] >= left - 2.5 and right + 2.5 < w[2] <= right + .6 * size
+                 and len(w[4]) > 1 and w[4][-1] in '.,;:'}
+        inside = [w for w in over if w[0] >= left - 2.5 and (w[2] <= right + 2.5 or id(w) in tails)]
+        # the small type of a fraction inside a line sits closer to the bar than the type of the page does
+        top = [w for w in inside if (w[1] + w[3]) / 2 < y - .2 * min(size, .8 * (w[3] - w[1]))]
+        bottom = [w for w in inside if (w[1] + w[3]) / 2 > y + .2 * min(size, .8 * (w[3] - w[1]))
+                  or id(w) in tails and w[1] > y - .6 * size and w[3] > y + .6 * size]  # the mark makes its box taller
         if not top or not bottom or len(top) > 8 or len(bottom) > 8 or len(inside) != len(over) or len(top) + len(bottom) != len(inside):
             continue  # words run past the bar, or through it
         if any(b[0] - a[2] > 1.5 * size for side in (top, bottom) for a, b in zip(sorted(side), sorted(side)[1:])
@@ -3928,21 +4154,42 @@ def fold_fractions(words, bars, width):
             continue  # words set far apart, such as the labels along an axis, are no one side of a fraction
         hosts = [w for w in words if (w[2] <= left + 1 or w[0] >= right - 1) and max(left - w[2], w[0] - right) <= 1.2 * size
                  and abs((w[1] + w[3]) / 2 - y) <= .22 * size and w[3] - w[1] >= .7 * size]
-        if not hosts:
+        # A fraction wrapped onto a line of its own has no word beside it: its small type, both sides centred on a
+        # bar just as wide as the longer one, says it is one.
+        plain = [side for side in ([w for w in s if id(w) not in tails] for s in (top, bottom)) if side]  # no mark
+        alone = not hosts and bool(plain) and all(w[3] - w[1] < .8 * size for side in plain for w in side) \
+            and all(abs(min(w[0] for w in side) + max(w[2] for w in side) - left - right) < 2 for side in plain) \
+            and max(max(w[2] for w in side) - min(w[0] for w in side) for side in plain) > right - left - 2
+        # nothing else stands level with either side: in a table, the cells of the same row do
+        alone = alone and not any(abs((o[1] + o[3]) - (w[1] + w[3])) < .8 * size
+                                  and max(left - o[2], o[0] - right) <= 3 * size
+                                  for w in inside for o in words if o[2] <= left or o[0] >= right)
+        # alone, an underlined line over a centred one looks the same: a phrase, a year or a total is no side
+        alone = alone and not any(sum(len(w[4]) > 1 and has_letters(w[4]) for w in side) > 1
+                                  or any(LONG_NUMBER.search(w[4]) for w in side) for side in (top, bottom))
+        if not hosts and not alone:
             continue
         if any(abs((o[1] + o[3]) / 2 - (w[1] + w[3]) / 2) < .25 * size and max(o[0] - w[2], w[0] - o[2]) < .45 * size
-               for w in inside for o in words if o[2] <= left or o[0] >= right):
+               for w in inside if id(w) not in tails  # the mark's box reaches the sentence, a space before its next word
+               for o in words if (o[2] <= left or o[0] >= right) and o[4][:1] not in '∑∏∫'):
             continue  # a row that carries on beside the bar is prose, not one side of a fraction
         sides = []
         for side in (top, bottom):
-            text = ' '.join(w[4] for w in sorted(side, key=lambda w: w[0]))
+            text = ' '.join(w[4][:-1] if id(w) in tails else w[4]
+                            for w in sorted(side, key=lambda w: w[0]))
             sides.append(f'({text})')
-        host = min(hosts, key=lambda w: max(left - w[2], w[0] - right))
+        tail = ''.join(tails.get(id(w), '') for w in bottom + top)[:1]
         used = {id(w) for w in inside}
-        words = [w for w in words if id(w) not in used]
-        at = next(i for i, w in enumerate(words) if w is host) + (host[2] <= left + 1)
+        if alone:
+            host = (left, y - size / 2, right, y + size / 2, '', *top[0][5:])
+            at = next(i for i, w in enumerate(words) if id(w) in used)
+            words = [w for w in words if id(w) not in used]
+        else:
+            host = min(hosts, key=lambda w: max(left - w[2], w[0] - right))
+            words = [w for w in words if id(w) not in used]
+            at = next(i for i, w in enumerate(words) if w is host) + (host[2] <= left + 1)
         spare = max(0, (host[3] - host[1]) / 2 - (right - left)) / 2  # a box far taller than wide reads as turned text
-        words.insert(at, (left - spare, host[1], right + spare, host[3], '/'.join(sides), *host[5:]))
+        words.insert(at, (left - spare, host[1], right + spare, host[3], '/'.join(sides) + tail, *host[5:]))
         folded += [' '.join(w[4] for w in top), ' '.join(w[4] for w in bottom)]
     return words, folded
 
@@ -3975,6 +4222,13 @@ def mend_inline_fractions(content, page):
 def in_columns(page):
     """Whether the page's prose runs in two or three columns, where rebuilding it from positions is less sure."""
     return bool(any(column_joins(page)) or column_parts(page_words(page), page.rect.width) or set_in_three_columns(page))
+
+
+def two_prose_columns(page):
+    """Whether the page is plainly in two columns that page_text reads one after the other."""
+    words, sides = fold_fractions(page_words(page), fraction_rules(page), page.rect.width)
+    return len(sides) >= 2 * MANY_FRACTIONS and bool(column_parts(words, page.rect.width, close=True)) \
+        and not set_in_three_columns(page)
 
 
 def side_headings(page):
@@ -4184,7 +4438,8 @@ def page_text(page, tables, *, horizontal_only=False, markdown=False):
     if not tables and not horizontal_only and (dated := dated_columns(page_words(page))):
         return clean('\n'.join(' '.join(w[4] for w in row) for part in dated for row in visual_rows(part))), True
     free = [w for w in page_words(page) if w[5:8] not in used]
-    free = fold_fractions(free, fraction_rules(page), page.rect.width)[0]
+    free, sides = fold_fractions(free, fraction_rules(page), page.rect.width)
+    close = len(sides) >= 2 * MANY_FRACTIONS
     if horizontal_only:
         allowed = {(block['number'], index) for block in page.get_text('dict')['blocks']
                    for index, line in enumerate(block.get('lines', []))
@@ -4199,7 +4454,7 @@ def page_text(page, tables, *, horizontal_only=False, markdown=False):
     bands = []
     # two columns of prose are read one after the other; each is laid out on its own, so that no row, table of
     # figures or styled line of one column takes in words of the other
-    parts = None if set_in_three_columns(page) else column_parts(free, page.rect.width)
+    parts = None if set_in_three_columns(page) else column_parts(free, page.rect.width, close)
     if parts and figures:
         for n, part in enumerate(parts):
             parts[n], found = figure_bands(part)
@@ -4289,7 +4544,8 @@ def page_text(page, tables, *, horizontal_only=False, markdown=False):
     beside = '\n'.join(' '.join(w[4] for w in row) for row in visual_rows([w for w in page_words(page) if w in aside]))
     if figures and not bands and not free:  # already one row per line
         return clean('\n'.join([*(b[4] for b in boxes), beside])), False
-    items, _ = reading_order(boxes)
+    # columns already found may be closer than reading_order asks for: TeX sets them 10pt, or 9.96 points, apart
+    items, _ = reading_order(boxes, 9.5 if close and parts and parts[0] and parts[1] else 10)
     items += [beside] if beside else []
     # Footers and page numbers sit side by side but do not make the page a column layout.
     columns = reading_order([b for b in boxes if b[1] < page.rect.height * .9])[1]
@@ -5286,6 +5542,46 @@ def columns_mixed(page, content):
     pairs = [bare(a)[-14:] + bare(b)[:14] for a, b in zip(own, own[1:])
              if len(re.findall('[A-Za-z]{2,}', a)) >= 3 and len(re.findall('[A-Za-z]{2,}', b)) >= 3]
     return len(pairs) >= 20 and sum(pair not in text for pair in pairs) > .4 * len(pairs)
+
+
+def parted_tables(content):
+    """A blank line before a table that follows another directly: read as Markdown, the two were one table and the
+    second one's heading a row of the first."""
+    out = []
+    for line in content.split('\n'):
+        if re.fullmatch(r'\s*\|(\s*:?-{3,}:?\s*\|)+\s*', line) and len(out) > 1 and out[-2].lstrip().startswith('|'):
+            out.insert(len(out) - 1, '')
+        out.append(line)
+    return '\n'.join(out)
+
+
+def unframed_leftovers(content, tables):
+    """A block of mostly empty pipe rows that repeats a smaller table found on the page is prose beside that table,
+    which the first reader boxed together with it. Its rows are written as plain lines; no text is taken away.
+    A block with no more columns than the found table is that table, badly split, and stays one."""
+    if not tables:
+        return content
+    lines, out, at = content.split('\n'), [], 0
+    while at < len(lines):
+        end = at
+        while end < len(lines) and lines[end].lstrip().startswith('|'):
+            end += 1
+        if end == at:
+            out.append(lines[at])
+            at += 1
+            continue
+        rows = [[c.strip() for c in re.split(r'(?<!\\)\|', line.strip().strip('|'))] for line in lines[at:end]
+                if not re.fullmatch(r'[|\s:-]+', line.strip())]
+        cells = [c for row in rows for c in row]
+        width = max((len(row) for row in rows), default=0)
+        known = {c.strip() for t in tables if len(t['header']) < width
+                 for row in [t['header'], *t['rows']] for c in row if c.strip()}
+        if width >= 5 and sum(not c for c in cells) >= .65 * len(cells) and sum(c in known for c in cells) >= 2:
+            out += [' '.join(c for c in row if c) for row in rows if any(row)]
+        else:
+            out += lines[at:end]
+        at = end
+    return '\n'.join(out)
 
 
 def drop_empty_tables(content, page_text=''):

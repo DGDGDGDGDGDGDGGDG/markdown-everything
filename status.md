@@ -1,6 +1,37 @@
 # Project status
 
-Updated: 23 December 2026, margin headings and dated lists.
+Updated: 24 December 2026, table rows between horizontal rules.
+
+## Table rows between horizontal rules, 24 December 2026
+
+Tables set between horizontal rules now keep each row on one Markdown row: word tables, two-column tables, cells that run over several lines, and tables whose rows an earlier reader broke up or ran into one cell. OCR off. Measured with `tests/layout_score.py` on new born-digital English pages picked for having tables (truth written from page pictures, pages kept outside the repository):
+
+| Set | Rows kept whole | Cells found as cells | Cells kept in their column |
+| --- | --- | --- | --- |
+| Development, 32 pages, before | 82/157 (52%) | 341/675 (51%) | 241/536 (45%) |
+| Same, after (used for fixes) | 120/157 (76%) | 464/675 (69%) | 346/536 (65%) |
+| Unseen, 27 pages, before | 42/100 (42%) | 243/540 (45%) | 162/408 (40%) |
+| Unseen, after | 69/100 (69%) | 383/540 (71%) | 274/408 (67%) |
+
+The unseen pages were first scored after the fixes on the development pages (69/100); two guards added afterwards for older table tests gave the same figure. On 555 saved pages, fact totals went from 7916 to 7918 of 8919 with none lost, and reading order is unchanged. Open: shaded financial statements, very wide tables with two-line labels beside one line of figures, rotated tables, tables with almost no rules.
+
+## Table layout and heading scores, 24 December 2026
+
+New measure, `tests/layout_score.py`: does each table keep its rows and columns as a Markdown table, and is each heading written as a Markdown heading. The truth is written from page pictures (born-digital English pages, OCR off; the pages are kept outside the repository). Before this change no heading was written as one.
+
+| Set | Truth rows kept whole | Cells kept in their column | Headings found | Marked lines that are headings |
+| --- | --- | --- | --- | --- |
+| First fresh set, 12 pages, before | 84/118 (71%) | 409/519 (79%) | 0/17 | none marked |
+| Same, after (used for fixes) | 105/118 (89%) | 458/519 (88%) | 8/17 | 8/11 |
+| Second fresh set, 16 pages, main | 49/89 (55%) | 231/387 (60%) | 0/27 | none marked |
+| Second fresh set, first score after | 60/89 (67%) | 266/387 (69%) | 18/27 (67%) | 18/20 |
+| Development set, 18 pages, after | 90/99 (91%) | 370/412 (90%) | 23/35 | 23/24 |
+
+The second fresh set is the figure to quote: its truth was written after the fixes and before any conversion, and nothing was tuned on it. (A later heading rule, made for a lost fact on another set, moved it to 19/27.) Both sets are small and mostly research papers and government reports.
+
+Changes: headings from bookmarks or from the page layout are written as `###` to `######` under each page heading (not on scans); ruled two-column tables are read as tables; a raised figure in a table's heading no longer drops the table; two tables that followed each other without a blank line are now two tables; prose boxed into a mostly empty table is written as lines again. Fact totals on the saved sets are unchanged.
+
+Open: tables with a single rule and a double upright line, column labels merged under a double rule, grids of layer names, unnumbered run-in headings, two-column tables whose last rule is a thick bar.
 
 ## Side headings and dated lists (23 December 2026)
 

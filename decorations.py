@@ -35,10 +35,14 @@ def discover(document):
             page.remove_rotation()
         images = page.get_image_info()
         placements.append(images)
-        words = [pdfengine.Rect(w[:4]) for w in page.get_text('words')]
+        words = None  # reading the page's text is costly, so only when some picture sits in a margin
         for index, info in enumerate(images):
             bounds = pdfengine.Rect(info['bbox']) & page.rect
-            if not margin_image(bounds, page.rect) or any(bounds.intersects(w) for w in words):
+            if not margin_image(bounds, page.rect):
+                continue
+            if words is None:
+                words = [pdfengine.Rect(w[:4]) for w in page.get_text('words')]
+            if any(bounds.intersects(w) for w in words):
                 continue
             preview = page.get_pixmap(matrix=pdfengine.Matrix(2, 2), clip=bounds, alpha=False)
             position = [round((bounds.x0 - page.rect.x0) / page.rect.width, 5),

@@ -1037,7 +1037,7 @@ def reading_key(text):
     """The letters, digits and signs of a text, however they are spaced, bracketed, raised or accented."""
     text = unicodedata.normalize('NFKD', re.sub(r'</?su[bp]>', '', text))
     text = re.sub(r'binom\(([^()]*?), ', r'(\1 ', text)  # a binomial coefficient adds no letters to what the page holds
-    return Counter(c for c in text if not (c.isspace() or c in '()/_^{}' or unicodedata.combining(c) or unicodedata.category(c) in ('Sk', 'Cc', 'Co')))
+    return Counter(c for c in text if not (c.isspace() or c in '()/_^{}ˆ˜' or unicodedata.combining(c) or unicodedata.category(c) in ('Sk', 'Cc', 'Co')))
 
 
 def body_key(line):

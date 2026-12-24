@@ -122,7 +122,8 @@ class Engine:
             picture = numpy.asarray(picture)
         if picture.ndim < 2 or min(picture.shape[:2]) < 1:
             return None, None
-        result = self.engine(bounded_picture(picture))
+        # The library keeps these switches from one call to the next, so line() would leave text finding off.
+        result = self.engine(bounded_picture(picture), use_det=True, use_cls=True, use_rec=True)
         if getattr(result, 'txts', None) is None or getattr(result, 'boxes', None) is None or len(result.txts) == 0:
             return None, None
         return [[box.tolist(), text, float(score)] for box, text, score in zip(result.boxes, result.txts, result.scores)], None

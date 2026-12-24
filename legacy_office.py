@@ -541,6 +541,8 @@ def read_xls(source):
                 cell = sheet.cell(r + 1, c + 1)
                 style = old.xf_list[item.xf_index]
                 cell.number_format = old.format_map[style.format_key].format_str
+                if style.format_key in (14, 22):  # as in .xlsx files
+                    cell.number_format = xlsx_reader.BUILTIN_FORMATS[style.format_key]
                 font = old.font_list[style.font_index]
                 cell.strike = bool(font.struck_out)
                 if font.colour_index not in (8, 32767):  # black and automatic
@@ -550,9 +552,12 @@ def read_xls(source):
                 value = item.value
                 if item.ctype == xlrd.XL_CELL_DATE:
                     try:
-                        value = xlrd.xldate_as_datetime(value, old.datemode)
-                        if 0 <= item.value < 1:
-                            value = value.time()
+                        if xlsx_reader.is_elapsed_format(cell.number_format):
+                            value = xlsx_reader.serial_to_date(value, old.datemode, elapsed=True)
+                        else:
+                            value = xlrd.xldate_as_datetime(value, old.datemode)
+                            if 0 <= item.value < 1:
+                                value = value.time()
                     except Exception:
                         sheet.problem('date', f'{cell.coordinate}: a date could not be read; its number is shown')
                 elif item.ctype == xlrd.XL_CELL_BOOLEAN:

@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 CHECKS = (
     'inbox_checks.py', 'password_checks.py', 'page_picture_checks.py', 'flag_code_checks.py', 'outline_bookmark_checks.py', 'note_label_checks.py', 'ocr_confidence_checks.py', 'saved_content_checks.py',
     'bug_checks.py', 'flag_checks.py', 'structure_checks.py',
-    'false_table_checks.py', 'word_table_checks.py', 'script_checks.py', 'superscript_checks.py', 'pdf_layout_checks.py', 'fraction_checks.py', 'formula_checks.py', 'root_accent_checks.py', 'script_stack_checks.py', 'formula_layout_checks.py', 'equation_layout_checks.py', 'equation_safety_checks.py', 'inline_equation_checks.py', 'layout_table_checks.py', 'inline_fraction_checks.py', 'orientation_checks.py', 'rotated_scan_checks.py', 'scan_table_block_checks.py', 'scan_table_label_checks.py', 'scan_table_rows_checks.py','kept_table_checks.py', 'scan_layer_checks.py', 'refilled_table_checks.py', 'ligature_checks.py', 'empty_set_checks.py', 'cmex_checks.py', 'unmapped_glyph_checks.py', 'indentation_checks.py', 'chart_label_checks.py', 'vector_chart_checks.py', 'vector_table_checks.py', 'banded_table_checks.py', 'set9_fix_checks.py', 'table_fault_checks.py', 'table_rows_checks.py', 'chart_style_checks.py', 'figure_text_checks.py', 'figure_glyph_checks.py', 'review_fix_checks.py', 'cross_check_checks.py',
+    'false_table_checks.py', 'word_table_checks.py', 'script_checks.py', 'superscript_checks.py', 'pdf_layout_checks.py', 'fraction_checks.py', 'formula_checks.py', 'root_accent_checks.py', 'script_stack_checks.py', 'formula_layout_checks.py', 'equation_layout_checks.py', 'equation_safety_checks.py', 'inline_equation_checks.py', 'layout_table_checks.py', 'inline_fraction_checks.py', 'line_end_fraction_checks.py', 'two_column_fraction_checks.py', 'orientation_checks.py', 'rotated_scan_checks.py', 'scan_table_block_checks.py', 'scan_table_label_checks.py', 'scan_table_rows_checks.py','kept_table_checks.py', 'scan_layer_checks.py', 'refilled_table_checks.py', 'ligature_checks.py', 'empty_set_checks.py', 'cmex_checks.py', 'unmapped_glyph_checks.py', 'indentation_checks.py', 'chart_label_checks.py', 'vector_chart_checks.py', 'vector_table_checks.py', 'banded_table_checks.py', 'set9_fix_checks.py', 'table_fault_checks.py', 'table_rows_checks.py', 'chart_style_checks.py', 'figure_text_checks.py', 'figure_glyph_checks.py', 'review_fix_checks.py', 'cross_check_checks.py',
     'logo_checks.py', 'sign_arrow_checks.py', 'package_checks.py', 'vlm_checks.py', 'merge_checks.py', 'refactor_checks.py', 'reading_order_checks.py', 'text_cache_checks.py', 'underscore_order_checks.py',
     'word_reader_checks.py', 'xlsx_reader_checks.py', 'pptx_reader_checks.py', 'legacy_office_checks.py',
     'web_checks.py',
@@ -24,7 +24,8 @@ CHECKS = (
     'statistics_table_checks.py', 'contents_and_sign_checks.py', 'boxed_and_listed_table_checks.py', 'budget_columns_checks.py', 'quiet_flag_checks.py', 'code_listing_checks.py',
     'capital_and_cell_fraction_checks.py', 'page_order_checks.py',
     'side_heading_checks.py',
-    'parallel_checks.py', 'slide_fault_checks.py', 'slide_formula_checks.py', 'scaling_notation_checks.py', 'lost_space_checks.py',
+    'table_heading_shape_checks.py', 'parallel_checks.py', 'slide_fault_checks.py', 'slide_formula_checks.py', 'scaling_notation_checks.py',
+    'office_display_checks.py', 'ruled_row_checks.py', 'shaded_table_checks.py', 'lost_space_checks.py',
 )
 
 

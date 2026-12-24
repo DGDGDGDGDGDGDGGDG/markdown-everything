@@ -15,6 +15,11 @@ NAMED = {'abstract', 'introduction', 'background', 'related work', 'methods', 'm
 CAPTION = re.compile(r'(?:figure|fig\.|table|algorithm|listing|chart|box|source|note)\b', re.IGNORECASE)
 BOLD = r'bold|medi|black|heavy|CMBX|SFBX|CMBSY|CMMIB|txb|rtxb'
 NUMBER_ALONE = re.compile(r'(?:\d{1,2}(?:\.\d{1,2}){0,3}|[IVX]{1,5}|[A-H])\.?')
+# a line that ends on one of these words is carried on by the next
+DANGLING = re.compile(r'\b(?:an|the|of|and|or|to|in|on|for|with|by|from|between|which|that|will|is|are|was|were|be|as|than|its|their|'
+                      r'AN|THE|OF|AND|OR|TO|IN|ON|FOR|WITH|BY|FROM|BETWEEN)$|[,&]$')
+SENTENCE_END = re.compile(r'[.;:!?,][\'"\u2019\u201d)]*$')
+SIZE_LABEL = re.compile(r'[\dn]x[\dn]')  # "1x1", "nx1": the labels of a drawn network
 MOST_PER_PAGE = 6  # a document with more on average is read wrongly: large type that is not headings
 
 
@@ -187,3 +192,127 @@ def outline(pages, slides=False):
             level = min(sizes.index(size), 2)
         result.append((level, title, index))
     return result
+
+
+def subheadings(lines):
+    """Titles of the short bold lines that head a paragraph without a number, such as "Related work" over its text.
+    They are marked on the page only: a bold line is too weak a sign to name a section by."""
+    weight = Counter()
+    for text, size, *_ in lines:
+        weight[size] += len(text)
+    if not weight:
+        return []
+    body = weight.most_common(1)[0][0]
+    found = []
+    for at, (text, size, bold, y, *_) in enumerate(lines[:-1]):
+        after = lines[at + 1]
+        if (bold and abs(size - body) <= .5 and .06 < y < .92 and text[:1].isupper() and len(text.split()) <= 9
+                and _title_like(text) and not NUMBERED.match(text) and not (at and lines[at - 1][2])
+                and not after[2] and abs(after[1] - body) <= .5 and len(after[0]) >= 45 and 0 < after[3] - y < .045):
+            found.append(text)
+    return found
+
+
+def _key(line):
+    return re.sub(r'<[^>]*>|[\W_]', '', line).casefold()
+
+
+def _whole(lines, start, end, text, free):
+    """(start, end, text) of the heading that lines[start:end] belong to, with the rest of a wrapped title taken in;
+    None when they are part of a sentence, a caption or the labels of a figure. free: the lines that can be taken."""
+    def beside(at, step):
+        while 0 <= at < len(lines) and not lines[at].strip():
+            at += step
+        return (at, lines[at].strip()) if 0 <= at < len(lines) else (None, '')
+
+    words = text.split()
+    at, after = beside(end, 1)
+    if len(words) > 1 and all(len(w) == 1 for w in words) or SIZE_LABEL.fullmatch(after):
+        return None
+    above, before = beside(start - 1, -1)
+    if CAPTION.match(before) and DANGLING.search(before):
+        return None
+    # the first lines of the title stand above: it starts in the middle of a word or a phrase
+    broken = text[:1].islower()
+    while above in free and len(before) <= 60 and not before.startswith('#') and (
+            before.endswith('-') and (broken or before.isupper() and text.isupper()) or broken and DANGLING.search(before)):
+        text = before[:-1] + text if before.endswith('-') else f'{before} {text}'
+        start, broken = above, False
+        above, before = beside(start - 1, -1)
+    if broken:
+        return None
+    # small letters right under a long title in small letters carry it on; under one in capitals they need not
+    mixed = sum(c.islower() for c in text) > .3 * sum(c.isalpha() for c in text)
+    if DANGLING.search(text) or at == end and after[:1].islower() and mixed and len(text) > 40:
+        if at not in free or len(after) > 50 or len(text) + len(after) > 110 or SENTENCE_END.search(after) \
+                or CAPTION.match(after) or re.search(r'@|\. [A-Z]', after):
+            return None
+        text, end = f'{text} {after}', at + 1
+    return start, end, text
+
+
+def mark(markdown, titles):
+    """The Markdown of one page with the lines that hold its headings written as headings, from the third level down
+    (the page itself is the second). titles: [(level, title)]. A title printed over two lines becomes one line.
+
+    Returns (markdown, [(line, new text, lines it now takes the place of)]), the changes by line number from the top,
+    each counted in the new text."""
+    lines = markdown.split('\n')
+    open_block, plain = None, []  # the lines that can hold a heading: not in a table, list, comment or code
+    for number, line in enumerate(lines):
+        if open_block:
+            open_block = None if open_block in line else open_block
+        elif line.startswith('```'):
+            open_block = '```'
+        elif line.startswith('<!--') and '-->' not in line:
+            open_block = '-->'
+        elif line.strip() and not line.startswith(('#', '|', '- ', '* ', '>', '<', '!', '[', '    ')):
+            plain.append(number)
+    plain_set, taken, edits = set(plain), set(), {}
+    for level, title in titles:
+        wanted = {_key(title), _key(NUMBERED.sub('', title, 1))} - {''}
+        for number in plain:
+            span = next((n for n in (1, 2, 3) if all(i in plain_set and i not in taken for i in range(number, number + n))
+                         and _key(''.join(lines[number:number + n])) in wanted), 0)
+            if span:
+                text = lines[number].strip()
+                for more in lines[number + 1:number + span]:
+                    text = (text[:-1] if text.endswith('-') and more[:1].islower() else text + ' ') + more.strip()
+                start = number
+                section = NUMBERED.match(title)
+                if section and not NUMBERED.match(text):  # the number stands on a line of its own above the title
+                    above = next((i for i in range(number - 1, max(number - 3, -1), -1) if lines[i].strip()), None)
+                    if above is not None and above not in taken \
+                            and lines[above].strip().rstrip('.') == section.group().rstrip('.'):
+                        start, text = above, f'{lines[above].strip()} {text}'
+                whole = _whole(lines, start, number + span, text, plain_set - taken)
+                if whole:
+                    start, end, text = whole
+                    edits[start] = (f"{'#' * min(3 + level, 6)} {text}", end - start)
+                    taken.update(range(start, end))
+                break
+    # a title set large over two lines was found as two: one heading
+    last = None
+    for number in sorted(edits):
+        text, span = edits[number]
+        if last is not None:
+            before, width = edits[last]
+            between = lines[last + width:number]
+            marks, title = text.split(' ', 1)
+            head, first = before.split(' ', 1)
+            if marks == head and not any(map(str.strip, between)) and not NUMBERED.match(title) \
+                    and (title[:1].islower() or first.isupper() and title.isupper()
+                         # "MISSION" over "VISION" are two headings; a wrapped title has a longer first line
+                         and (len(first.split()) >= 3 or DANGLING.search(first) or first.endswith('-'))):
+                edits[last] = (f'{before} {title}', number + span - last)
+                del edits[number]
+                continue
+        last = number
+    changes, removed = [], 0
+    for number in sorted(edits):
+        text, span = edits[number]
+        at = number - removed
+        lines[at:at + span] = [text]
+        changes.append((at, text, span))
+        removed += span - 1
+    return '\n'.join(lines), changes
