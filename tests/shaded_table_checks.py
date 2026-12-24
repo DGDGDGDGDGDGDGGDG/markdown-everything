@@ -50,6 +50,34 @@ def terms(page):
         page.insert_text((170, 100 + 13 * i), long, fontsize=10)
 
 
+def companies(page):
+    """Name, trade and country beside two shares: three columns of words, not one label."""
+    for i, (name, trade, country) in enumerate([('North Bank', 'Banking', 'Austria'), ('South Leasing', 'Leasing', 'Brazil'),
+                                                ('East Broker', 'Broker', 'England'), ('West Holding', 'Holding', 'Canada'),
+                                                ('Upper Fund', 'Funds', 'Ireland'), ('Lower Trust', 'Trust', 'Norway'),
+                                                ('Middle Union', 'Credit', 'Sweden')]):
+        y = 100 + 16 * i
+        if not i % 2:
+            page.draw_rect(pymupdf.Rect(60, y - 11, 540, y + 4), color=None, fill=(.82, .92, 1))
+        for x, text in ((64, name), (220, trade), (300, country), (420, '100%'), (500, '95%')):
+            page.insert_text((x, y), text, fontsize=9)
+
+
+def beside_prose(page):
+    """An abbreviation list with a column of prose next to it: the prose is not part of the meanings."""
+    for i, (short, long) in enumerate(TERMS):
+        for x, text in ((60, short), (110, long), (330, 'the committee met again in spring')):
+            page.insert_text((x, 100 + 13 * i), text, fontsize=10)
+
+
+def tight_space(page):
+    """A space drawn on its own, with the letters each side closer than a space is wide."""
+    width = pymupdf.get_text_length('Cash', fontsize=10)
+    page.insert_text((80, 100), 'Cash', fontsize=10)
+    page.insert_text((80 + width - .5, 100), ' ', fontsize=10)
+    page.insert_text((80 + width + .8, 100), 'held', fontsize=10)
+
+
 def main():
     with tempfile.TemporaryDirectory() as tmp:
         folder = Path(tmp)
@@ -61,6 +89,12 @@ def main():
         found = tables_of(folder, 'terms.pdf', terms)
         assert len(found) == 1, found
         assert [found[0][0], *found[0][1]] == [list(pair) for pair in TERMS], found
+        assert not any(header == ['', '', ''] or 'North Bank Banking' in str(rows)
+                       for header, rows in tables_of(folder, 'companies.pdf', companies))
+        assert 'committee' not in str(tables_of(folder, 'prose.pdf', beside_prose))
+        tables_of(folder, 'space.pdf', tight_space)
+        words = [w[4] for w in pdfengine.open(str(folder / 'space.pdf'))[0].get_text('words')]
+        assert words == ['Cash', 'held'], words
     print('shaded table checks passed')
 
 
