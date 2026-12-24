@@ -1641,12 +1641,26 @@ def equation_lines(page, fractions=None):
             if not part:
                 continue
             base = sum(c[2] for c in part) / len(part)
-            small = [c for c in kept if c[3] <= .85 * size and abs(c[2] - base) <= .75 * size
-                     and any(-.5 * size <= c[0] - m[1] <= .3 * size for m in part if abs(m[2] - base) <= .35 * size)]
+            near = sorted((c for c in kept if c[3] <= .85 * size and abs(c[2] - base) <= .75 * size), key=lambda c: c[0])
+            small = [c for c in near if any(-.5 * size <= c[0] - m[1] <= .3 * size for m in part if abs(m[2] - base) <= .35 * size)]
+            rest = []  # the rest of a script, such as the 1 of "t+1", follows the script's own characters
+            for c in near:
+                if c not in small and any(-.3 * size <= c[0] - s[1] <= .3 * size and abs(c[2] - s[2]) < .2 * size
+                                          for s in small + rest):
+                    rest.append(c)
+            # a long superscript over a long subscript cannot be told apart by place along the line: leave those
+            if not any(a[0] < b[1] - .5 and b[0] < a[1] - .5 and abs(a[2] - b[2]) >= .2 * size for a in rest for b in small + rest):
+                small += rest
             lines[column].append((base, sorted(part + small)))
+    # a bar on a line's axis that was not read as a fraction: the line written without it would have lost a part
+    unread = [b for b in drawn_bars(page) if b[1] - b[0] <= width * .5
+              and not any(abs(b[2] - s[2]) < 1 and s[0] - 1 <= b[0] and b[1] <= s[1] + 1 for s in spans)]
     result = []
     for column, (left, right) in columns.items():
-        joined_equations(lines[column], left, right, size, result)
+        whole = [(base, members) for base, members in lines[column]
+                 if not any(left <= b[0] and b[1] <= right and b[1] > members[0][0] and abs(b[2] - (base - .25 * size)) < .4 * size
+                            for b in unread)]
+        joined_equations(whole, left, right, size, result)
     return result
 
 
@@ -3234,7 +3248,60 @@ def checked_tables(page):
             and any('\n' in c for row in overlapping[0]['rows'] for c in row)
         if jammed or inner and (fewer or shattered or split):
             good = [t for t in good if t not in overlapping] + [table]
+    good += [grid for grid in value_grids(page, placed)
+             if not any(pdfengine.Rect(grid['bbox']).intersects(pdfengine.Rect(t['bbox'])) for t in good)]
     return good, rejected
+
+
+GRID_VALUE = re.compile(r'[-+−]?\d{1,4}(?:\.\d{1,3})?%?')
+
+
+def value_grids(page, placed):
+    """Grids of figures with no rules set beside a slide's text, such as a block of pixel values next to bullets.
+
+    Read row by row with the page, their rows are joined to the lines of the text that happen to stand level with
+    them. A grid is three or more evenly spaced rows of the same three or more figures, column under column.
+    """
+    if page.rect.width <= page.rect.height:
+        return []
+    found = [w for w, _ in placed]
+    runs, beside = [], {}
+    for row in visual_rows(found):
+        row = sorted(row, key=lambda w: w[0])
+        groups = [[]]
+        for w in row:  # figures with no word between them, near enough to one another to be one row of a grid
+            if not GRID_VALUE.fullmatch(w[4]) or groups[-1] and w[0] - groups[-1][-1][2] > 6 * (w[3] - w[1]):
+                groups.append([])
+            if GRID_VALUE.fullmatch(w[4]):
+                groups[-1].append(w)
+        for group in groups:
+            if len(group) >= 3:
+                runs.append(group)
+                beside[id(group)] = len(row) > len(group)
+    grids = []
+    for run in sorted(runs, key=lambda r: (r[0][1], r[0][0])):
+        height = run[0][3] - run[0][1]
+        for grid in grids:
+            last = grid[-1]
+            step = run[0][1] - last[0][1]
+            if len(last) == len(run) and 0 < step < 3 * height \
+                    and all(abs((a[0] + a[2]) - (b[0] + b[2])) < 2 * height for a, b in zip(last, run)) \
+                    and (len(grid) < 2 or abs(step - (last[0][1] - grid[-2][0][1])) < .3 * height):
+                grid.append(run)
+                break
+        else:
+            grids.append([run])
+    tables = []
+    for grid in grids:
+        if len(grid) < 3 or not any(beside[id(run)] for run in grid):
+            continue  # nothing beside it: the page's own reading keeps its rows
+        rows = [[w[4] for w in run] for run in grid]
+        inside = [w for run in grid for w in run]
+        tables.append({'header': rows[0], 'rows': rows[1:], 'words': {w[5:8] for w in inside}, 'covered': False,
+                       'fractions': 0, 'rule': True,
+                       'bbox': [min(w[0] for w in inside), min(w[1] for w in inside),
+                                max(w[2] for w in inside), max(w[3] for w in inside)]})
+    return tables
 
 
 def table_notes_out(table, placed):
@@ -3984,9 +4051,14 @@ def fold_fractions(words, bars, width):
         over = [w for w in words if w[0] < right and w[2] > left and abs((w[1] + w[3]) / 2 - y) < 1.15 * size]
         if any('√' in w[4] and w[0] < left - 3 and w[1] - 3 <= y <= w[1] + .5 * (w[3] - w[1]) for w in over):
             continue  # the line over a root
-        inside = [w for w in over if w[0] >= left - 2.5 and w[2] <= right + 2.5]
-        top = [w for w in inside if (w[1] + w[3]) / 2 < y - .2 * size]
-        bottom = [w for w in inside if (w[1] + w[3]) / 2 > y + .2 * size]
+        # a comma or full stop set tight against one side belongs to the sentence, not to the fraction
+        tails = {id(w): w[4][-1] for w in over if w[0] >= left - 2.5 and right + 2.5 < w[2] <= right + .6 * size
+                 and len(w[4]) > 1 and w[4][-1] in '.,;:'}
+        inside = [w for w in over if w[0] >= left - 2.5 and (w[2] <= right + 2.5 or id(w) in tails)]
+        # the small type of a fraction inside a line sits closer to the bar than the type of the page does
+        top = [w for w in inside if (w[1] + w[3]) / 2 < y - .2 * min(size, .8 * (w[3] - w[1]))]
+        bottom = [w for w in inside if (w[1] + w[3]) / 2 > y + .2 * min(size, .8 * (w[3] - w[1]))
+                  or id(w) in tails and w[1] > y - .6 * size and w[3] > y + .6 * size]  # the mark makes its box taller
         if not top or not bottom or len(top) > 8 or len(bottom) > 8 or len(inside) != len(over) or len(top) + len(bottom) != len(inside):
             continue  # words run past the bar, or through it
         if any(b[0] - a[2] > 1.5 * size for side in (top, bottom) for a, b in zip(sorted(side), sorted(side)[1:])
@@ -3997,18 +4069,20 @@ def fold_fractions(words, bars, width):
         if not hosts:
             continue
         if any(abs((o[1] + o[3]) / 2 - (w[1] + w[3]) / 2) < .25 * size and max(o[0] - w[2], w[0] - o[2]) < .45 * size
-               for w in inside for o in words if o[2] <= left or o[0] >= right):
+               for w in inside for o in words if (o[2] <= left or o[0] >= right) and o[4][:1] not in '∑∏∫'):
             continue  # a row that carries on beside the bar is prose, not one side of a fraction
         sides = []
         for side in (top, bottom):
-            text = ' '.join(w[4] for w in sorted(side, key=lambda w: w[0]))
+            text = ' '.join(w[4][:-1] if id(w) in tails else w[4]
+                            for w in sorted(side, key=lambda w: w[0]))
             sides.append(f'({text})')
+        tail = ''.join(tails.get(id(w), '') for w in bottom + top)[:1]
         host = min(hosts, key=lambda w: max(left - w[2], w[0] - right))
         used = {id(w) for w in inside}
         words = [w for w in words if id(w) not in used]
         at = next(i for i, w in enumerate(words) if w is host) + (host[2] <= left + 1)
         spare = max(0, (host[3] - host[1]) / 2 - (right - left)) / 2  # a box far taller than wide reads as turned text
-        words.insert(at, (left - spare, host[1], right + spare, host[3], '/'.join(sides), *host[5:]))
+        words.insert(at, (left - spare, host[1], right + spare, host[3], '/'.join(sides) + tail, *host[5:]))
         folded += [' '.join(w[4] for w in top), ' '.join(w[4] for w in bottom)]
     return words, folded
 
