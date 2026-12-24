@@ -25,6 +25,14 @@ class NumberFormats(unittest.TestCase):
         self.assertEqual(sheets.shown(6229.362, '#,##0.00'), '6,229.36 (exact 6229.362)')
         self.assertEqual(sheets.shown(1500000, '#,##0,,"M"'), '2M (exact 1500000)')
         self.assertEqual(sheets.shown(-5, '0;[Red]0'), '5 (exact -5)')
+        self.assertEqual(sheets.shown(1234567890.5, '#,##0'), '1,234,567,891 (exact 1234567890.5)')
+        self.assertEqual(sheets.shown(5e-10, '0.000'), '0.000 (exact 5e-10)')
+        self.assertEqual(sheets.shown(5e-13, '0%'), '0% (exact 5e-13)')
+        self.assertEqual(sheets.shown(43889.945, '#,##0.00'), '43,889.95 (exact 43889.945)')
+        self.assertEqual(sheets.shown(100000, '#,##0,'), '100 (exact 100000)')
+        self.assertEqual(sheets.shown(2000000, '#,##0,,"M"'), '2M')
+        self.assertEqual(sheets.shown(1100, '0.0,"K"'), '1.1K')
+        self.assertEqual(sheets.shown(.1 + .2, '0.0'), '0.3')
         self.assertEqual(sheets.shown(5, ';;;'), '5')
 
     def test_formats_that_are_not_understood_say_so(self):
