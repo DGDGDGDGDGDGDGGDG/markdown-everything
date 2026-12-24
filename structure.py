@@ -3206,6 +3206,34 @@ def checked_tables(page):
             overlapping = []
         if not overlapping:
             good.append(table)
+    # Tables between horizontal rules whose rows the readers above broke up or ran together.
+    from banded_tables import pieces, rows_between_rules
+    try:
+        upright, flat, _ = pieces(page, drawings)
+        between = rows_between_rules(page, placed, upright, flat)
+    except Exception:  # an optional reader never costs the page
+        between = []
+    for table in between:
+        rect = pdfengine.Rect(table['bbox'])
+        overlapping = [t for t in good if rect.intersects(pdfengine.Rect(t['bbox']))
+                       and (rect & pdfengine.Rect(t['bbox'])).height > 3]
+        # It takes the place of tables inside it that part fewer columns (their columns ran together) or that are
+        # pieces of it, and of one larger table whose text ran into a single cell.
+        inner = all((rect + (-3, -3, 3, 3)).contains(pdfengine.Rect(t['bbox'])) for t in overlapping)
+        jammed = all(len(t['header']) < len(table['header'])
+                     and max(len(c) for row in [t['header'], *t['rows']] for c in row) > 150 for t in overlapping)
+        width = len(table['header'])
+        # (a column written on almost no row is not one of its own: a word of the labels fell into it)
+        filled = [sum(sum(bool(row[i]) for row in t['rows']) * 2 > len(t['rows']) for i in range(len(t['header'])))
+                  for t in overlapping]
+        fewer = all(n < width or n == width < len(t['header']) for n, t in zip(filled, overlapping))
+        shattered = len(overlapping) >= 3 and all(len(t['header']) == width for t in overlapping)
+        # or where rules part its rows and a table found first ran the lines of one row into several
+        split = table['parted'] and len(overlapping) == 1 and len(overlapping[0]['header']) == width \
+            and len(overlapping[0]['rows']) > len(table['rows']) \
+            and any('\n' in c for row in overlapping[0]['rows'] for c in row)
+        if jammed or inner and (fewer or shattered or split):
+            good = [t for t in good if t not in overlapping] + [table]
     return good, rejected
 
 
