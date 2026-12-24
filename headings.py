@@ -187,3 +187,88 @@ def outline(pages, slides=False):
             level = min(sizes.index(size), 2)
         result.append((level, title, index))
     return result
+
+
+def subheadings(lines):
+    """Titles of the short bold lines that head a paragraph without a number, such as "Related work" over its text.
+    They are marked on the page only: a bold line is too weak a sign to name a section by."""
+    weight = Counter()
+    for text, size, *_ in lines:
+        weight[size] += len(text)
+    if not weight:
+        return []
+    body = weight.most_common(1)[0][0]
+    found = []
+    for at, (text, size, bold, y, *_) in enumerate(lines[:-1]):
+        after = lines[at + 1]
+        if (bold and abs(size - body) <= .5 and .06 < y < .92 and text[:1].isupper() and len(text.split()) <= 9
+                and _title_like(text) and not NUMBERED.match(text) and not (at and lines[at - 1][2])
+                and not after[2] and abs(after[1] - body) <= .5 and len(after[0]) >= 45 and 0 < after[3] - y < .045):
+            found.append(text)
+    return found
+
+
+def _key(line):
+    return re.sub(r'<[^>]*>|[\W_]', '', line).casefold()
+
+
+def mark(markdown, titles):
+    """The Markdown of one page with the lines that hold its headings written as headings, from the third level down
+    (the page itself is the second). titles: [(level, title)]. A title printed over two lines becomes one line.
+
+    Returns (markdown, [(line, new text, lines it now takes the place of)]), the changes by line number from the top,
+    each counted in the new text."""
+    lines = markdown.split('\n')
+    open_block, plain = None, []  # the lines that can hold a heading: not in a table, list, comment or code
+    for number, line in enumerate(lines):
+        if open_block:
+            open_block = None if open_block in line else open_block
+        elif line.startswith('```'):
+            open_block = '```'
+        elif line.startswith('<!--') and '-->' not in line:
+            open_block = '-->'
+        elif line.strip() and not line.startswith(('#', '|', '- ', '* ', '>', '<', '!', '[', '    ')):
+            plain.append(number)
+    plain_set, taken, edits = set(plain), set(), {}
+    for level, title in titles:
+        wanted = {_key(title), _key(NUMBERED.sub('', title, 1))} - {''}
+        for number in plain:
+            span = next((n for n in (1, 2, 3) if all(i in plain_set and i not in taken for i in range(number, number + n))
+                         and _key(''.join(lines[number:number + n])) in wanted), 0)
+            if span:
+                text = lines[number].strip()
+                for more in lines[number + 1:number + span]:
+                    text = (text[:-1] if text.endswith('-') and more[:1].islower() else text + ' ') + more.strip()
+                start = number
+                section = NUMBERED.match(title)
+                if section and not NUMBERED.match(text):  # the number stands on a line of its own above the title
+                    above = next((i for i in range(number - 1, max(number - 3, -1), -1) if lines[i].strip()), None)
+                    if above is not None and above not in taken \
+                            and lines[above].strip().rstrip('.') == section.group().rstrip('.'):
+                        start, text = above, f'{lines[above].strip()} {text}'
+                edits[start] = (f"{'#' * min(3 + level, 6)} {text}", number + span - start)
+                taken.update(range(start, number + span))
+                break
+    # a title set large over two lines was found as two: one heading
+    last = None
+    for number in sorted(edits):
+        text, span = edits[number]
+        if last is not None:
+            before, width = edits[last]
+            between = lines[last + width:number]
+            marks, title = text.split(' ', 1)
+            head, first = before.split(' ', 1)
+            if marks == head and not any(map(str.strip, between)) and not NUMBERED.match(title) \
+                    and (title[:1].islower() or first.isupper() and title.isupper()):
+                edits[last] = (f'{before} {title}', number + span - last)
+                del edits[number]
+                continue
+        last = number
+    changes, removed = [], 0
+    for number in sorted(edits):
+        text, span = edits[number]
+        at = number - removed
+        lines[at:at + span] = [text]
+        changes.append((at, text, span))
+        removed += span - 1
+    return '\n'.join(lines), changes
