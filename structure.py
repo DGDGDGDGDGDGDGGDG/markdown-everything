@@ -1899,12 +1899,12 @@ def tidy_tables(content, page, tables):
     return '\n'.join(out)
 
 
-def tolerant_columns(group):
+def tolerant_columns(group, gutter=10):
     """Two columns of prose that a few boxes cross: (left, right, crossing boxes), or None.
 
     The usual cut needs a gutter that nothing crosses, which one page number, figure label or wide caption spoils.
     Here a few crossing boxes are allowed when many boxes lie entirely on each side, the boxes on each side are
-    wide (running text, not table cells) and the gutter between them is at least 10 wide.
+    wide (running text, not table cells) and the gutter between them is at least `gutter` wide.
     """
     if len(group) < 12:
         return None
@@ -1912,18 +1912,19 @@ def tolerant_columns(group):
     span = high - low
     if span < 200:
         return None
-    best = None
+    best, half = None, gutter / 2
+    step = 2 if gutter >= 10 else 1  # a narrow gutter may leave room for only one of the places tried
     starts, ends = sorted(b[0] for b in group), sorted(b[2] for b in group)
-    for x in range(int(low + .3 * span), int(low + .7 * span) + 1, 2):
+    for x in range(int(low + .3 * span), int(low + .7 * span) + 1, step):
         # counted from the sorted edges first: most places are crossed too often to be worth listing the boxes
-        count = len(group) - bisect_right(ends, x - 5) - (len(group) - bisect_left(starts, x + 5))
+        count = len(group) - bisect_right(ends, x - half) - (len(group) - bisect_left(starts, x + half))
         if count > max(2, .1 * len(group)) or (best and count > best[0]):
             continue
-        crossing = [b for b in group if b[0] < x + 5 and b[2] > x - 5]
+        crossing = [b for b in group if b[0] < x + half and b[2] > x - half]
         if len(crossing) > max(2, .1 * len(group)):
             continue
-        left = [b for b in group if b[2] <= x - 5]
-        right = [b for b in group if b[0] >= x + 5]
+        left = [b for b in group if b[2] <= x - half]
+        right = [b for b in group if b[0] >= x + half]
         if len(left) < 5 or len(right) < 5:
             continue
         if any(sorted(b[2] - b[0] for b in side)[len(side) // 2] < .2 * span for side in (left, right)):
@@ -1931,7 +1932,7 @@ def tolerant_columns(group):
         # the boxes not crossing must leave a gap at this x in both directions (no box edge within the gutter)
         if best is None or len(crossing) < best[0]:
             best = (len(crossing), [x], left, right, crossing)
-        elif len(crossing) == best[0] and x - best[1][-1] <= 2:
+        elif len(crossing) == best[0] and x - best[1][-1] <= step:
             best[1].append(x)
     if best is None:
         return None
@@ -2128,7 +2129,7 @@ def reading_order(boxes, gutter=10):
                 if i < len(spanning):
                     ordered.append(sorted(spanning, key=lambda b: (b[1] + b[3]) / 2)[i])
             return ordered
-        split = tolerant_columns(group)
+        split = tolerant_columns(group, gutter)
         if split:  # a gutter that a page number, a figure label or a caption crosses
             columns = True
             left, right, spanning = split
