@@ -20,10 +20,17 @@ def _near(point, rect, reach):
 
 
 def _head(drawing):
-    """Whether a small drawing is an arrowhead: filled and pointed. A square or a round dot is a chart marker."""
+    """Whether a small drawing is an arrowhead: filled and pointed, or two open strokes that meet in a point (a V, or
+    the curved tip TeX draws). A square or a round dot is a chart marker, and so is a cross, whose strokes cross."""
     rect, items = drawing['rect'], drawing['items']
-    return (drawing.get('fill') is not None and 1 <= min(rect.width, rect.height) and 1.4 <= max(rect.width, rect.height) <= HEAD
-            and 2 <= len(items) <= 6 and any(i[0] == 'l' for i in items))
+    if not (1 <= min(rect.width, rect.height) and 1.4 <= max(rect.width, rect.height) <= HEAD):
+        return False
+    if drawing.get('fill') is not None:
+        return 2 <= len(items) <= 6 and any(i[0] == 'l' for i in items)
+    if drawing.get('color') is None or len(items) != 2 or any(i[0] not in 'lc' for i in items):
+        return False
+    one, two = ((i[1], i[-1]) for i in items)
+    return any(abs(a.x - b.x) < .5 and abs(a.y - b.y) < .5 for a in one for b in two)
 
 
 def _holds(box, rect):
@@ -63,24 +70,27 @@ def _on_oval(point, rect):
 
 
 def _connector(drawing):
-    """(start, end) of a drawn connector: one straight stroke, or up to four level and upright strokes joined end to
-    end (an elbow). A drawn curve or a longer run of segments is a plotted line."""
+    """(start, end) of a drawn connector: one stroke, straight or bent, or up to four level and upright strokes joined
+    end to end (an elbow). A longer run of segments is a plotted line."""
     items = drawing['items']
-    if drawing.get('color') is None or not 1 <= len(items) <= 4 or any(i[0] != 'l' for i in items):
+    if drawing.get('color') is None or not 1 <= len(items) <= 4 or any(i[0] not in 'lc' for i in items):
         return None
     if len(items) > 1:
-        if drawing.get('fill') is not None or any(min(abs(a.x - b.x), abs(a.y - b.y)) > 1 for _, a, b in items) \
+        if drawing.get('fill') is not None or any(i[0] != 'l' for i in items) \
+                or any(min(abs(a.x - b.x), abs(a.y - b.y)) > 1 for _, a, b in items) \
                 or any(abs(one[2].x - two[1].x) > 1 or abs(one[2].y - two[1].y) > 1 for one, two in zip(items, items[1:])):
             return None
-    return (items[0][1].x, items[0][1].y), (items[-1][2].x, items[-1][2].y)
+    elif items[0][0] == 'c' and drawing.get('fill') is not None:
+        return None
+    return (items[0][1].x, items[0][1].y), (items[-1][-1].x, items[-1][-1].y)
 
 
 def arrows(page):
     """[(from label, to label, box)] for drawn connectors with an arrowhead that join two boxes holding words.
 
     Strict on purpose, because a wrong arrow is worse than none: each box is outlined and holds only its label,
-    the head is a filled point at the very end of a straight line, and both ends stop at the edge of a box. Lines
-    of charts (curves, axes, legend strokes) do not meet all of this."""
+    the head is a point at the very end of the line, and both ends stop at the edge of a box. Lines of charts
+    (curves, axes, legend strokes) do not meet all of this."""
     drawings = page.get_drawings()
     words = page.get_text('words')
     boxes = _boxes(drawings, words, .15 * page.rect.width * page.rect.height)
@@ -92,6 +102,8 @@ def arrows(page):
     for drawing in drawings:
         rect, path = drawing['rect'], _connector(drawing)
         if path is None or max(rect.width, rect.height) <= HEAD:
+            continue
+        if _head(drawing):
             continue
         start, end = path
         tips = [any(_near(p, h, TOUCH) for h in heads) for p in (start, end)]

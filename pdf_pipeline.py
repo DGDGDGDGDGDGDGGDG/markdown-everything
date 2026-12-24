@@ -19,6 +19,7 @@ sys.path.insert(0, str(Path(__file__).parent))  # bundled Python does not add th
 import code_listing
 import cross_check
 import equation_layout
+from figure_text import figure_areas
 import headings
 import outline_digits
 import parallel
@@ -982,7 +983,8 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=(), password=
                 content, _ = structure.page_text(page, [])
                 reasons.append(coded('order', 'inline highlights were misread as a table; prose rebuilt in reading order, verify visually'))
             if not (nonvisible_metadata or hiding_layers or rtl or vertical_native or tables or side_note) \
-                    and not re.search(r'^\s*\|', content, re.MULTILINE) and sides and not structure.in_columns(page):
+                    and not re.search(r'^\s*\|', content, re.MULTILINE) and sides and not structure.in_columns(page) \
+                    and not figure_areas(page):  # a rebuilt page would take a figure's labels into the text
                 # The first reading wrote the top and bottom of a fraction away from the line it stands in.
                 content, _ = structure.page_text(page, [])
                 reasons.append(coded('order', 'stacked fractions in a line: text rebuilt in reading order with each written as top/bottom in its line; verify visually'))
