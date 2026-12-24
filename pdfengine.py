@@ -625,6 +625,8 @@ class Page:
                 value = '\u22a4'  # the transpose sign (\top) stands on the code of ">" in TeX symbol fonts, which have no greater-than
             elif chr(code) in CMSY_CODES and CMSY_FONT.match(font[0]):
                 value = CMSY_CODES[chr(code)]
+            elif code == 0x44 and font[0] == 'dingbat':
+                value = '\u2713'  # the tick of LaTeX's dingbat font, which stands on the code of "D"
             elif code == 0x6a and BAR_PI_FONT.match(font[0]):
                 value = '|'
             elif chr(code) in PI_CODES and PI_FONT.match(font[0]):
