@@ -1,0 +1,59 @@
+"""Spreadsheet number formats as displayed, and text a slide takes from its layout or master."""
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+import sheets  # noqa: E402
+
+ACCOUNTING = r'_("$"* #,##0.00_);_("$"* \(#,##0.00\);_("$"* "-"??_);_(@_)'
+
+
+class NumberFormats(unittest.TestCase):
+    def test_shown_as_the_spreadsheet_does(self):
+        for value, fmt, expected in (
+                (198300, ACCOUNTING, '$198,300.00'), (-7627.51, ACCOUNTING, '$(7,627.51)'), (0, ACCOUNTING, '$-'),
+                (36399, r'"$"#,##0', '$36,399'), (-1234, '#,##0_);(#,##0)', '(1,234)'), (-5, '0.00', '-5.00'),
+                (42, '00000', '00042'), (3, '0.##', '3'), (7, '0 "days"', '7 days'), (5, '[$€-407] #,##0.00', '€ 5.00'),
+                (2500, '#,##0.0,"k"', '2.5k'), (0, '#', '0'), (12, 'General', '12'), (12, '@', '12')):
+            with self.subTest(value=value, fmt=fmt):
+                self.assertEqual(sheets.shown(value, fmt), expected)
+
+    def test_rounding_and_lost_signs_keep_the_stored_value(self):
+        self.assertEqual(sheets.shown(6229.362, '#,##0.00'), '6,229.36 (exact 6229.362)')
+        self.assertEqual(sheets.shown(1500000, '#,##0,,"M"'), '2M (exact 1500000)')
+        self.assertEqual(sheets.shown(-5, '0;[Red]0'), '5 (exact -5)')
+        self.assertEqual(sheets.shown(5, ';;;'), '5')
+
+    def test_formats_that_are_not_understood_say_so(self):
+        for fmt in ('# ?/?', '0.00E+00', '[<1000]0;0.0,"k"', '000-0000 000'):
+            with self.subTest(fmt=fmt):
+                self.assertIn('display not reconstructed', sheets.shown(1234, fmt))
+
+
+class SlideBackground(unittest.TestCase):
+    def test_master_text_is_written_once(self):
+        from pptx import Presentation
+        from pptx.oxml.ns import qn
+        import office
+
+        deck = Presentation()
+        box = deck.slide_masters[0].shapes._spTree
+        first = deck.slides.add_slide(deck.slide_layouts[6])
+        deck.slides.add_slide(deck.slide_layouts[6])
+        note = first.shapes.add_textbox(0, 0, 100, 100)
+        note.text_frame.text = 'Funded under grant 123'
+        note._element.find(qn('p:nvSpPr')).find(qn('p:cNvPr')).set('id', '90')
+        box.append(note._element)  # move the text box to the master
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'deck.pptx'
+            deck.save(path)
+            text, _ = office.convert(path, Path(tmp))
+        self.assertIn('Funded under grant 123 (on 2 slides, first: slide 1)', text)
+        self.assertEqual(text.count('Funded under grant 123'), 1)
+
+
+if __name__ == '__main__':
+    unittest.main()

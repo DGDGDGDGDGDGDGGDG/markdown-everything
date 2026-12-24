@@ -22,7 +22,7 @@ from xlsx_reader import column_letter
 
 A = '{http://schemas.openxmlformats.org/drawingml/2006/main}'
 C = '{http://schemas.openxmlformats.org/drawingml/2006/chart}'
-MAX_CELLS = 20000
+MAX_CELLS = 200000
 
 
 def flag(where, reason, view=None):
@@ -36,10 +36,81 @@ def literal(value):
     return re.sub(r'([\\`*_{}\[\]|])', r'\\\1', text)
 
 
+# One piece of a number format: a literal ("..", \\x, [$sym-409], a plain sign), a spacer (_x, *x),
+# a colour, or the digit pattern.
+FORMAT_PIECE = re.compile(r'''"(?P<quoted>[^"]*)"|\\(?P<escaped>.)|(?P<spacer>[_*].)
+    |\[\$(?P<symbol>[^\]-]*)(?:-[^\]]*)?\]|(?P<colour>\[(?:black|blue|cyan|green|magenta|red|white|yellow|color\s*\d+)\])
+    |(?P<general>general)|(?P<digits>(?:[\#0?]|\.(?=[\#0?])|(?<=[\#0?,]),|(?<=[\#0?])\.)+)|(?P<plain>[$£€¥()+\-: ])|(?P<other>.)''',
+                          re.X | re.I | re.S)
+
+
+def formatted_number(value, fmt):
+    """(text, exact) as a number format without percent shows the value, or None when the format is not one
+    that is understood (conditions, fractions, scientific notation, digits split by text).
+    exact is False when the text does not give the stored value back."""
+    parts = fmt_sections(fmt)
+    index = 1 if value < 0 and len(parts) > 1 else 2 if value == 0 and len(parts) > 2 else 0
+    before, after, pattern, general = [], [], None, False
+    for piece in FORMAT_PIECE.finditer(parts[index]):
+        kind, text = piece.lastgroup, piece[piece.lastgroup]
+        if kind == 'other':
+            return None
+        if kind in ('digits', 'general'):
+            if pattern is not None or general:
+                return None
+            pattern, general = (text, False) if kind == 'digits' else (None, True)
+        elif kind not in ('spacer', 'colour'):
+            (after if pattern is not None or general else before).append(text)
+    sign = '-' if value < 0 and index == 0 else ''
+    exact = True
+    if general:
+        digits = f'{abs(value):.15g}'
+    elif pattern is None:  # only text is shown, such as the dash accountants use for zero
+        digits, sign = '', ''
+        exact = value == 0 and ''.join(before).strip(' $£€¥') == '-'
+    else:
+        scale = 1000 ** (len(pattern) - len(pattern.rstrip(',')))
+        whole, _, places = pattern.rstrip(',').partition('.')
+        if ',' in places:
+            return None
+        number = abs(value) / scale
+        digits = f'{number:{"," if "," in whole else ""}.{len(places)}f}'
+        exact = abs(float(digits.replace(',', '')) - number) <= 1e-9 * max(1, number)
+        head, dot, tail = digits.partition('.')
+        optional = len(places) - len(places.rstrip('#'))
+        while optional and tail.endswith('0'):
+            tail, optional = tail[:-1], optional - 1
+        zeros = whole.count('0')
+        if ',' not in whole:
+            head = head.zfill(zeros)
+        if not zeros and head == '0':
+            head = ''
+        digits = head + (dot if tail else '') + tail
+    text = (sign + ''.join(before) + digits + ''.join(after)).strip()
+    if value < 0 and index == 1 and not any(mark in text for mark in '-('):
+        exact = False  # only the colour says it is negative
+    return text, exact and bool(text)
+
+
+def fmt_sections(fmt):
+    """The ;-separated sections, leaving a ; that is quoted or escaped where it is."""
+    parts = ['']
+    for token in re.findall(r'"[^"]*"|\\.|[_*].|\[[^\]]*\]|.', fmt, re.S):
+        if token == ';':
+            parts.append('')
+        else:
+            parts[-1] += token
+    return parts
+
+
 def uncertain_format(fmt):
-    # These formats need a fuller display interpreter; never treat a literal % as scaling.
-    return bool(fmt and (';' in fmt or re.search(r'"[^\"]*%[^\"]*"|\\%|\[[<>=]', fmt)
-                         or ('%' in fmt and ('_' in fmt or '*' in fmt or fmt.count('%') > 1))))
+    # Percent formats beyond the simple ones are not reconstructed: a literal % must never be treated as scaling.
+    if not fmt or fmt.lower() == 'general' or fmt == '@':
+        return False
+    if '%' in fmt:
+        return bool(';' in fmt or re.search(r'"[^\"]*%[^\"]*"|\\%|\[[<>=]', fmt)
+                    or '_' in fmt or '*' in fmt or fmt.count('%') > 1)
+    return any(formatted_number(sample, fmt) is None for sample in (1.0, -1.0, 0.0))
 
 
 def shown(value, fmt):
@@ -54,14 +125,16 @@ def shown(value, fmt):
     plain = f'{value:.15g}'
     if uncertain_format(fmt):
         return plain + ' (number format: ' + literal(fmt) + '; display not reconstructed)'
-    if fmt and '%' in fmt:
+    if not fmt or fmt.lower() == 'general' or fmt == '@':
+        return plain
+    if '%' in fmt:
         places = re.search(r'\.(0+)%', fmt)
         text = f'{value * 100:.{len(places[1]) if places else 0}f}%'
         return text if abs(float(text[:-1]) / 100 - value) < 1e-12 else f'{text} (exact {plain})'
-    symbol = re.search(r'\[\$([^-\]]+)|([$£€¥])', fmt or '')
-    if symbol:
-        return f'{symbol[1] or symbol[2]}{plain}'
-    return plain
+    text, exact = formatted_number(value, fmt)
+    if exact:
+        return literal(text)
+    return f'{literal(text)} (exact {plain})' if text else plain
 
 
 def table(rows):

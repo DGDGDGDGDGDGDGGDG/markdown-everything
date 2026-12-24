@@ -251,7 +251,7 @@ with tempfile.TemporaryDirectory() as folder:
     reasons = ' '.join(f['reason'] for f in flags)
     for text, what in (('| 1 | plain | Bold and plain | line one / line two | literal \\_x0041\\_ kept |', 'first row'),
                        ('2026-01-15', 'date'), ('2026-01-15 18:00', 'date and time'), ('12:00:00', 'time of day'),
-                       ('1 day, 6:00:00', 'elapsed time'), ('£1234.5', 'currency'), ('12.50%', 'percent'),
+                       ('1 day, 6:00:00', 'elapsed time'), ('£1,234.50', 'currency'), ('12.50%', 'percent'),
                        ('3.3% (exact 0.0333)', 'rounded percent keeps the exact value'), ('| True | False | #DIV/0! |', 'booleans and errors'),
                        ('a\\|b {="a\\|b"}', 'pipe escaped in value and formula result'),
                        ('"" {=$D$3*F4+SUM(C$1:D2)', 'empty-text result is shown as ""'),
