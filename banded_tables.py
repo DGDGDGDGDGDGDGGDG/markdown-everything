@@ -1057,6 +1057,164 @@ def stretch_table(inside, ys, left, right, height, upright, slanted=()):
                        'covered': False, 'fractions': 0, 'rule': True, 'between': True, 'parted': parted}
 
 
+AMOUNT = re.compile(r'\(?[-+\u2212]?[$\u00a3\u20ac]?\(?\d[\d,]*(\.\d+)?\)?%?\)?|[-\u2013\u2014]|N/A')
+
+
+def shaded_tables(page, placed, fills):
+    """Statements set on shaded rows: a label on the left and columns of amounts, read one printed line a row.
+
+    The shading says where the table is. The columns are the places where the amounts of the lines stand one
+    under another, so a currency sign, a short rule under a sum or an empty shaded row does not move them.
+    """
+    bars = [r for r in fills if r.width > page.rect.width * .5]
+    if len({round(r.y0) for r in bars}) < 3:
+        return []
+    left, right = min(r.x0 for r in bars), max(r.x1 for r in bars)
+    inside = [w for w, _ in placed if left - 3 <= structure.centre(w).x <= right + 3 and w[3] - w[1] > 2]
+    if len(inside) < 12:
+        return []
+    height = median(w[3] - w[1] for w in inside)
+    lines = [sorted(l['items'], key=lambda w: w[0]) for l in structure.line_groups(inside, height * .45)]
+
+    def amounts(line):
+        """(the words before the amounts, the amounts) with the currency signs that stand among them."""
+        at = len(line)
+        while at and (AMOUNT.fullmatch(line[at - 1][4]) or line[at - 1][4] in ('$', '\u00a3', '\u20ac')):
+            at -= 1
+        return line[:at], line[at:]
+
+    shaded = [any(r.y0 - 1 <= (l[0][1] + l[0][3]) / 2 <= r.y1 + 1 for r in bars) for l in lines]
+    tails = [amounts(l) for l in lines]
+    spans = []  # where amounts stand, from the lines that hold two or more
+    for head, tail in tails:
+        figures = [w for w in tail if len(w[4]) > 1 or w[4] not in '$\u00a3\u20ac']
+        if len(figures) >= 2:
+            for w in figures:
+                spans.append([w[0], w[2]])
+    columns = []
+    for a, b in sorted(spans):
+        if columns and a <= columns[-1][1] + 1:
+            columns[-1][1] = max(columns[-1][1], b)
+            columns[-1][2] += 1
+        else:
+            columns.append([a, b, 1])
+    columns = [c for c in columns if c[2] >= 3]
+    if not 2 <= len(columns) <= 8 or columns[0][0] - left < (right - left) * .2:
+        return []
+    edges = [columns[0][0] - height * 1.5] + [(a[1] + b[0]) / 2 for a, b in zip(columns, columns[1:])]
+    # a currency sign stands at the left of its own column, before the middle of the gap
+    signs = [w for _, tail in tails for w in tail if w[4] in ('$', '\u00a3', '\u20ac')]
+    for i in range(len(edges)):
+        low = columns[i - 1][1] if i else columns[0][0] - height * 9
+        near = [w[0] for w in signs if low < w[0] < columns[i][0]]
+        if near:
+            edges[i] = min(edges[i], min(near) - .5) if not i else min(near) - .5
+
+    def row_of(line):
+        cells = [[] for _ in range(len(edges) + 1)]
+        for w in line:
+            cells[sum((w[0] + w[2]) / 2 > e for e in edges)].append(w[4])
+        return [structure.clean(' '.join(c)) for c in cells]
+
+    def valued(i):
+        head, tail = tails[i]
+        figures = [w for w in tail if w[0] > edges[0] and any(ch.isdigit() or ch in '-\u2013\u2014' for ch in w[4])]
+        return bool(figures) and all(w[2] <= edges[0] + height for w in head)
+
+    def breaks(i):
+        """A line that runs across the columns as a sentence does."""
+        line = lines[i]
+        return any(a[2] > e - 1 > a[0] and len(line) > 6 for a in line for e in edges[1:]) \
+            or len(structure.runs_of(line, height)) == 1 and line[-1][2] > edges[0] + height and len(line) > 6
+
+    found, i = [], 0
+    while i < len(lines):
+        if not (shaded[i] and valued(i)):
+            i += 1
+            continue
+        first = last = i
+        while last + 1 < len(lines) and lines[last + 1][0][1] - lines[last][0][3] < height * 3.5 and not breaks(last + 1):
+            last += 1
+        while first and lines[first][0][1] - lines[first - 1][0][3] < height * 3.5 and not breaks(first - 1) \
+                and not (found and first - 1 <= found[-1][1]):
+            first -= 1
+        i = last + 1
+        # the heading: the lines above the first amounts, up to the last that has words over the label column
+        data = next(j for j in range(first, last + 1) if valued(j) and (shaded[j] or any(
+            c for c in row_of(lines[j])[:1])))
+        # shaded lines of words just above them (a group's name) are rows as well
+        data = next((j for j in range(first, data) if shaded[j]), data)
+        start = data
+        while start > first and all(w[0] > edges[0] - height * 6 for w in lines[start - 1]):
+            start -= 1
+        while last > data and not (valued(last) or shaded[last]):
+            last -= 1
+        body = [row_of(lines[j]) for j in range(data, last + 1)]
+        if sum(valued(j) for j in range(data, last + 1)) < 5:
+            continue
+        head = []
+        for j in range(start, data):
+            row = [[] for _ in range(len(edges) + 1)]
+            for run in structure.runs_of(lines[j], height * .4):
+                # a heading wider than one column is written over each column it covers
+                covered = [k + 1 for k, c in enumerate(columns[:len(edges)]) if run[0] < (c[0] + c[1]) / 2 < run[2]]
+                for k in covered or [sum((run[0] + run[2]) / 2 > e for e in edges)]:
+                    row[k].append(run[4])
+            head.append([structure.clean(' '.join(c)) for c in row])
+        header = [structure.clean(' '.join(r[k] for r in head if r[k])) for k in range(len(edges) + 1)]
+        # "(in millions)" and the like above the heading stay with the page
+        if not any(header):
+            header = [''] * (len(edges) + 1)
+        top = min(w[1] for w in lines[start]) - 1
+        bottom = max(w[3] for w in lines[last]) + 1
+        words = {w[5:8] for l in lines[start:last + 1] for w in l}
+        found.append(({'header': header, 'rows': body, 'bbox': [left - 2, top, right + 2, bottom], 'words': words,
+                       'covered': False, 'fractions': 0, 'rule': True, 'shaded': True}, last))
+    return [t for t, _ in found]
+
+
+ACRONYM = re.compile(r'(?=(?:[^A-Z]*[A-Z]){2})[A-Za-z0-9][A-Za-z0-9/&.\u00ae-]{1,11}')
+
+
+def acronym_lists(page, placed):
+    """A list of abbreviations with no lines: the short form at one margin, its meaning at one indent beside it."""
+    found = [w for w, _ in placed if w[3] - w[1] > 2]
+    if len(found) < 12:
+        return []
+    height = median(w[3] - w[1] for w in found)
+    lines = [sorted(l['items'], key=lambda w: w[0]) for l in structure.line_groups(found, height * .45)]
+
+    def entry(line):
+        return len(line) > 1 and ACRONYM.fullmatch(line[0][4]) and line[1][0] - line[0][2] > height * .8
+
+    result, i = [], 0
+    while i < len(lines):
+        if not entry(lines[i]):
+            i += 1
+            continue
+        left, indent = lines[i][0][0], lines[i][1][0]
+        rows, taken, bottom = [], [], lines[i][0][1]
+        while i < len(lines) and lines[i][0][1] - bottom < height * 1.2:
+            line = lines[i]
+            if entry(line) and abs(line[0][0] - left) < 2 and abs(line[1][0] - indent) < 2:
+                rows.append([line[0][4], ' '.join(w[4] for w in line[1:])])
+            elif rows and abs(line[0][0] - indent) < 2:  # the meaning runs on to a second line
+                rows[-1][1] += ' ' + ' '.join(w[4] for w in line)
+            else:
+                break
+            taken += line
+            bottom = max(w[3] for w in line)
+            i += 1
+        # the meanings are names in words, not figures beside figures
+        if len(rows) >= 6 and sum(bool(re.search(r'[a-z]{3}', row[1])) for row in rows) >= .8 * len(rows):
+            rows = [[structure.clean(c) for c in row] for row in rows]
+            result.append({'header': rows[0], 'rows': rows[1:], 'covered': False, 'fractions': 0, 'rule': True,
+                           'bbox': [left - 1, min(w[1] for w in taken) - 1, max(w[2] for w in taken) + 1, bottom + 1],
+                           'words': {w[5:8] for w in taken}})
+        i += not rows
+    return result
+
+
 def banded_tables(page, placed, drawings):
     upright, flat, fills = pieces(page, drawings)
     area = abs(page.rect)

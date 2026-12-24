@@ -3248,6 +3248,28 @@ def checked_tables(page):
             and any('\n' in c for row in overlapping[0]['rows'] for c in row)
         if jammed or inner and (fewer or shattered or split):
             good = [t for t in good if t not in overlapping] + [table]
+    # Statements on shaded rows: taken only where they hold everything the tables found there before held.
+    from banded_tables import shaded_tables
+    try:
+        statements = shaded_tables(page, placed, pieces(page, drawings)[2])
+    except Exception:  # an optional reader never costs the page
+        statements = []
+    for table in statements:
+        rect = pdfengine.Rect(table['bbox'])
+        overlapping = [t for t in good if rect.intersects(pdfengine.Rect(t['bbox']))
+                       and (rect & pdfengine.Rect(t['bbox'])).height > 3]
+        def amounts(*tables):
+            return Counter(re.sub(r'\D', '', ''.join(c for t in tables for row in [t.get('unspread', t['header']), *t['rows']] for c in row)))
+        if all(rect.y0 - 8 <= t['bbox'][1] and t['bbox'][3] <= rect.y1 + 8 for t in overlapping) \
+                and not amounts(*overlapping) - amounts(table):
+            good = [t for t in good if t not in overlapping] + [table]
+    from banded_tables import acronym_lists
+    try:
+        listed = acronym_lists(page, placed)
+    except Exception:  # an optional reader never costs the page
+        listed = []
+    good += [t for t in listed
+             if not any(pdfengine.Rect(t['bbox']).intersects(pdfengine.Rect(old['bbox'])) for old in good)]
     good += [grid for grid in value_grids(page, placed)
              if not any(pdfengine.Rect(grid['bbox']).intersects(pdfengine.Rect(t['bbox'])) for t in good)]
     return good, rejected
