@@ -665,6 +665,40 @@ def contents_block(outline):
     return '## Contents\n\n' + '\n'.join(f"{'  ' * level}- {title} (page {index + 1})" for level, title, index in outline)
 
 
+def mark_headings(outline, page_lines, slides, records, structured, markdown):
+    """Write the headings of each page as Markdown headings, in the file and in the page records. A scanned page is
+    left alone: what its text layer calls large or bold is not to be trusted."""
+    titles = {}
+    for level, title, index in outline:
+        titles.setdefault(index + 1, []).append((level, title))
+    for position, (record, page) in enumerate(zip(records, structured)):
+        number = record['page']
+        entries = list(titles.get(number, []))
+        lines = page_lines[number - 1] if number - 1 < len(page_lines) else []
+        if not slides:
+            below = min(max((level for level, _ in entries), default=-1) + 1, 3)
+            known = {title for _, title in entries}
+            entries += [(below, title) for title in headings.subheadings(lines) if title not in known]
+        if not entries or 'scan' in record['flags']:
+            continue
+        try:
+            page['markdown'], changes = headings.mark(page['markdown'], entries)
+            for at, text, span in changes:
+                kept = []
+                for line in page.get('lines', []):
+                    if at < line['line'] < at + span:
+                        continue  # joined to the line above
+                    if line['line'] == at:
+                        line = {**line, 'text': text}
+                    elif line['line'] >= at + span:
+                        line = {**line, 'line': line['line'] - span + 1}
+                    kept.append(line)
+                page['lines'] = kept
+            markdown[position] = headings.mark(markdown[position], entries)[0]
+        except Exception as exc:  # heading marks are an extra: the page itself is never lost for them
+            print(f'Page {number}: could not mark the headings: {exc}', file=sys.stderr)
+
+
 def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=(), password=None,
                 page_images='flagged', image_scale=REVIEW_SCALE, image_format='png', link_pages=False, jobs=1,
                 _part=None):
@@ -1421,6 +1455,7 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=(), password=
             if not tables:
                 content = structure.unjustify_tables(content)
             content = structure.drop_pie_ocr_lines(structure.drop_empty_tables(content, text))
+            content = structure.parted_tables(structure.unframed_leftovers(content, tables))
             for table in tables:
                 native_table = native_table_markdown(table)
                 held = content
@@ -1545,13 +1580,15 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=(), password=
                 zip(records, structured, markdown), key=lambda page: page[0]['page'])))
         page_lines = [page_lines[index] for index in sorted(page_lines)]
     section_source = 'bookmarks' if outline else None
-    found = [] if outline else headings.outline(page_lines, slides=len(wide_pages) * 2 > len(page_lines))
+    slides = len(wide_pages) * 2 > len(page_lines)
+    found = [] if outline else headings.outline(page_lines, slides=slides)
     if found:
         section_source = 'headings'
         sections = section_paths(found, len(page_lines))
         for entry in records + structured:
             paths = sections[entry['page'] - 1]
             entry.update(section=paths[-1] if paths else [], sections=paths)
+    mark_headings(outline or found, page_lines, slides, records, structured, markdown)
     # One entry per page, so page text is never split apart by searching for headings.
     (output / 'pages.json').write_text(json.dumps(structured), encoding='utf-8')
     if outline:

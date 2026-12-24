@@ -2695,6 +2695,24 @@ def stacked_cells(page, found):
     return result
 
 
+def label_value_spans(lines, height):
+    """The two column spans of lines that are each a short label and a value, both from a fixed left edge, or None."""
+    pairs = []
+    for line in lines:
+        runs = sorted(runs_of(line['items'], height), key=lambda r: r[0])
+        if len(runs) != 2:
+            return None
+        pairs.append(runs)
+    lefts = [[pair[i][0] for pair in pairs] for i in (0, 1)]
+    if any(max(own) - min(own) > 2 for own in lefts) or max(p[0][2] for p in pairs) + height > min(lefts[1]) \
+            or median(len(p[0][4]) for p in pairs) > 30 or sum(p[0][4][:1].islower() for p in pairs) * 4 > len(pairs):
+        return None  # lines of prose in two columns are longer than labels and carry on mid-sentence
+    starts = [{round(w[0] / 3) for w in line['items'] if w[0] > min(lefts[1]) + height} for line in lines]
+    if any(sum(x in own for own in starts) * 5 >= len(lines) * 4 for x in set().union(*starts)):
+        return None  # words that start at one place on nearly every line: the values are columns of their own
+    return [[min(lefts[i]), max(p[i][2] for p in pairs)] for i in (0, 1)]
+
+
 def plain_rule_tables(rules, found, height, chars, drawings=(), stacks=()):
     """Tables of figures set between horizontal rules, one printed line to a row.
 
@@ -2745,8 +2763,8 @@ def plain_rule_tables(rules, found, height, chars, drawings=(), stacks=()):
         body = [w for band in group[1:] for w in band[2]]
         # A raised figure after a figure (a power) would be flattened into its cell.
         if len({w[5:8] for w in inside}) != len(inside) \
-                or has_power(chars, pdfengine.Rect(left - 3, group[0][0], right + 3, group[-1][1])):
-            continue
+                or has_power(chars, pdfengine.Rect(left - 3, group[0][1], right + 3, group[-1][1])):
+            continue  # a raised figure in the heading (a length of 2^10) loses nothing the plain line would keep
         lines = line_groups(body, height * .45)
         # a line of one run is a group name, not a row of cells: it takes no part in finding the columns
         def is_section(line):
@@ -2768,7 +2786,12 @@ def plain_rule_tables(rules, found, height, chars, drawings=(), stacks=()):
                     spans[-1][1] = x
                 else:
                     spans.append([x, x])
-        if not 3 <= len(spans) <= 14:
+        # Short labels and long values, each set from one left edge under a ruled heading: the values' own word
+        # gaps, lining up by chance, would part them into more columns than there are.
+        paired = len(group) == 2 and len(lines) + len(sections) >= 4 and label_value_spans(lines + sections, height)
+        if paired:
+            spans, lines, sections = paired, sorted(lines + sections, key=lambda l: l['y']), []
+        if not 2 <= len(spans) <= 14:
             continue
         def which(w):
             middle = (w[0] + w[2]) / 2
@@ -2811,7 +2834,14 @@ def plain_rule_tables(rules, found, height, chars, drawings=(), stacks=()):
         written = sum(cell in fraction_texts for row in data for cell in row[1:])
         # one row is enough when it is a full row under the heading and holds stacked fractions
         single = len(rows) == 1 and written and all(rows[0])
-        if columns < 3 or (len(data) < 2 and not single) or len(figures) < .7 * len(data) * (columns - 1):
+        if columns == 2:
+            # Two columns are also how prose and lists are set, so the rules must say more: one under every row and
+            # figures on the right, or a ruled heading over short labels and their values.
+            every_row = len(group) >= 4 and all(band[4] == 1 for band in group) and len(data) == len(rows) \
+                and all(re.fullmatch(r'[-+(\u2212$\u00a3\u20ac]*\d[\d,. %)]*', row[1]) for row in data)
+            if not (every_row or (paired and len(heads) == 1 and all(heads[0]))):
+                continue
+        elif (len(data) < 2 and not single) or len(figures) < .7 * len(data) * (columns - 1):
             continue
         # groups of rows parted by faint rules, each named once: the name is written on each of its rows
         separators = faint_rules(drawings, left, right, group[0][1], group[-1][1])
@@ -2824,7 +2854,7 @@ def plain_rule_tables(rules, found, height, chars, drawings=(), stacks=()):
         # a label set halfway down the rows it names leaves their first cells empty: not a group name, not read here
         if sections and sum(bool(row[0]) for row in data) < .8 * len(data):
             continue
-        if sum(any(c.isdigit() for c in cell) for cell in figures) < .7 * len(figures) and not word_rows(rows, columns):
+        if columns > 2 and sum(any(c.isdigit() for c in cell) for cell in figures) < .7 * len(figures) and not word_rows(rows, columns):
             continue
         header = [clean(' '.join(row[i] for row in heads if row[i])) for i in range(columns)]
         rows = filled_down(rows)
@@ -5286,6 +5316,44 @@ def columns_mixed(page, content):
     pairs = [bare(a)[-14:] + bare(b)[:14] for a, b in zip(own, own[1:])
              if len(re.findall('[A-Za-z]{2,}', a)) >= 3 and len(re.findall('[A-Za-z]{2,}', b)) >= 3]
     return len(pairs) >= 20 and sum(pair not in text for pair in pairs) > .4 * len(pairs)
+
+
+def parted_tables(content):
+    """A blank line before a table that follows another directly: read as Markdown, the two were one table and the
+    second one's heading a row of the first."""
+    out = []
+    for line in content.split('\n'):
+        if re.fullmatch(r'\s*\|(\s*:?-{3,}:?\s*\|)+\s*', line) and len(out) > 1 and out[-2].lstrip().startswith('|'):
+            out.insert(len(out) - 1, '')
+        out.append(line)
+    return '\n'.join(out)
+
+
+def unframed_leftovers(content, tables):
+    """A block of mostly empty pipe rows that repeats a table found on the page is prose beside that table, which the
+    first reader boxed together with it. Its rows are written as plain lines; no text is taken away."""
+    known = {c.strip() for t in tables for row in [t['header'], *t['rows']] for c in row if c.strip()}
+    if not known:
+        return content
+    lines, out, at = content.split('\n'), [], 0
+    while at < len(lines):
+        end = at
+        while end < len(lines) and lines[end].lstrip().startswith('|'):
+            end += 1
+        if end == at:
+            out.append(lines[at])
+            at += 1
+            continue
+        rows = [[c.strip() for c in re.split(r'(?<!\\)\|', line.strip().strip('|'))] for line in lines[at:end]
+                if not re.fullmatch(r'[|\s:-]+', line.strip())]
+        cells = [c for row in rows for c in row]
+        width = max((len(row) for row in rows), default=0)
+        if width >= 5 and sum(not c for c in cells) >= .65 * len(cells) and sum(c in known for c in cells) >= 2:
+            out += [' '.join(c for c in row if c) for row in rows if any(row)]
+        else:
+            out += lines[at:end]
+        at = end
+    return '\n'.join(out)
 
 
 def drop_empty_tables(content, page_text=''):
