@@ -42,7 +42,7 @@ class NumberFormats(unittest.TestCase):
                 (day, 'd-mmm-yy', '31-Jan-25'), (day, 'm/d/yyyy', '1/31/2025'), (day, 'dd/mm/yyyy', '31/01/2025'),
                 (day, r'[$-409]dddd, mmmm d, yyyy;@', 'Friday, January 31, 2025'), (day, 'yyyy-mm-dd', '2025-01-31'),
                 (day, 'd-mmm', '31-Jan (exact 2025-01-31)'), (day, 'mmm-yy', 'Jan-25 (exact 2025-01-31)'),
-                (at(2025, 1, 2), 'd/m/yyyy', '2/1/2025 (exact 2025-01-02)'),
+                (at(2025, 1, 2), 'd/m/yyyy', '2/1/2025 (exact 2025-01-02)'), (at(2025, 1, 2), 'yy/mm/dd', '25/01/02 (exact 2025-01-02)'),
                 (at(1925, 1, 31), 'd-mmm-yy', '31-Jan-25 (exact 1925-01-31)'),
                 (at(2025, 1, 31, 15, 5), 'm/d/yyyy h:mm', '1/31/2025 15:05'),
                 (at(2025, 1, 31, 15, 5), 'd mmm yyyy', '31 Jan 2025 (exact 2025-01-31 15:05)'),

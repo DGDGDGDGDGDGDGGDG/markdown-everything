@@ -264,8 +264,10 @@ def shown_date(value, fmt):
         hidden = hidden or not {'y', 'm', 'd'} <= kinds or (short and not 1930 <= day.year <= 2029)
         order = [k for k, _ in fields if k in ('y', 'm', 'd')]
         numeric = all(len(t) <= 2 for k, t in fields if k == 'm')
-        ambiguous = (numeric and {'m', 'd'} <= kinds and order[:1] != ['y']
-                     and day.month != day.day and day.day <= 12)
+        # Year first is clear with four digits (2025-01-02); with two (25/01/02) any of the three could be the year.
+        year_first = order[:1] == ['y']
+        ambiguous = (numeric and {'m', 'd'} <= kinds
+                     and (short if year_first else day.month != day.day and day.day <= 12))
     return f'{literal(text)} (exact {full})' if hidden or ambiguous else literal(text)
 
 

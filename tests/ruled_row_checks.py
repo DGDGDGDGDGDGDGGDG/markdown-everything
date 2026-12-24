@@ -8,6 +8,7 @@ import pymupdf
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+import banded_tables  # noqa: E402
 import pdfengine  # noqa: E402
 import structure  # noqa: E402
 
@@ -60,6 +61,23 @@ def main():
         prose = [(130 + 14 * i, [LONG]) for i in range(12)]
         found = table_of(page_with(folder, 'prose.pdf', prose, (100, 118, 320), xs=(80,)))
         assert not found, found
+
+        # a slanted column heading stands over the column at its lower end, not over those it reaches across
+        doc = pymupdf.open()
+        page = doc.new_page(width=612, height=792)
+        for y in (100, 140, 200):
+            page.draw_line((72, y), (500, y), width=.6)
+        for x, text in zip((250, 300, 350, 400, 450), ('Northern office', 'Southern office', 'Coastal', 'Inland', 'Island')):
+            point = pymupdf.Point(x - 12, 134)
+            page.insert_text(point, text, fontsize=8, morph=(point, pymupdf.Matrix(30)))
+        for i in range(4):
+            for x, text in zip((80, 250, 300, 350, 400, 450), (f'Service {i}', 'Yes', 'No', 'Yes', 'No', 'Yes')):
+                page.insert_text((x, 153 + 13 * i), text, fontsize=9)
+        doc.save(str(folder / 'slanted.pdf'))
+        page = pdfengine.open(str(folder / 'slanted.pdf'))[0]
+        upright, flat, _ = banded_tables.pieces(page, page.get_drawings())
+        found = banded_tables.rows_between_rules(page, structure.placed_words(page), upright, flat)
+        assert [t['header'][1:] for t in found] == [['Northern office', 'Southern office', 'Coastal', 'Inland', 'Island']], found
     print('ruled row checks passed')
 
 
