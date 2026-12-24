@@ -2080,8 +2080,10 @@ def grid_cuts(group):
     return cuts
 
 
-def reading_order(boxes):
-    """boxes: [(x0, y0, x1, y1, item)]. Return (items in reading order, whether columns were found)."""
+def reading_order(boxes, gutter=10):
+    """boxes: [(x0, y0, x1, y1, item)]. Return (items in reading order, whether columns were found).
+
+    `gutter` is the least width that parts two columns."""
     columns = False
 
     def gaps(group, low, high, minimum):
@@ -2106,7 +2108,7 @@ def reading_order(boxes):
         nonlocal columns
         if len(group) < 2:
             return group
-        cuts = gaps(group, 0, 2, 10)
+        cuts = gaps(group, 0, 2, gutter)
         if cuts and shared_rows(group, cuts):  # a clear gutter: finish one column before the next
             parts = [[] for _ in range(len(cuts) + 1)]
             for box in group:
@@ -3641,7 +3643,7 @@ def cut_at(line, x):
 FIGURE_CELL = re.compile(r'[-+(\u2013\u2212$]?\d[\d.,]*[%BMKx]?\)?[*\u2020]?|[-\u2013\u2014]')
 
 
-def two_columns(found, width):
+def two_columns(found, width, close=False):
     """The words of a page set in two columns from top to bottom as [left, right, lines that span both], or None.
 
     Unlike column_joins this does not need the lines of the two columns to stand at the same heights: it looks for an
@@ -3691,7 +3693,9 @@ def two_columns(found, width):
         spans = [(min(p[0][1] for p in side), max(p[0][3] for p in side)) for side in (left, right)]
         if min(spans[0][1], spans[1][1]) - max(spans[0][0], spans[1][0]) < 60:
             continue
-        score = len(left) + len(right) - 4 * len(across)
+        # of two places as good, the one that fewer pieces of any length cross: a point inside a column's right edge
+        # puts its short lines on both columns, and what stands level with them goes with those
+        score = (len(left) + len(right) - 4 * len(across), -len(sides[2]) if close else 0)
         if best is None or score > best[0]:
             best = (score, x, sides)
     if best is None:
@@ -3869,7 +3873,7 @@ def wide_table(found, width):
     return top, bottom
 
 
-def column_parts(found, width):
+def column_parts(found, width, close=False):
     """The words of a page with two columns as [left column, right column, lines that span both, block above the
     columns], or None.
 
@@ -3888,12 +3892,12 @@ def column_parts(found, width):
     table = wide_table(found, width)
     if table:
         block, rest = split(table[1], table[0])
-        parts = two_columns(rest, width)
+        parts = two_columns(rest, width, close)
         if not parts:  # what stands above the table is no column either: the columns start below it
             block, rest = split(table[1])
-            parts = two_columns(rest, width)
+            parts = two_columns(rest, width, close)
         return parts and [parts[0], parts[1], parts[2] + block, []]
-    parts = two_columns(found, width)
+    parts = two_columns(found, width, close)
     if parts:
         return [*parts, []]
     if not found:
@@ -3907,7 +3911,7 @@ def column_parts(found, width):
     crossing = sorted({y for x0, x1, y in spans.values() if x0 < .45 * width and x1 > .55 * width and y < .7 * height})
     for y in crossing:
         above, below = split(y)
-        parts = two_columns(below, width)
+        parts = two_columns(below, width, close)
         if not parts:
             continue
         prose = Counter(w[5:7] for w in above)
@@ -4064,7 +4068,43 @@ def joined_roots(words, bars, size):
     return words, bars
 
 
+MANY_FRACTIONS = 8  # a page of prose with this many fractions is read by its columns, each on its own
+LONG_NUMBER = re.compile(r'\d,?\d{3}')
+
+
 def fold_fractions(words, bars, width):
+    """fold_in_column, one column at a time on a page of two with many fractions: the words across the gutter are
+    within reach of a fraction at a column's edge, but are no part of its line."""
+    if not words or len(bars) < MANY_FRACTIONS:
+        return fold_in_column(words, bars, width)
+    size = median(w[3] - w[1] for w in words)
+    # the columns are found without what stands on the bars: two rows of small figures side by side pass for a table
+    clear = [w for w in words if not any(w[0] < r and w[2] > l and abs((w[1] + w[3]) / 2 - y) < 1.15 * size for l, r, y in bars)]
+    parts = column_parts(clear, width, close=True)
+    if not parts or not parts[0] or not parts[1]:
+        return fold_in_column(words, bars, width)
+    gutter = (max(w[2] for w in parts[0]) + min(w[0] for w in parts[1])) / 2
+    spanning = [(w[1] - size, w[3] + size) for part in parts[2:] for w in part if w[0] < gutter < w[2]]
+
+    def column(left, right, y):
+        if any(top <= y <= bottom for top, bottom in spanning):
+            return 2
+        return 0 if (left + right) / 2 < gutter else 1
+
+    out, folded = [], []
+    for n in range(3):
+        part = [w for w in words if column(w[0], w[2], (w[1] + w[3]) / 2) == n]
+        if not part:
+            continue
+        found, sides = fold_in_column(part, [b for b in bars if column(*b) == n], width)
+        # a fraction at the column's edge is not widened into the gutter, which has to stay open
+        low, high = min(w[0] for w in part), max(w[2] for w in part)
+        out += [w if low <= w[0] and w[2] <= high else (max(w[0], low), w[1], min(w[2], high), *w[3:]) for w in found]
+        folded += sides
+    return out, folded
+
+
+def fold_in_column(words, bars, width):
     """Words with each stacked fraction of a printed line written in that line as top/bottom.
 
     A fraction drawn inside a line sets its top above the line and its bottom below it, so reading the words row by
@@ -4096,7 +4136,7 @@ def fold_fractions(words, bars, width):
             continue  # the line over a root
         if (left, right, y) in lines_bars:
             # in closely set text the fraction of the next or the last line comes near: what is nearer its bar is its own
-            others = [b for b in lines_bars if abs(b[2] - y) >= .85 * size]
+            others = [b for b in lines_bars if abs(b[2] - y) >= .6 * size]  # not the bars of this line
             over = [w for w in over if not any(
                 w[0] < r and w[2] > l and abs((w[1] + w[3]) / 2 - at) < abs((w[1] + w[3]) / 2 - y) for l, r, at in others)]
         # a comma or full stop set tight against one side belongs to the sentence, not to the fraction
@@ -4124,6 +4164,9 @@ def fold_fractions(words, bars, width):
         alone = alone and not any(abs((o[1] + o[3]) - (w[1] + w[3])) < .8 * size
                                   and max(left - o[2], o[0] - right) <= 3 * size
                                   for w in inside for o in words if o[2] <= left or o[0] >= right)
+        # alone, an underlined line over a centred one looks the same: a phrase, a year or a total is no side
+        alone = alone and not any(sum(len(w[4]) > 1 and has_letters(w[4]) for w in side) > 1
+                                  or any(LONG_NUMBER.search(w[4]) for w in side) for side in (top, bottom))
         if not hosts and not alone:
             continue
         if any(abs((o[1] + o[3]) / 2 - (w[1] + w[3]) / 2) < .25 * size and max(o[0] - w[2], w[0] - o[2]) < .45 * size
@@ -4179,6 +4222,13 @@ def mend_inline_fractions(content, page):
 def in_columns(page):
     """Whether the page's prose runs in two or three columns, where rebuilding it from positions is less sure."""
     return bool(any(column_joins(page)) or column_parts(page_words(page), page.rect.width) or set_in_three_columns(page))
+
+
+def two_prose_columns(page):
+    """Whether the page is plainly in two columns that page_text reads one after the other."""
+    words, sides = fold_fractions(page_words(page), fraction_rules(page), page.rect.width)
+    return len(sides) >= 2 * MANY_FRACTIONS and bool(column_parts(words, page.rect.width, close=True)) \
+        and not set_in_three_columns(page)
 
 
 def side_headings(page):
@@ -4388,7 +4438,8 @@ def page_text(page, tables, *, horizontal_only=False, markdown=False):
     if not tables and not horizontal_only and (dated := dated_columns(page_words(page))):
         return clean('\n'.join(' '.join(w[4] for w in row) for part in dated for row in visual_rows(part))), True
     free = [w for w in page_words(page) if w[5:8] not in used]
-    free = fold_fractions(free, fraction_rules(page), page.rect.width)[0]
+    free, sides = fold_fractions(free, fraction_rules(page), page.rect.width)
+    close = len(sides) >= 2 * MANY_FRACTIONS
     if horizontal_only:
         allowed = {(block['number'], index) for block in page.get_text('dict')['blocks']
                    for index, line in enumerate(block.get('lines', []))
@@ -4403,7 +4454,7 @@ def page_text(page, tables, *, horizontal_only=False, markdown=False):
     bands = []
     # two columns of prose are read one after the other; each is laid out on its own, so that no row, table of
     # figures or styled line of one column takes in words of the other
-    parts = None if set_in_three_columns(page) else column_parts(free, page.rect.width)
+    parts = None if set_in_three_columns(page) else column_parts(free, page.rect.width, close)
     if parts and figures:
         for n, part in enumerate(parts):
             parts[n], found = figure_bands(part)
@@ -4493,7 +4544,8 @@ def page_text(page, tables, *, horizontal_only=False, markdown=False):
     beside = '\n'.join(' '.join(w[4] for w in row) for row in visual_rows([w for w in page_words(page) if w in aside]))
     if figures and not bands and not free:  # already one row per line
         return clean('\n'.join([*(b[4] for b in boxes), beside])), False
-    items, _ = reading_order(boxes)
+    # columns already found may be closer than reading_order asks for: TeX sets them 10pt, or 9.96 points, apart
+    items, _ = reading_order(boxes, 9.5 if close and parts and parts[0] and parts[1] else 10)
     items += [beside] if beside else []
     # Footers and page numbers sit side by side but do not make the page a column layout.
     columns = reading_order([b for b in boxes if b[1] < page.rect.height * .9])[1]
