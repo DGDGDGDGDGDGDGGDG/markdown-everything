@@ -1,6 +1,19 @@
 # Project status
 
-Updated: 24 December 2026, table layout and heading scores.
+Updated: 24 December 2026, table rows between horizontal rules.
+
+## Table rows between horizontal rules, 24 December 2026
+
+Tables set between horizontal rules now keep each row on one Markdown row: word tables, two-column tables, cells that run over several lines, and tables whose rows an earlier reader broke up or ran into one cell. OCR off. Measured with `tests/layout_score.py` on new born-digital English pages picked for having tables (truth written from page pictures, pages kept outside the repository):
+
+| Set | Rows kept whole | Cells found as cells | Cells kept in their column |
+| --- | --- | --- | --- |
+| Development, 32 pages, before | 82/157 (52%) | 341/675 (51%) | 241/536 (45%) |
+| Same, after (used for fixes) | 120/157 (76%) | 464/675 (69%) | 346/536 (65%) |
+| Unseen, 27 pages, before | 42/100 (42%) | 243/540 (45%) | 162/408 (40%) |
+| Unseen, after | 69/100 (69%) | 383/540 (71%) | 274/408 (67%) |
+
+The unseen pages were first scored after the fixes on the development pages (69/100); two guards added afterwards for older table tests gave the same figure. On 555 saved pages, fact totals went from 7916 to 7918 of 8919 with none lost, and reading order is unchanged. Open: shaded financial statements, very wide tables with two-line labels beside one line of figures, rotated tables, tables with almost no rules.
 
 ## Table layout and heading scores, 24 December 2026
 
