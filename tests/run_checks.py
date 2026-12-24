@@ -25,6 +25,7 @@ CHECKS = (
     'capital_and_cell_fraction_checks.py', 'page_order_checks.py',
     'side_heading_checks.py',
     'table_heading_shape_checks.py', 'parallel_checks.py', 'slide_fault_checks.py', 'slide_formula_checks.py', 'scaling_notation_checks.py',
+    'office_display_checks.py',
 )
 
 

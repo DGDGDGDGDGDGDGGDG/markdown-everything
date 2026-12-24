@@ -263,6 +263,35 @@ def connector_lines(slide, shapes):
     return lines
 
 
+def background_text(deck):
+    """Text drawn on slides by their layout or master (funding notes, footers typed as text boxes), once each."""
+    import pptx_reader
+    shown_on = {}
+    for slide in deck.slides:
+        if slide.root.get('showMasterSp') in ('0', 'false'):
+            continue
+        layout = deck.package.xml(slide.layout) if slide.layout else None
+        parts = [slide.layout]
+        if layout is not None and layout.get('showMasterSp') not in ('0', 'false'):
+            parts.append(slide.master)
+        for part in filter(None, parts):
+            root = deck.package.xml(part)
+            tree = root.find(f'{P}cSld/{P}spTree') if root is not None else None
+            if tree is None:
+                continue
+            for shape in pptx_reader.walk(pptx_reader.shapes_in(tree, slide)):
+                if shape.placeholder or not shape.has_text:
+                    continue
+                text = ' '.join(shape.text.split())
+                # A lone number or page field carries nothing.
+                if any(c.isalpha() for c in text):
+                    numbers = shown_on.setdefault(text, [])
+                    if slide.number not in numbers:
+                        numbers.append(slide.number)
+    return [f"{text} (on {len(numbers)} slide{'s' if len(numbers) > 1 else ''}, first: slide {numbers[0]})"
+            for text, numbers in shown_on.items()]
+
+
 def powerpoint_extras(path, folder, flags):
     import pptx_reader
     arrows, styled, hidden, smartart, comments, underlines = [], [], [], [], [], []
@@ -330,8 +359,9 @@ def powerpoint_extras(path, folder, flags):
                     found = paragraphs(found_root) or [e.text for e in found_root.iter(P + 'text') if e.text]
                     comments += [f'{where}: {t}' for t in found]
             flags += [flag(where, reason, page) for reason in reasons]
+        background = background_text(deck)
         addresses = external_links(deck.zip)
-    return {'Underlined text (marked with <u>)': underlines, 'Hidden slides': hidden, 'Comments': comments, 'SmartArt text': smartart,
+    return {'Text from slide layouts and masters': background, 'Underlined text (marked with <u>)': underlines, 'Hidden slides': hidden, 'Comments': comments, 'SmartArt text': smartart,
             'Connector lines and arrows': arrows, 'Colour and highlight (theme colours not listed)': styled,
             'Link addresses': addresses, 'Words read from pictures (OCR, may be wrong)': pictures.words}
 
