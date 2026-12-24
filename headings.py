@@ -15,6 +15,11 @@ NAMED = {'abstract', 'introduction', 'background', 'related work', 'methods', 'm
 CAPTION = re.compile(r'(?:figure|fig\.|table|algorithm|listing|chart|box|source|note)\b', re.IGNORECASE)
 BOLD = r'bold|medi|black|heavy|CMBX|SFBX|CMBSY|CMMIB|txb|rtxb'
 NUMBER_ALONE = re.compile(r'(?:\d{1,2}(?:\.\d{1,2}){0,3}|[IVX]{1,5}|[A-H])\.?')
+# a line that ends on one of these words is carried on by the next
+DANGLING = re.compile(r'\b(?:an|the|of|and|or|to|in|on|for|with|by|from|between|which|that|will|is|are|was|were|be|as|than|its|their|'
+                      r'AN|THE|OF|AND|OR|TO|IN|ON|FOR|WITH|BY|FROM|BETWEEN)$|[,&]$')
+SENTENCE_END = re.compile(r'[.;:!?,][\'"\u2019\u201d)]*$')
+SIZE_LABEL = re.compile(r'[\dn]x[\dn]')  # "1x1", "nx1": the labels of a drawn network
 MOST_PER_PAGE = 6  # a document with more on average is read wrongly: large type that is not headings
 
 
@@ -212,6 +217,40 @@ def _key(line):
     return re.sub(r'<[^>]*>|[\W_]', '', line).casefold()
 
 
+def _whole(lines, start, end, text, free):
+    """(start, end, text) of the heading that lines[start:end] belong to, with the rest of a wrapped title taken in;
+    None when they are part of a sentence, a caption or the labels of a figure. free: the lines that can be taken."""
+    def beside(at, step):
+        while 0 <= at < len(lines) and not lines[at].strip():
+            at += step
+        return (at, lines[at].strip()) if 0 <= at < len(lines) else (None, '')
+
+    words = text.split()
+    at, after = beside(end, 1)
+    if len(words) > 1 and all(len(w) == 1 for w in words) or SIZE_LABEL.fullmatch(after):
+        return None
+    above, before = beside(start - 1, -1)
+    if CAPTION.match(before) and DANGLING.search(before):
+        return None
+    # the first lines of the title stand above: it starts in the middle of a word or a phrase
+    broken = text[:1].islower()
+    while above in free and len(before) <= 60 and not before.startswith('#') and (
+            before.endswith('-') and (broken or before.isupper() and text.isupper()) or broken and DANGLING.search(before)):
+        text = before[:-1] + text if before.endswith('-') else f'{before} {text}'
+        start, broken = above, False
+        above, before = beside(start - 1, -1)
+    if broken:
+        return None
+    # small letters right under a long title in small letters carry it on; under one in capitals they need not
+    mixed = sum(c.islower() for c in text) > .3 * sum(c.isalpha() for c in text)
+    if DANGLING.search(text) or at == end and after[:1].islower() and mixed and len(text) > 40:
+        if at not in free or len(after) > 50 or len(text) + len(after) > 110 or SENTENCE_END.search(after) \
+                or CAPTION.match(after) or re.search(r'@|\. [A-Z]', after):
+            return None
+        text, end = f'{text} {after}', at + 1
+    return start, end, text
+
+
 def mark(markdown, titles):
     """The Markdown of one page with the lines that hold its headings written as headings, from the third level down
     (the page itself is the second). titles: [(level, title)]. A title printed over two lines becomes one line.
@@ -246,8 +285,11 @@ def mark(markdown, titles):
                     if above is not None and above not in taken \
                             and lines[above].strip().rstrip('.') == section.group().rstrip('.'):
                         start, text = above, f'{lines[above].strip()} {text}'
-                edits[start] = (f"{'#' * min(3 + level, 6)} {text}", number + span - start)
-                taken.update(range(start, number + span))
+                whole = _whole(lines, start, number + span, text, plain_set - taken)
+                if whole:
+                    start, end, text = whole
+                    edits[start] = (f"{'#' * min(3 + level, 6)} {text}", end - start)
+                    taken.update(range(start, end))
                 break
     # a title set large over two lines was found as two: one heading
     last = None
@@ -259,7 +301,9 @@ def mark(markdown, titles):
             marks, title = text.split(' ', 1)
             head, first = before.split(' ', 1)
             if marks == head and not any(map(str.strip, between)) and not NUMBERED.match(title) \
-                    and (title[:1].islower() or first.isupper() and title.isupper()):
+                    and (title[:1].islower() or first.isupper() and title.isupper()
+                         # "MISSION" over "VISION" are two headings; a wrapped title has a longer first line
+                         and (len(first.split()) >= 3 or DANGLING.search(first) or first.endswith('-'))):
                 edits[last] = (f'{before} {title}', number + span - last)
                 del edits[number]
                 continue

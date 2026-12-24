@@ -26,6 +26,23 @@ table = {'header': ['Trial', 'Distance'], 'rows': [['1', '118.5'], ['2', '123.7'
 assert structure.unframed_leftovers(junk, [table]) == 'Some prose 1 118.5\n2 123.7'
 assert structure.unframed_leftovers(junk, []) == junk
 
+# the same table badly split, as wide as the found one, stays a table
+split = '| | 1 2 3 | | | | |\n| --- | --- | --- | --- | --- | --- |\n| Ours | 70.7 83.4 78.5 | | | | |'
+found = {'header': [''] + ['x'] * 5, 'rows': [['Ours', '70.7 83.4 78.5', '', '', '', '']]}
+assert structure.unframed_leftovers(split, [found]) == split
+
+
+def headed(text, title):
+    return [line for line in headings.mark(text, [(0, title)])[0].split('\n') if line.startswith('#')]
+
+
+assert headed('The office said costs\nincreased, and will\ncontinue to do so.', 'increased, and will') == []
+assert headed('Changes between the\n2015 and 2018 releases\n\nText.', 'Changes between the') \
+    == ['### Changes between the 2015 and 2018 releases']
+assert headed('GENERAL INFOR-\nMATION\n\nText.', 'MATION') == ['### GENERAL INFORMATION']
+assert headed('Base\n\n1x1', 'Base') == []
+assert headings.mark('MISSION\n\nVISION', [(0, 'MISSION'), (0, 'VISION')])[0] == '### MISSION\n\n### VISION'
+
 
 def rows_read(rows, rules, xs):
     doc = pymupdf.open()
