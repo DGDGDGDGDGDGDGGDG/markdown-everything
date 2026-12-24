@@ -19,8 +19,11 @@ class Stand:
     def cls_and_rotate(self, crops):
         return crops, types.SimpleNamespace(cls_res=self.labels)
 
-    def __call__(self, picture):
+    def __call__(self, picture, **switches):
         self.seen.append(picture.shape)
+        self.__dict__.setdefault('switches', {}).update(switches)  # kept between calls, as the library does
+        if not self.switches.get('use_det', True):
+            return types.SimpleNamespace(boxes=None, txts=tuple(self.texts), scores=tuple(.95 for _ in self.texts))
         self.cls_and_rotate([picture])
         box = numpy.array([[1, 2], [30, 2], [30, 9], [1, 9]])
         return types.SimpleNamespace(boxes=numpy.array([box] * len(self.texts)), txts=tuple(self.texts),
@@ -46,6 +49,12 @@ class EngineChecks(unittest.TestCase):
         stand.labels = []
         engine(numpy.zeros((100, 100, 3), numpy.uint8))
         self.assertIsNone(engine.flipped)
+
+    def test_a_page_is_still_read_after_a_single_line(self):
+        engine = Engine(Stand([], ['a']))
+        blank = numpy.zeros((100, 100, 3), numpy.uint8)
+        self.assertEqual(engine.line(blank), ('a', .95))
+        self.assertIsNotNone(engine(blank)[0])
 
     def test_thin_picture_reaches_the_library_padded(self):
         stand = Stand([], ['a'])
