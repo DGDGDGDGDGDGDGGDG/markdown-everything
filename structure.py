@@ -5330,10 +5330,10 @@ def parted_tables(content):
 
 
 def unframed_leftovers(content, tables):
-    """A block of mostly empty pipe rows that repeats a table found on the page is prose beside that table, which the
-    first reader boxed together with it. Its rows are written as plain lines; no text is taken away."""
-    known = {c.strip() for t in tables for row in [t['header'], *t['rows']] for c in row if c.strip()}
-    if not known:
+    """A block of mostly empty pipe rows that repeats a smaller table found on the page is prose beside that table,
+    which the first reader boxed together with it. Its rows are written as plain lines; no text is taken away.
+    A block with no more columns than the found table is that table, badly split, and stays one."""
+    if not tables:
         return content
     lines, out, at = content.split('\n'), [], 0
     while at < len(lines):
@@ -5348,6 +5348,8 @@ def unframed_leftovers(content, tables):
                 if not re.fullmatch(r'[|\s:-]+', line.strip())]
         cells = [c for row in rows for c in row]
         width = max((len(row) for row in rows), default=0)
+        known = {c.strip() for t in tables if len(t['header']) < width
+                 for row in [t['header'], *t['rows']] for c in row if c.strip()}
         if width >= 5 and sum(not c for c in cells) >= .65 * len(cells) and sum(c in known for c in cells) >= 2:
             out += [' '.join(c for c in row if c) for row in rows if any(row)]
         else:
