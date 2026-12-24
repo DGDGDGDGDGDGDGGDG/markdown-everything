@@ -35,6 +35,25 @@ class NumberFormats(unittest.TestCase):
         self.assertEqual(sheets.shown(.1 + .2, '0.0'), '0.3')
         self.assertEqual(sheets.shown(5, ';;;'), '5')
 
+    def test_dates_and_times_are_shown_in_the_cell_format(self):
+        from datetime import datetime as at, time, timedelta
+        day = at(2025, 1, 31)
+        for value, fmt, expected in (
+                (day, 'd-mmm-yy', '31-Jan-25'), (day, 'm/d/yyyy', '1/31/2025'), (day, 'dd/mm/yyyy', '31/01/2025'),
+                (day, r'[$-409]dddd, mmmm d, yyyy;@', 'Friday, January 31, 2025'), (day, 'yyyy-mm-dd', '2025-01-31'),
+                (day, 'd-mmm', '31-Jan (exact 2025-01-31)'), (day, 'mmm-yy', 'Jan-25 (exact 2025-01-31)'),
+                (at(2025, 1, 2), 'd/m/yyyy', '2/1/2025 (exact 2025-01-02)'),
+                (at(1925, 1, 31), 'd-mmm-yy', '31-Jan-25 (exact 1925-01-31)'),
+                (at(2025, 1, 31, 15, 5), 'm/d/yyyy h:mm', '1/31/2025 15:05'),
+                (at(2025, 1, 31, 15, 5), 'd mmm yyyy', '31 Jan 2025 (exact 2025-01-31 15:05)'),
+                (time(15, 5), 'h:mm AM/PM', '3:05 PM'), (time(0, 5, 9), 'mm:ss', '05:09'),
+                (time(9, 5, 30), 'hh:mm', '09:05 (exact 09:05:30)'), (time(1, 2, 3, 400000), 'h:mm:ss.0', '1:02:03.4'),
+                (timedelta(hours=30, minutes=15), '[h]:mm', '30:15'), (timedelta(minutes=90), '[mm]:ss', '90:00'),
+                (timedelta(hours=30, seconds=5), '[h]:mm', '30:00 (exact 30:00:05)'),
+                (day, '[$-804]d mmmm yyyy', '2025-01-31'), (day, 'ge.m.d', '2025-01-31'), (day, 'General', '2025-01-31')):
+            with self.subTest(value=value, fmt=fmt):
+                self.assertEqual(sheets.shown(value, fmt), expected)
+
     def test_formats_that_are_not_understood_say_so(self):
         for fmt in ('# ?/?', '0.00E+00', '[<1000]0;0.0,"k"', '000-0000 000'):
             with self.subTest(fmt=fmt):
