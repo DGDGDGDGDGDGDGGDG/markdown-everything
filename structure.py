@@ -3260,8 +3260,12 @@ def checked_tables(page):
                        and (rect & pdfengine.Rect(t['bbox'])).height > 3]
         def amounts(*tables):
             return Counter(re.sub(r'\D', '', ''.join(c for t in tables for row in [t.get('unspread', t['header']), *t['rows']] for c in row)))
+
+        def said(*tables):
+            return Counter(w for t in tables for row in [t.get('unspread', t['header']), *t['rows']] for c in row
+                           for w in re.findall(r'[^\W\d_]{2,}', c))
         if all(rect.y0 - 8 <= t['bbox'][1] and t['bbox'][3] <= rect.y1 + 8 for t in overlapping) \
-                and not amounts(*overlapping) - amounts(table):
+                and not amounts(*overlapping) - amounts(table) and not said(*overlapping) - said(table):
             good = [t for t in good if t not in overlapping] + [table]
     from banded_tables import acronym_lists
     try:
