@@ -35,6 +35,7 @@ CMEX = {
 }
 
 
+@lru_cache(maxsize=None)  # asked for every character of every page, about a few font names
 def large_symbol_font(font):
     """TeX's large-symbol font, under its usual names (cmex10, CMEX7, a subset prefix such as ABCDEF+CMEX10)."""
     return bool(re.match(r'(?:[A-Z]{6}\+)?(?:CMEX|cmex)\d*$', font or ''))
@@ -60,6 +61,8 @@ def large_symbol_text(span):
 def page_words(page):
     """page.get_text('words'), with the real signs for characters drawn in TeX's large-symbol font."""
     found = page.get_text('words', sort=False)
+    if not any(large_symbol_font(font[3]) for font in page.get_fonts()):
+        return found  # most pages: no character-by-character pass is needed
     signs = {}
     for b, block in enumerate(page.get_text('rawdict')['blocks']):
         for l, line in enumerate(block.get('lines', [])):
@@ -1896,7 +1899,12 @@ def tolerant_columns(group):
     if span < 200:
         return None
     best = None
+    starts, ends = sorted(b[0] for b in group), sorted(b[2] for b in group)
     for x in range(int(low + .3 * span), int(low + .7 * span) + 1, 2):
+        # counted from the sorted edges first: most places are crossed too often to be worth listing the boxes
+        count = len(group) - bisect_right(ends, x - 5) - (len(group) - bisect_left(starts, x + 5))
+        if count > max(2, .1 * len(group)) or (best and count > best[0]):
+            continue
         crossing = [b for b in group if b[0] < x + 5 and b[2] > x - 5]
         if len(crossing) > max(2, .1 * len(group)):
             continue
