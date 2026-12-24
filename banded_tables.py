@@ -1150,7 +1150,12 @@ def shaded_tables(page, placed, fills):
         while last > data and not (valued(last) or shaded[last]):
             last -= 1
         body = [row_of(lines[j]) for j in range(data, last + 1)]
-        if sum(valued(j) for j in range(data, last + 1)) < 5:
+        rows = [j for j in range(data, last + 1) if valued(j)]
+        if len(rows) < 5:
+            continue
+        # a second column of words (a list of companies with their trade and country) is not one label
+        starts = [run[0] for j in rows for run in structure.runs_of(tails[j][0], height)[1:]]
+        if any(sum(abs(x - y) < 2 for y in starts) >= max(4, len(rows) / 3) for x in starts):
             continue
         head = []
         for j in range(start, data):
@@ -1184,8 +1189,13 @@ def acronym_lists(page, placed):
     height = median(w[3] - w[1] for w in found)
     lines = [sorted(l['items'], key=lambda w: w[0]) for l in structure.line_groups(found, height * .45)]
 
+    def one_run(part):
+        """Words that follow each other: nothing from a figures column, a second list or a column of prose."""
+        return all(b[0] - a[2] <= height * 1.6 for a, b in zip(part, part[1:]))
+
     def entry(line):
-        return len(line) > 1 and ACRONYM.fullmatch(line[0][4]) and line[1][0] - line[0][2] > height * .8
+        return len(line) > 1 and ACRONYM.fullmatch(line[0][4]) and line[1][0] - line[0][2] > height * .8 \
+            and one_run(line[1:])
 
     result, i = [], 0
     while i < len(lines):
@@ -1198,7 +1208,7 @@ def acronym_lists(page, placed):
             line = lines[i]
             if entry(line) and abs(line[0][0] - left) < 2 and abs(line[1][0] - indent) < 2:
                 rows.append([line[0][4], ' '.join(w[4] for w in line[1:])])
-            elif rows and abs(line[0][0] - indent) < 2:  # the meaning runs on to a second line
+            elif rows and abs(line[0][0] - indent) < 2 and one_run(line):  # the meaning runs on to a second line
                 rows[-1][1] += ' ' + ' '.join(w[4] for w in line)
             else:
                 break

@@ -7,6 +7,7 @@ import unicodedata
 from pdfgeometry import Rect
 
 SPACE_GAP = .15      # a wider gap than this between two characters is a space
+DRAWN_SPACE_GAP = .02  # the same, where the page draws a space there that the letters on each side overlap
 LINE_GAP = .8        # a wider gap, forwards or back, starts a new line
 BASELINE_SHIFT = .8  # a baseline this far from the previous one starts a new line
 BLOCK_PITCH = 1.5    # lines further apart than this belong to different blocks
@@ -16,13 +17,14 @@ SIGN_FONTS = ('CMSY', 'CMEX', 'MSAM', 'MSBM', 'StandardSym')
 
 class Char:
     __slots__ = ('c', 'x', 'y', 'x0', 'y0', 'x1', 'y1', 'advance', 'size', 'font', 'flags', 'color', 'dir', 'ascender',
-                 'descender', 'wmode', 'raised', 'object', 'ink')
+                 'descender', 'wmode', 'raised', 'object', 'ink', 'spaced')
 
     def __init__(self, c, origin, advance, size, font, flags, color, direction, ascender, descender, wmode=0):
         self.c, self.advance, self.size, self.font, self.flags, self.color = c, advance, size, font, flags, color
         self.x, self.y = origin
         self.dir, self.ascender, self.descender, self.wmode = direction, ascender, descender, wmode
         self.raised, self.object, self.ink = False, None, None  # ink: the box of the glyph's own outline, when the engine gave it
+        self.spaced = False  # the page draws a space before this character, as a text of its own
         dx, dy = direction
         if wmode:  # vertical writing: the box hangs below the origin, one size wide
             self.x0, self.y0, self.x1, self.y1 = self.x - size / 2, self.y, self.x + size / 2, self.y + advance
@@ -129,7 +131,7 @@ def blocks_of(chars):
                 elif folded:
                     for n in range(round(gap / previous.advance)):
                         line.append(_space(previous, previous, (n + 1) * previous.advance, (n + 2) * previous.advance))
-                elif (gap >= SPACE_GAP * size and not previous.c.isspace() and not char.c.isspace()
+                elif (gap >= (DRAWN_SPACE_GAP if char.spaced else SPACE_GAP) * size and not previous.c.isspace() and not char.c.isspace()
                       and not (previous.font.startswith(SIGN_FONTS) and not previous.c.isalpha() and previous.c != '·')):
                     line.append(_space(previous, char, previous.advance, previous.advance + gap))
         if new_block:
