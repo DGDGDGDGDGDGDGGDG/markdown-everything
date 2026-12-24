@@ -142,3 +142,13 @@ shape.commit()
 found = [line for line, _ in picture_text.arrows(page)]
 assert found == ['Client -> Server', 'Server -> Database'], found
 print('slide fault checks passed')
+
+# but a plain table with no rules keeps each row's label with its figures
+for heading in (('2021', '2022', '2023'), ('North', 'South', 'West')):
+    page = pymupdf.open().new_page(width=720, height=405)
+    for row, (label, *figures) in enumerate([('', *heading), ('Revenue', '120', '135', '150'), ('Costs', '80', '85', '90'),
+                                             ('Staff count', '12', '14', '15')]):
+        for x, value in zip((60, 300, 400, 500), (label, *figures)):
+            if value:
+                page.insert_text((x, 120 + 24 * row), value, fontsize=14)
+    assert structure.value_grids(page, structure.placed_words(page)) == []

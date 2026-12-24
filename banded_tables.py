@@ -878,7 +878,10 @@ def rows_between_rules(page, placed, upright, flat):
     Columns are the white space that the lines below the heading leave open.
     """
     result = []
+    slanted = None
     for left, right, ys in ruled_stretches(page, flat):
+        if slanted is None:
+            slanted = slanted_lines(page)
         region = pdfengine.Rect(left - 3, ys[0], right + 3, ys[-1])
         inside = [w for w, _ in placed if region.contains(structure.centre(w)) and w[3] - w[1] > 2]
         if len(inside) < 6 or len({w[5:8] for w in inside}) != len(inside):
@@ -891,10 +894,25 @@ def rows_between_rules(page, placed, upright, flat):
                        for bar, _, _ in structure.stacked_cells(page, [w for w, _ in placed])):
             continue
         for stretch in between_prose(inside, ys, height, right - left):
-            table = stretch_table(inside, stretch, left, right, height, upright)
+            table = stretch_table(inside, stretch, left, right, height, upright, slanted)
             if table:
                 result.append(table)
     return result
+
+
+def slanted_lines(page):
+    """Lines written at a slant, as column headings often are: (box, x just past the lower end, text)."""
+    out = []
+    for block in page.get_text('dict')['blocks']:
+        for line in block.get('lines', []):
+            across, down = line.get('dir', (1, 0))
+            if abs(across) < .2 or abs(down) < .2 or not line['spans']:
+                continue
+            box, step = line['bbox'], line['spans'][0]['size'] * 1.5
+            # rising text starts at its lower end, falling text stops there
+            foot = line['spans'][0]['origin'][0] + step if down < 0 else box[2] - step
+            out.append((box, foot, structure.clean(''.join(s['text'] for s in line['spans']))))
+    return out
 
 
 def raised_power(chars, region):
@@ -923,7 +941,7 @@ def between_prose(inside, ys, height, width):
     return [s for s in [*stretches, current] if len(s) >= 3]
 
 
-def stretch_table(inside, ys, left, right, height, upright):
+def stretch_table(inside, ys, left, right, height, upright, slanted=()):
         """One table from the rules at ys, or None."""
         region = pdfengine.Rect(left - 3, ys[0], right + 3, ys[-1])
         inside = [w for w in inside if ys[0] < structure.centre(w).y < ys[-1]]
@@ -996,7 +1014,18 @@ def stretch_table(inside, ys, left, right, height, upright):
             rows += [joined(g) for g in anchored(grouped, band, height)]
         # a heading wider than one column is written over each column it covers
         spread = []
+        # A slanted heading reaches across its neighbours: it belongs to the column at its lower end.
+        tilted = [t for t in slanted if region.contains(structure.centre(t[0])) and structure.centre(t[0]).y < ys[1]]
+        if tilted:
+            row = [[] for _ in range(columns)]
+            for box, foot, text in sorted(tilted, key=lambda t: t[1]):
+                row[column(foot)].append(text)
+            spread.append([' '.join(c) for c in row])
         for line in head:
+            line = [w for w in line if not any(w[4] in text.split() and pdfengine.Rect(box).contains(structure.centre(w))
+                                              for box, _, text in tilted)]
+            if not line:
+                continue
             row = [[] for _ in range(columns)]
             for run in structure.runs_of(line, height * .4):
                 covered = [i for i in range(columns) if run[0] < (edges[i] + edges[i + 1]) / 2 < run[2]]
@@ -1005,6 +1034,8 @@ def stretch_table(inside, ys, left, right, height, upright):
             spread.append([' '.join(c) for c in row])
         header = joined(spread)
         counted = [r for r in rows if any(r[1:])]
+        if columns == 2 and len(counted) * 2 < len(rows):
+            return None  # most lines stand in the first column alone: labels of a chart, not a table
         if sum(bool(re.fullmatch(r'[-+]?\d+\.\d+%?', c)) for c in header) >= 2:
             return None  # a row of figures heads nothing: these rules cover only a part of a table
         if not counted or not any(header) or sum(bool(c) for r in counted for c in r) < .6 * len(counted) * columns:

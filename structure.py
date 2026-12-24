@@ -3265,7 +3265,7 @@ def value_grids(page, placed):
     if page.rect.width <= page.rect.height:
         return []
     found = [w for w, _ in placed]
-    runs, beside = [], {}
+    runs, beside, labelled = [], {}, set()
     for row in visual_rows(found):
         row = sorted(row, key=lambda w: w[0])
         groups = [[]]
@@ -3278,6 +3278,12 @@ def value_grids(page, placed):
             if len(group) >= 3:
                 runs.append(group)
                 beside[id(group)] = len(row) > len(group)
+                # a few words set like the figures, on their baseline and before them: the row's own label
+                height = group[0][3] - group[0][1]
+                left = [w for w in row if w[2] <= group[0][0]]
+                if 0 < len(left) <= 8 and all(abs(w[3] - w[1] - height) < .2 * height
+                                              and abs(w[3] - group[0][3]) < .15 * height for w in left):
+                    labelled.add(id(group))
     grids = []
     for run in sorted(runs, key=lambda r: (r[0][1], r[0][0])):
         height = run[0][3] - run[0][1]
@@ -3295,6 +3301,8 @@ def value_grids(page, placed):
     for grid in grids:
         if len(grid) < 3 or not any(beside[id(run)] for run in grid):
             continue  # nothing beside it: the page's own reading keeps its rows
+        if all(id(run) in labelled for run in grid[1:]):  # (the first row may be the column headings)
+            continue  # a plain table: taking the figures out would part them from their labels
         rows = [[w[4] for w in run] for run in grid]
         inside = [w for run in grid for w in run]
         tables.append({'header': rows[0], 'rows': rows[1:], 'words': {w[5:8] for w in inside}, 'covered': False,
