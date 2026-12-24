@@ -4078,13 +4078,27 @@ def fold_fractions(words, bars, width):
     size = median(w[3] - w[1] for w in words)
     words, folded = list(words), []
     words, bars = joined_roots(words, bars, size)
+
+    def in_prose(bar):
+        # a word of the sentence stands level with the bar, beside it: the fraction sits inside a line of text
+        left, right, y = bar
+        return any((w[2] <= left + 1 or w[0] >= right - 1) and max(left - w[2], w[0] - right) <= 1.2 * size
+                   and abs((w[1] + w[3]) / 2 - y) <= .22 * size and sum(map(str.isalpha, w[4])) >= 2 for w in words)
+
+    lines_bars = [b for b in bars if in_prose(b)]
     for left, right, y in sorted(bars, key=lambda b: b[1] - b[0]):
         if not 2.5 <= right - left <= width * .4 or \
-                any(b != (left, right, y) and abs(b[0] - left) < 3 and abs(b[1] - right) < 3 and abs(b[2] - y) < 3 * size for b in bars):
+                any(b != (left, right, y) and abs(b[0] - left) < 3 and abs(b[1] - right) < 3 and abs(b[2] - y) < 3 * size
+                    and not (b in lines_bars and (left, right, y) in lines_bars) for b in bars):
             continue  # ruled lines of a table or a form
         over = [w for w in words if w[0] < right and w[2] > left and abs((w[1] + w[3]) / 2 - y) < 1.15 * size]
         if any('√' in w[4] and w[0] < left - 3 and w[1] - 3 <= y <= w[1] + .5 * (w[3] - w[1]) for w in over):
             continue  # the line over a root
+        if (left, right, y) in lines_bars:
+            # in closely set text the fraction of the next or the last line comes near: what is nearer its bar is its own
+            others = [b for b in lines_bars if abs(b[2] - y) >= .85 * size]
+            over = [w for w in over if not any(
+                w[0] < r and w[2] > l and abs((w[1] + w[3]) / 2 - at) < abs((w[1] + w[3]) / 2 - y) for l, r, at in others)]
         # a comma or full stop set tight against one side belongs to the sentence, not to the fraction
         tails = {id(w): w[4][-1] for w in over if w[0] >= left - 2.5 and right + 2.5 < w[2] <= right + .6 * size
                  and len(w[4]) > 1 and w[4][-1] in '.,;:'}
@@ -4100,10 +4114,21 @@ def fold_fractions(words, bars, width):
             continue  # words set far apart, such as the labels along an axis, are no one side of a fraction
         hosts = [w for w in words if (w[2] <= left + 1 or w[0] >= right - 1) and max(left - w[2], w[0] - right) <= 1.2 * size
                  and abs((w[1] + w[3]) / 2 - y) <= .22 * size and w[3] - w[1] >= .7 * size]
-        if not hosts:
+        # A fraction wrapped onto a line of its own has no word beside it: its small type, both sides centred on a
+        # bar just as wide as the longer one, says it is one.
+        plain = [side for side in ([w for w in s if id(w) not in tails] for s in (top, bottom)) if side]  # no mark
+        alone = not hosts and bool(plain) and all(w[3] - w[1] < .8 * size for side in plain for w in side) \
+            and all(abs(min(w[0] for w in side) + max(w[2] for w in side) - left - right) < 2 for side in plain) \
+            and max(max(w[2] for w in side) - min(w[0] for w in side) for side in plain) > right - left - 2
+        # nothing else stands level with either side: in a table, the cells of the same row do
+        alone = alone and not any(abs((o[1] + o[3]) - (w[1] + w[3])) < .8 * size
+                                  and max(left - o[2], o[0] - right) <= 3 * size
+                                  for w in inside for o in words if o[2] <= left or o[0] >= right)
+        if not hosts and not alone:
             continue
         if any(abs((o[1] + o[3]) / 2 - (w[1] + w[3]) / 2) < .25 * size and max(o[0] - w[2], w[0] - o[2]) < .45 * size
-               for w in inside for o in words if (o[2] <= left or o[0] >= right) and o[4][:1] not in '∑∏∫'):
+               for w in inside if id(w) not in tails  # the mark's box reaches the sentence, a space before its next word
+               for o in words if (o[2] <= left or o[0] >= right) and o[4][:1] not in '∑∏∫'):
             continue  # a row that carries on beside the bar is prose, not one side of a fraction
         sides = []
         for side in (top, bottom):
@@ -4111,10 +4136,15 @@ def fold_fractions(words, bars, width):
                             for w in sorted(side, key=lambda w: w[0]))
             sides.append(f'({text})')
         tail = ''.join(tails.get(id(w), '') for w in bottom + top)[:1]
-        host = min(hosts, key=lambda w: max(left - w[2], w[0] - right))
         used = {id(w) for w in inside}
-        words = [w for w in words if id(w) not in used]
-        at = next(i for i, w in enumerate(words) if w is host) + (host[2] <= left + 1)
+        if alone:
+            host = (left, y - size / 2, right, y + size / 2, '', *top[0][5:])
+            at = next(i for i, w in enumerate(words) if id(w) in used)
+            words = [w for w in words if id(w) not in used]
+        else:
+            host = min(hosts, key=lambda w: max(left - w[2], w[0] - right))
+            words = [w for w in words if id(w) not in used]
+            at = next(i for i, w in enumerate(words) if w is host) + (host[2] <= left + 1)
         spare = max(0, (host[3] - host[1]) / 2 - (right - left)) / 2  # a box far taller than wide reads as turned text
         words.insert(at, (left - spare, host[1], right + spare, host[3], '/'.join(sides) + tail, *host[5:]))
         folded += [' '.join(w[4] for w in top), ' '.join(w[4] for w in bottom)]
