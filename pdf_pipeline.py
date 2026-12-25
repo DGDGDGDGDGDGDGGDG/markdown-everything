@@ -25,7 +25,9 @@ import outline_digits
 import parallel
 import textlayer
 import figure_text
+import folder_trees
 import ocr_prepare
+import overlines
 import pdfengine
 import picture_text
 import positions
@@ -1547,6 +1549,15 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=(), password=
             content = textlayer.whole_brackets(content)
             accents = textlayer.overlaid_accents(page.get_texttrace(), {w[4] for w in page.get_text('words')})
             content = textlayer.composed(content, accents)
+            if not (hidden_text or hiding_layers):
+                try:
+                    content = overlines.restore(content, page)
+                except Exception as exc:  # a tidy-up step never costs the page
+                    reasons.append(coded('formula', f'Could not check for bars over symbols: {exc}'))
+                try:
+                    content = folder_trees.fence(content, page)
+                except Exception as exc:
+                    reasons.append(coded('other', f'Could not check for folder trees: {exc}'))
             markdown.append(f'## Page {n}\n\n{content}')
             if tables and not table_found:
                 reasons.append(coded('table', 'table detected; verify structure and values'))
