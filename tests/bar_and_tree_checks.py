@@ -4,6 +4,7 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import code_listing
 import folder_trees
 import overlines
 import pdfengine
@@ -72,6 +73,76 @@ def trees(folder):
     pdf.close()
 
 
+def table_lines(folder):
+    """A short line over a total or a column head is no bar."""
+    path = str(Path(folder) / 'table.pdf')
+    document = pymupdf.open()
+    page = document.new_page(width=600, height=400)
+    for x, y, text in ((40, 60, 'Total'), (200, 60, '11'), (300, 60, '43'), (200, 120, 'UK'), (300, 120, 'Q1'),
+                       (200, 180, '7'), (40, 240, '0.1'), (100, 240, 'holds')):
+        page.insert_text((x, y), text, fontsize=20, fontname='helv')
+    for left, right, y in ((194, 228, 42), (294, 328, 42), (194, 234, 102), (294, 328, 102), (194, 218, 162)):
+        page.draw_line((left, y), (right, y))
+    start = 40 + pymupdf.get_text_length('0.', fontname='helv', fontsize=20)
+    page.draw_line((start + 1, 223), (start + 10, 223))  # a recurring figure
+    document.save(path)
+    document.close()
+    pdf = pdfengine.open(path)
+    content = 'Total 11 43\nUK Q1\n7\n0.1 holds'
+    fixed = overlines.restore(content, pdf[0])
+    assert fixed == content.replace('0.1', '0.1\u0304'), repr(fixed)
+    pdf.close()
+
+
+def plain_names(folder):
+    """Names without an ending, and two trees side by side."""
+    names = ['project/', '    Makefile', '    data files/', '        raw', '    LICENSE', '    src/', '        main.py']
+    other = ['web/', '    static/', '        app.js', '    index.html']
+    path = str(Path(folder) / 'trees.pdf')
+    document = pymupdf.open()
+    page = document.new_page(width=600, height=400)
+    for left, tree in ((40, names), (220, other)):
+        for row, line in enumerate(tree):
+            indent = 5 * (len(line) - len(line.lstrip()))
+            page.insert_text((left + indent, 100 + 18 * row), line.strip(), fontsize=14, fontname='helv')
+    document.save(path)
+    document.close()
+    pdf = pdfengine.open(path)
+    assert folder_trees.page_trees(pdf[0]) == [names, other], folder_trees.page_trees(pdf[0])
+    pdf.close()
+
+
+def slide_text(folder):
+    """A tree set out by list level is kept; prose in a code font is not fenced."""
+    deck = Presentation()
+    slide = deck.slides.add_slide(deck.slide_layouts[5])
+    tree = [(0, 'app/'), (1, 'lib/'), (2, 'a.py'), (1, 'b.py')]
+    prose = [(0, 'Things to remember (for the exam):'), (0, 'Read the notes first; then practise.')]
+    for left, rows, face in ((.3, tree, None), (5, prose, 'Courier New')):
+        frame = slide.shapes.add_textbox(Inches(left), Inches(2), Inches(4), Inches(2)).text_frame
+        frame.text = '\n'.join(text for _, text in rows)
+        for paragraph, (level, _) in zip(frame.paragraphs, rows):
+            paragraph.level = level
+            if face:
+                paragraph.runs[0].font.name = face
+    path = str(Path(folder) / 'text.pptx')
+    deck.save(path)
+    text = pptx_reader.to_markdown(path, [])
+    assert '```\napp/\n    lib/\n        a.py\n    b.py\n```' in text and text.count('```') == 2, text
+
+
+def assembly():
+    """A numbered listing in two aligned columns is code."""
+    result = []
+    for row, (name, operands) in enumerate((('mov', 'eax, 1'), ('add', 'eax, ebx'), ('cmp', 'eax, 10'),
+                                             ('jl', 'again'), ('ret', 'near'))):
+        for left, text in ((0, str(row + 1)), (40, name), (140, operands)):
+            top = 30 * row
+            result.append(([(left, top), (left + 10 * len(text), top), (left + 10 * len(text), top + 16),
+                            (left, top + 16)], text, .99))
+    assert len(code_listing.listing(result)) == 5
+
+
 def slide_code(folder):
     deck = Presentation()
     slide = deck.slides.add_slide(deck.slide_layouts[5])
@@ -94,6 +165,10 @@ def main():
         bars(folder)
         trees(folder)
         slide_code(folder)
+        table_lines(folder)
+        plain_names(folder)
+        slide_text(folder)
+        assembly()
     print('bar and tree checks passed')
 
 

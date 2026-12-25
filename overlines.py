@@ -62,8 +62,14 @@ def _under(letters, left, right, y):
                     and -.08 * c.size <= c.ink[1] - y <= .36 * c.size), key=lambda c: c.ink[0])
     if not 1 <= len(found) <= 3 or max(c.y for c in found) - min(c.y for c in found) > .1 * found[0].size:
         return []
-    slack = .3 * found[0].size  # a slanted letter's bar is set a little to the right of it
-    return found if left >= found[0].ink[0] - slack and right <= found[-1].ink[2] + slack else []
+    size = found[0].size
+    slack = .3 * size  # a slanted letter's bar is set a little to the right of it
+    if not (left >= found[0].ink[0] - slack and right <= found[-1].ink[2] + slack):
+        return []
+    # A bar is as wide as the room its letters take; a total's or column head's line is padded out to its cell.
+    if left < min(c.x for c in found) - .2 * size or right > max(c.x + c.advance for c in found) + .2 * size:
+        return []
+    return found
 
 
 def _divides(chars, under, left, right, y):
@@ -95,6 +101,15 @@ def _in_word(letters, under):
     return extra > 1 or extra == 1 and len(under) > 1
 
 
+def _whole_number(letters, under):
+    """True for two or three figures with no figure just before them: a total under its line. The barred figures of a
+    recurring decimal follow the figures that do not recur."""
+    first = under[0]
+    return len(under) > 1 and all(c.c.isdigit() for c in under) and not any(
+        c.c.isdigit() and abs(c.y - first.y) < .1 * first.size and -.1 * first.size < first.x - c.x - c.advance < .5 * first.size
+        for c in letters)
+
+
 def _root_line(chars, left, y):
     """True when the rule runs on from a sign that ends at its left end and reaches up to it: the top of a root."""
     return any((not c.c.isalnum() or c.font.upper().startswith('CMEX')) and abs(left - c.x - c.advance) <= 3 and c.ink and c.ink[1] - 2 <= y <= c.ink[3]
@@ -118,7 +133,7 @@ def barred(chars, drawings):
             if not 2 <= right - left <= 3 * widest or _root_line(chars, left, y):
                 continue
             under = _under(letters, left, right, y)
-            if under and not _in_word(letters, under) and not _divides(chars, under, left, right, y):
+            if under and not _whole_number(letters, under) and not _in_word(letters, under) and not _divides(chars, under, left, right, y):
                 marked.update(map(id, under))
     return marked
 

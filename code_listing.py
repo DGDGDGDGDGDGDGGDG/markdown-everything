@@ -10,6 +10,10 @@ SIGNS = re.compile(r'[{}\[\]=<>;]|\w\(|[A-Za-z]_[A-Za-z]|^(\$ |>>> |#!?[ /]|//|(
 CODE_ONLY = re.compile(r'[{}=;]|[A-Za-z]_[A-Za-z]|\w\[|^(\$ |>>> |#!?[ /]|//|(def|class|import|return)\b)|[:{\[]$|"\s*:|\$["\w{]')
 
 
+OPCODE = re.compile(r'(?:mov|movl|movq|lea|add|addi|sub|subi|mul|imul|div|inc|dec|cmp|test|jmp|je|jne|jz|jnz|jg|jl|jge|jle'
+                    r'|call|ret|push|pop|and|or|xor|not|shl|shr|nop|syscall|loop|lw|sw|li|la|beq|bne|jal|jr|ldr|str|ld|st|bl)\b')
+
+
 def noise(text, score):
     """A repeated letter read with some doubt ("zz" off a photograph's texture) is not a word."""
     word = text.strip().lower()
@@ -54,7 +58,9 @@ def _columns(rows, width, height):
     if not any(sum(any(abs(x - at) <= height for x in found) for found in starts) >= need
                for at in (x for found in starts for x in found)):
         return False
-    return sum(any(CODE_ONLY.search(b[4]) for b in row) for row in rows) < .4 * len(rows)
+    if sum(any(CODE_ONLY.search(b[4]) for b in row) for row in rows) >= .4 * len(rows):
+        return False
+    return sum(bool(OPCODE.match(min(row)[4])) for row in rows) < .6 * len(rows)  # assembly is set in columns too
 
 
 def listing(ocr_result):
@@ -93,7 +99,7 @@ def listing(ocr_result):
         code.append(box)
         rows.setdefault(number, []).append(box)
     marked = [row for row in rows.values() if row]
-    if not marked or sum(any(MARKS & set(b[4]) for b in row) for row in marked) < .4 * len(marked):
+    if not marked or sum(any(MARKS & set(b[4]) for b in row) or bool(OPCODE.match(min(row)[4])) for row in marked) < .4 * len(marked):
         return []
     width = median((b[2] - b[0]) / max(len(b[4]), 1) for b in code)
     if _columns(marked, width, height):
