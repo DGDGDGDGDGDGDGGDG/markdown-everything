@@ -75,6 +75,21 @@ python -m venv .venv
 
 OCR is an optional extra. `pip install ".[ocr]"` includes it; `pip install .` leaves it out. Without it, conversion still runs: a scanned page gets a "Page not read by OCR" line in its Markdown and a flag, pictures are flagged as unread, and `--ocr-pages` says it did not run. requirements.txt and the standalone program include OCR.
 
+### Graphics card OCR
+
+OCR runs on the processor unless you ask for the graphics card with `--gpu` (on `convert`, `pdf`, `office` and `inbox`) or set `MARKDOWN_OCR_GPU=1`, which also covers files dragged onto the shortcuts. It works on Windows through DirectML, which needs a different build of one package in the same Python environment:
+
+~~~powershell
+python -m pip uninstall -y onnxruntime
+python -m pip install onnxruntime-directml
+~~~
+
+Do this again after reinstalling the converter with `".[ocr]"`, which puts the processor build back (`pip check` will then report `onnxruntime` as missing, which is expected). The card with the most memory of its own is used; set `MARKDOWN_OCR_GPU_CARD` to a number (0, 1, ...) to choose another. The first line of OCR output names the card. If there is no usable card, or it fails while reading, the conversion continues on the processor and says so. Only OCR uses the card, so a whole conversion gains less than OCR alone, and on a few pages the difference hardly shows. The standalone program always uses the processor.
+
+```sh
+markdown-converter convert --gpu "lecture.pdf"
+```
+
 Activate that environment, or use its full executable path for later commands. The distribution is named local-markdown-converter; the command is markdown-converter and the import package is markdown_converter. It is installable locally and has not been published to a package index.
 
 ~~~powershell

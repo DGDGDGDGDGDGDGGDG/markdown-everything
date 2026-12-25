@@ -1,5 +1,6 @@
 """Loads the optional local OCR engine and keeps its memory use bounded."""
 import importlib.util
+import sys
 
 MISSING = 'local OCR is not installed (pip install ".[ocr]")'
 
@@ -16,6 +17,123 @@ def installed():
         return True
 
 
+_gpu = {'asked': False, 'params': None}
+
+
+def add_gpu_option(parser):
+    parser.add_argument('--gpu', action='store_true',
+                        help='run OCR on the graphics card (Windows with onnxruntime-directml), else on the processor')
+
+
+def use_gpu(wanted=True):
+    """Turn graphics card OCR on or off for this process, and choose the card afresh at the next engine."""
+    _gpu.update(asked=wanted, params=None)
+
+
+def graphics_cards():
+    """(number, name, dedicated memory) of each hardware card, numbered as DirectML numbers them (Windows)."""
+    import ctypes
+    from ctypes import wintypes
+    import uuid
+
+    class Description(ctypes.Structure):  # DXGI_ADAPTER_DESC1
+        _fields_ = [('name', ctypes.c_wchar * 128), ('ids', wintypes.UINT * 4), ('memory', ctypes.c_size_t),
+                    ('system', ctypes.c_size_t), ('shared', ctypes.c_size_t), ('luid', wintypes.DWORD * 2),
+                    ('flags', wintypes.UINT)]
+
+    def method(pointer, index, *types):
+        table = ctypes.cast(pointer, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p))).contents
+        return ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p, *types)(table[index])
+
+    iid = (ctypes.c_byte * 16).from_buffer_copy(uuid.UUID('770aae78-f26f-4dba-a829-253c83d1b387').bytes_le)
+    factory = ctypes.c_void_p()
+    if ctypes.WinDLL('dxgi').CreateDXGIFactory1(iid, ctypes.byref(factory)) != 0:
+        raise OSError('the graphics cards could not be listed')
+    cards = []
+    try:
+        for number in range(16):
+            adapter = ctypes.c_void_p()
+            if method(factory, 12, wintypes.UINT, ctypes.c_void_p)(factory, number, ctypes.byref(adapter)) != 0:
+                break  # no more adapters
+            description = Description()
+            failed = method(adapter, 10, ctypes.c_void_p)(adapter, ctypes.byref(description))
+            method(adapter, 2)(adapter)  # Release
+            if not failed and not description.flags & 2:  # 2: a software renderer, not a card
+                cards.append((number, description.name, description.memory))
+    finally:
+        method(factory, 2)(factory)
+    return cards
+
+
+def choose_card():
+    """(number, name) of the card to use: MARKDOWN_OCR_GPU_CARD, else the one with the most memory of its own,
+    which on a laptop with two is the separate card rather than the one built into the processor."""
+    import os
+    asked = os.environ.get('MARKDOWN_OCR_GPU_CARD', '').strip()
+    try:
+        cards = graphics_cards()
+    except (OSError, AttributeError, ValueError):
+        cards = None
+    if asked:
+        if not asked.isdigit() or (cards is not None and int(asked) not in [card[0] for card in cards]):
+            listed = ', '.join(f'{number} = {name}' for number, name, _ in cards or []) or 'none listed'
+            raise ValueError(f'MARKDOWN_OCR_GPU_CARD={asked} is not one of the cards ({listed})')
+        return int(asked), next((name for number, name, _ in cards or [] if number == int(asked)), f'card {asked}')
+    if cards is None:
+        return 0, 'card 0'
+    if not cards:
+        raise ValueError('no graphics card was found')
+    number, name, _ = max(cards, key=lambda card: card[2])
+    return number, name
+
+
+def gpu_params():
+    """RapidOCR settings that run it on a graphics card through DirectML; {} to stay on the processor.
+    The card is chosen once, and what was chosen (or why none) is said once."""
+    import os
+    if not (_gpu['asked'] or os.environ.get('MARKDOWN_OCR_GPU') == '1'):
+        return {}
+    if _gpu['params'] is None:
+        _gpu['params'] = {}
+        try:
+            if sys.platform != 'win32':
+                raise ValueError('it needs Windows')
+            import onnxruntime
+            if 'DmlExecutionProvider' not in onnxruntime.get_available_providers():
+                raise ValueError('onnxruntime-directml is not installed (see "Graphics card OCR" in docs/guide.md)')
+            number, name = choose_card()
+        except (ImportError, ValueError) as exc:
+            print(f'Graphics card OCR is not available: {exc}. Using the processor.', file=sys.stderr)
+        else:
+            _gpu['params'] = {'EngineConfig.onnxruntime.use_dml': True,
+                              'EngineConfig.onnxruntime.dml_ep_cfg': {'device_id': number}}
+            print(f'Graphics card OCR: using {name}.', file=sys.stderr)
+    return _gpu['params']
+
+
+def drop_gpu(reason):
+    _gpu['params'] = {}
+    print(f'Graphics card OCR failed ({reason}). Using the processor.', file=sys.stderr)
+
+
+def build(rapidocr_class, params=None):
+    """A wrapped engine, on the graphics card when that was asked for and can be done."""
+    params = params or {}
+    card = gpu_params()
+    if not card:
+        return Engine(rapidocr_class(params=params) if params else rapidocr_class())
+
+    def on_processor():
+        return rapidocr_class(params=params) if params else rapidocr_class()
+
+    try:
+        engine = rapidocr_class(params={**params, **card})
+    except Exception as exc:  # noqa: BLE001 - whatever the driver raises, the processor still reads
+        drop_gpu(type(exc).__name__)
+        return Engine(on_processor())
+    return Engine(engine, on_processor)
+
+
 def load_engine():
     """A new OCR engine; OcrNotInstalled when the optional package is absent.
 
@@ -28,13 +146,13 @@ def load_engine():
         if installed():
             raise  # installed but broken: keep the real error
         raise OcrNotInstalled() from None
-    engine = RapidOCR()
     # a stand-in without the library's classifier step (the tests' fake engines) is used as it is
-    if not hasattr(engine, 'cls_and_rotate'):
-        return engine
+    if not hasattr(RapidOCR, 'cls_and_rotate'):
+        return RapidOCR()
+    engine = build(RapidOCR)
     from rapidocr.utils.log import logger
     logger.setLevel('ERROR')  # the library reports every model it loads
-    return Engine(engine)
+    return engine
 
 
 MEDIUM_FILES = ('PP-OCRv6_det_medium.onnx', 'PP-OCRv6_rec_medium.onnx')
@@ -66,14 +184,14 @@ def medium_engine():
     if not _medium:
         from rapidocr import ModelType, OCRVersion, RapidOCR
         try:
-            engine = RapidOCR(params={'Det.model_type': ModelType.MEDIUM, 'Det.ocr_version': OCRVersion.PPOCRV6,
+            engine = build(RapidOCR, {'Det.model_type': ModelType.MEDIUM, 'Det.ocr_version': OCRVersion.PPOCRV6,
                                       'Rec.model_type': ModelType.MEDIUM, 'Rec.ocr_version': OCRVersion.PPOCRV6})
         except Exception as error:  # noqa: BLE001 - remember the failure for the life of the process
             _medium_failed.append(error)
             raise
         from rapidocr.utils.log import logger
         logger.setLevel('ERROR')
-        _medium.append(Engine(engine))
+        _medium.append(engine)
     return _medium[0]
 
 
@@ -100,8 +218,13 @@ def bounded_picture(picture):
 
 class Engine:
     """The RapidOCR engine with bounded memory use and the older call and result format."""
-    def __init__(self, engine):
-        self.engine, self.flipped = engine, None
+    def __init__(self, engine, on_processor=None):
+        """`on_processor` builds the same engine for the processor, for an `engine` that is on a graphics card."""
+        self.flipped, self.on_processor = None, on_processor
+        self.wrap(engine)
+
+    def wrap(self, engine):
+        self.engine = engine
         classify = getattr(engine, 'cls_and_rotate', None)
         if classify is not None:
             def counted(crops):
@@ -113,6 +236,34 @@ class Engine:
                 return turned, result
             engine.cls_and_rotate = counted
 
+    def run(self, picture, **options):
+        """One call of the library; a graphics card that fails is left for the processor."""
+        try:
+            result = self.engine(picture, **options)
+        except Exception as exc:  # noqa: BLE001 - driver crashes and out of memory come in many types
+            if self.on_processor is None:
+                raise
+            failed, on_processor, self.on_processor = self.engine, self.on_processor, None
+            try:
+                self.wrap(on_processor())
+                result = self.engine(picture, **options)
+            except Exception:  # the picture fails on the processor too: the card was not the trouble
+                self.engine, self.on_processor = failed, on_processor
+                raise
+            drop_gpu(type(exc).__name__)
+        if self.on_processor is not None and self.left_the_card():
+            self.on_processor = None
+            drop_gpu('the runtime could not start it')
+        return result
+
+    def left_the_card(self):
+        """True when onnxruntime itself moved a model to the processor, which it does without raising."""
+        for part in ('text_det', 'text_rec'):
+            session = getattr(getattr(getattr(self.engine, part, None), 'session', None), 'session', None)
+            if session is not None and session.get_providers()[0] != 'DmlExecutionProvider':
+                return True
+        return False
+
     def __call__(self, picture):
         import numpy
         self.flipped = None
@@ -123,20 +274,20 @@ class Engine:
         if picture.ndim < 2 or min(picture.shape[:2]) < 1:
             return None, None
         # The library keeps these switches from one call to the next, so line() would leave text finding off.
-        result = self.engine(bounded_picture(picture), use_det=True, use_cls=True, use_rec=True)
+        result = self.run(bounded_picture(picture), use_det=True, use_cls=True, use_rec=True)
         if getattr(result, 'txts', None) is None or getattr(result, 'boxes', None) is None or len(result.txts) == 0:
             return None, None
         return [[box.tolist(), text, float(score)] for box, text, score in zip(result.boxes, result.txts, result.scores)], None
 
     def line(self, picture):
         """(text, score) of a picture of one line of text, read without looking for text in it first."""
-        result = self.engine(bounded_picture(picture), use_det=False, use_cls=False)
+        result = self.run(bounded_picture(picture), use_det=False, use_cls=False)
         texts = getattr(result, 'txts', None)
         return (texts[0], float(result.scores[0])) if texts else ('', 0.0)
 
     def upright(self, picture):
         """(text, score) of one line already cut out, read as it stands: not turned over first."""
-        result = self.engine(picture, use_det=False, use_cls=False, use_rec=True)
+        result = self.run(picture, use_det=False, use_cls=False, use_rec=True)
         texts = getattr(result, 'txts', None)
         return (texts[0], float(result.scores[0])) if texts else ('', 0.0)
 

@@ -408,9 +408,13 @@ def main(argv=None):
     add_picture_options(parser)
     import parallel
     parallel.add_jobs_option(parser)
+    import ocr_guard
+    ocr_guard.add_gpu_option(parser)
     vlm.add_options(parser)
     args = parser.parse_args(argv)
     vlm.check_options(parser, args)
+    if args.gpu:
+        ocr_guard.use_gpu()
     password = pdfengine.password_from_env(parser, args.password_env)
     items = args.files
     if not items:
