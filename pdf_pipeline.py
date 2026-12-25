@@ -34,6 +34,7 @@ import positions
 import structure
 import vector_chart
 import decorations
+import first_reading
 import conversion_metadata
 from pages import parse_pages
 from ocr_guard import MISSING, OcrNotInstalled, installed, load_engine
@@ -877,7 +878,7 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=(), password=
             single.save(page_pdf)
             single.close()
             try:
-                content = converter.convert(str(page_pdf)).text_content
+                content = first_reading.read(str(page_pdf), converter)
             except Exception as exc:
                 content = page.get_text()
                 extraction_error = str(exc)
