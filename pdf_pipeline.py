@@ -296,6 +296,33 @@ def novel_ocr(lines, existing):
     return novel
 
 
+def held_at(page, earlier, scale=1, origin=(0, 0)):
+    """Test whether an OCR box, in picture pixels, stands where the page already has words: the file's own text,
+    or a line read from an earlier picture (`earlier`, as (x0, y0, x1, y1, text) in page points)."""
+    words = [w[:4] for w in page.get_text('words')] + [w[:4] for w in earlier]
+
+    def held(points):
+        xs, ys = [origin[0] + p[0] / scale for p in points], [origin[1] + p[1] / scale for p in points]
+        return any(min(xs) <= (x0 + x1) / 2 <= max(xs) and min(ys) <= (y0 + y1) / 2 <= max(ys) for x0, y0, x1, y1 in words)
+
+    return held
+
+
+def picture_lines(result, existing, held):
+    """The lines read from a picture that the page does not already have.
+
+    A line is left out only when its words are in the text and stand at that very place. A label of a diagram or
+    a cell of a pictured table is kept however often the same word occurs elsewhere on the page or in the picture.
+    """
+    base = ' ' + ' '.join(tokens(existing)) + ' '
+    kept = []
+    for points, line, _ in result or []:
+        normalized = ' '.join(tokens(line))
+        if normalized and not (f' {normalized} ' in base and held(points)):
+            kept.append(line)
+    return kept
+
+
 CHART_REASON = coded('image', 'chart labels sorted by kind (axis values, categories, value labels, legend); verify values against the page')
 
 
@@ -389,13 +416,16 @@ def add_figure_text(page, n, output, content, tables, reasons, regions, get_ocr,
             region = output / f'page-{n}-figure-{number}.png'
             page.get_pixmap(matrix=pdfengine.Matrix(3, 3), clip=clip, alpha=False).save(str(region))
             result, _ = get_ocr()(str(region))
+            held = held_at(page, [], 3, (clip.x0, clip.y0))
+            written = ' ' + ' '.join(tokens(base)) + ' '
+            result = [item for item in result or []
+                      if not (f" {' '.join(tokens(item[1]))} " in written and held(item[0]))]
             lines = figure_text.ocr_labels(result)
             if figure_text.wants_turned_reads(result):
                 turned = figure_text.sideways_labels(get_ocr(), str(region), lines)
                 lines = [l for l in lines if not any(re.sub(r'\W', '', t).lower().startswith(re.sub(r'\W', '', l).lower())
                                                      and len(re.sub(r'\W', '', l)) >= 6 and l != t for t in turned)]  # a cut title
-                lines += turned
-            lines = novel_labels(lines, base)
+                lines += novel_labels(turned, base)
             if len(lines) >= 2:
                 regions.append({'image': region.name, 'bbox': list(clip)})
                 pictured_text.append(picture_text.entry('ocr', lines, area))
@@ -1288,7 +1318,11 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=(), password=
                         if layer:
                             content += '\n\n[Embedded text layer of the scan, kept line by line where local OCR agrees; verify against page]\n' + layer
                             reasons.append(coded('scan', "scan's hidden text layer used where it agrees with local OCR; verify against page"))
-                        ocr_text = '\n'.join(novel_ocr([item[1] for item in structure.ocr_in_reading_order(result)], content))
+                        ordered = structure.ocr_in_reading_order(result)
+                        if turned or picture_turn:  # the boxes of a turned reading do not say where on the page they are
+                            ocr_text = '\n'.join(novel_ocr([item[1] for item in ordered], content))
+                        else:
+                            ocr_text = '\n'.join(picture_lines(ordered, content, held_at(page, [], 1.5)))
                         if found_table and ocr_text.strip():
                             content += '\n\n[Local OCR, read as a table by columns and rows; verify against page]\n\n' + ocr_lead(found_table) + native_table_markdown(found_table) + ocr_trail(found_table)
                             reasons.append(coded('table', 'scanned table read from OCR boxes by columns and rows; verify headers, merged cells and values'
@@ -1334,6 +1368,7 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=(), password=
                             result = [item for item in result or [] if not code_listing.noise(item[1], float(item[2]))]
                             if code_listing.stray(result):
                                 result = []
+                            held = held_at(page, read_words, zoom, (bounds.x0, bounds.y0))  # before this region is noted
                             note_ocr(result, zoom, (bounds.x0, bounds.y0))
                             if code:
                                 kind = ('Code listing read by OCR from image region %d, one line per numbered line' if numbered else
@@ -1344,7 +1379,7 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=(), password=
                             if result:
                                 pictured_text.append(picture_text.entry('ocr', [item[1] for item in result], bounds))
                             ocr_found += structure.ocr_entries(result, held_text(page, text, 2, (bounds.x0, bounds.y0)))
-                            ocr_text = '\n'.join(novel_ocr([item[1] for item in (result or [])], content))
+                            ocr_text = '\n'.join(picture_lines(result, content, held))
                             chart = ocr_chart_block(result, f'image region {image_index}', content) if ocr_text.strip() else ''
                             if chart:
                                 content += chart
