@@ -1,15 +1,47 @@
 """Numbered code in a picture comes back line by line; tables and lists are left alone."""
+import contextlib
+import io
 import sys
+import tempfile
 from pathlib import Path
+from unittest.mock import patch
+
+import pymupdf
+from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import code_listing
+import pdf_pipeline
 import structure
 
 
 def box(x, y, text, score=1.0):
     width = 10 * len(text)
     return [[[x, y], [x + width, y], [x + width, y + 20], [x, y + 20]], text, score]
+
+
+def check_words_beside_code(listing):
+    """A page of few words with pictured code: what only OCR can read outside the picture is kept."""
+    picture = io.BytesIO()
+    Image.new('RGB', (400, 260), 'gray').save(picture, 'PNG')
+    # in the pixels of the 1.5x whole page: a heading drawn as shapes, then the listing inside the picture
+    whole = [box(90, 60, 'Heading drawn as shapes')] + [
+        [[[p[0] + 100, p[1] + 300] for p in points], text, score] for points, text, score in listing]
+    read = lambda path: ([list(item) for item in (listing if 'image' in str(path) else whole)], None)
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+        folder = Path(folder)
+        with pymupdf.open() as document:
+            page = document.new_page(width=600, height=500)
+            page.insert_text((40, 30), 'Slide 4')
+            page.insert_image(pymupdf.Rect(60, 200, 460, 460), stream=picture.getvalue())
+            document.save(folder / 'page.pdf')
+        with patch.object(pdf_pipeline, 'load_engine', lambda: read), \
+                patch.object(pdf_pipeline.ocr_prepare, 'zoom_for', lambda page: 0), \
+                contextlib.redirect_stdout(io.StringIO()):
+            records = pdf_pipeline.extract_pdf(folder / 'page.pdf', folder / 'out')
+        markdown = (folder / 'out' / 'extracted.md').read_text(encoding='utf-8')
+    assert '```' in markdown and markdown.count('Heading drawn as shapes') == 1, markdown
+    assert markdown.count('<li>one</li>') == 1, markdown
 
 
 def main():
@@ -30,6 +62,18 @@ def main():
     assert code_listing.listing(editor) == ['app.py x'] + lines, code_listing.listing(editor)
     assert code_listing.pictured_code(result, [(0, 0, 400, 300)])
     assert not code_listing.pictured_code(result, [(500, 0, 900, 300)]) and not code_listing.pictured_code(ranking, [(0, 0, 400, 300)])
+    # a numbered table with a heading over its numbers is not code, though its cells hold brackets and clock times
+    names = ['A. Bell (USA)', 'C. Dorn (GBR)', 'E. Falk (GER)', 'G. Hart (CAN)', 'I. Jung (KOR)', 'K. Lind (SWE)']
+    cells = [b for n, name in enumerate(names, 1)
+             for b in (box(20, n * 34, str(n)), box(60, n * 34, name), box(290, n * 34, f'9:5{n}.10'))]
+    heading = [box(0, 0, 'Rank'), box(60, 0, 'Athlete'), box(290, 0, 'Time')]
+    assert code_listing.listing(heading + cells) == [] and code_listing.listing(cells) == []
+    assert not code_listing.pictured_code(heading + cells, [(0, 0, 500, 300)])
+    # code with trailing comments set in one column is still code
+    commented = [b for n in range(1, 7) for b in (box(20, n * 34, str(n)), box(60, n * 34, f'x{n} = f(x);'),
+                                                  box(290, n * 34, '# step'))]
+    assert len(code_listing.listing(commented)) == 6
+    check_words_beside_code(result)
     # a doubtful line is read again without turning it over, and the surer reading is kept
     doubtful = [box(0, 0, 'eeo re {e}', .55), box(0, 30, 'x = 1;', .99)]
     reader = type('E', (), {'upright': lambda self, part: ('return {e}', .98)})()
