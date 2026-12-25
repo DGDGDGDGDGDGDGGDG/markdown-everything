@@ -82,4 +82,44 @@ for x, name in ((60, 'First'), (220, 'Middle'), (380, 'Last')):
 line(page, (150, 120), (380, 120))
 line(page, (105, 140), (105, 200))
 assert found(page) == [], found(page)
+# a rule between columns, from a shaded header row to a shaded total row, with and without rows between
+for rows in ((140, 160, 180), ()):
+    page = pymupdf.open().new_page()
+    for y, cells in ((100, ('Item', '2023', '2024')), (200, ('Total', '410', '395'))):
+        box(page, (60, y, 360, y + 22), '', None, (.9, .9, .9))
+        for x, text in zip((64, 204, 284), cells):
+            page.insert_text((x, y + 14), text, fontsize=9)
+    for y in rows:
+        for x, text in zip((64, 204, 284), ('Rent', '200', '190')):
+            page.insert_text((x, y), text, fontsize=9)
+    line(page, (180, 122), (180, 200))
+    assert found(page) == [], found(page)
+
+# a divider between two filled headings, with text in a column on each side
+page = pymupdf.open().new_page()
+box(page, (60, 100, 460, 120), 'Background', None, (.9, .9, .9))
+box(page, (60, 300, 460, 320), 'Method', None, (.9, .9, .9))
+for y in (150, 170, 190):
+    page.insert_text((70, y), 'some text on the left', fontsize=9)
+    page.insert_text((280, y), 'other text on the right', fontsize=9)
+line(page, (260, 120), (260, 300))
+assert found(page) == [], found(page)
+
+# lines from corner to corner of the segments of stacked bars
+page = pymupdf.open().new_page()
+for x, top, middle in ((60, 200, 260), (200, 180, 250)):
+    box(page, (x, top, x + 60, middle), 'Rent', None, BLUE)
+    box(page, (x, middle, x + 60, 300), 'Food', None, (.8, .5, .3))
+line(page, (120, 200), (200, 180))
+line(page, (120, 300), (200, 300))
+assert found(page) == [], found(page)
+
+# a level link keeps its multiplicities and role names
+page = pymupdf.open().new_page()
+box(page, (60, 100, 180, 144), 'Order')
+box(page, (360, 100, 480, 144), 'Customer')
+line(page, (180, 122), (360, 122))
+for x, y, text in ((184, 118, '*'), (184, 134, 'orders'), (345, 118, '1'), (310, 134, 'buyer')):
+    page.insert_text((x, y), text, fontsize=9)
+assert found(page) == ['Order -- Customer'], found(page)
 print('diagram link checks passed')

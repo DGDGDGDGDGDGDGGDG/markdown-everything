@@ -24,7 +24,12 @@ def is_tree(lines):
     depths = [len(line) - len(line.lstrip()) for line in lines]
     found = [NAME.match(line.strip()) or depth > min(depths) and WORD.match(line.strip())
              for line, depth in zip(lines, depths)]
-    return (all(found) and any(name[1].endswith('/') for name in found) and len(set(depths)) > 1
+    if not all(found):
+        return False
+    folders = [name[1].endswith('/') for name in found]
+    # without a file, only folders all the way down: "Settings/" over "General" is a list, "km/" over "h" a unit
+    files = any(not folder and NAME.match(line.strip()) for folder, line in zip(folders, lines))
+    return (any(folders) and (files or all(folders)) and len(set(depths)) > 1
             and 2 * sum(bool(NAME.match(line.strip())) for line in lines) >= len(lines))
 
 

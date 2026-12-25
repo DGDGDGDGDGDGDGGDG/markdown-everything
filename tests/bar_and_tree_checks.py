@@ -176,6 +176,23 @@ def pictured_tree():
     assert not code_listing.tree(boxes([(10, 0, 'Introduction'), (10, 30, 'Background reading'), (10, 60, 'Questions')]))
 
 
+def listed_pictures():
+    """Two-column numbered lists are not code, and underscores that begin a name are kept."""
+    names = ['Bell(USA)', 'Ross (GBR)', 'Cruz (ESP)', 'Wang (CHN)', 'Sato (JPN)', 'Dias (BRA)']
+    for first, second in ((names, range(7, 13)), (['term: meaning'] * 6, range(7, 13)), (names, range(1998, 2004))):
+        rows = [cell for row, (name, number) in enumerate(zip(first, second))
+                for cell in ((10, 30 * row, str(row + 1)), (50, 30 * row, name), (500, 30 * row, str(number)),
+                             (560, 30 * row, name))]
+        assert code_listing.numbered(boxes(rows)) == [], code_listing.numbered(boxes(rows))
+    result = boxes([(10, 0, 'project/'), (50, 30, '__init__.py'), (50, 60, '_private.py'), (50, 90, 'main_file.py')])
+    assert code_listing.tree(result) == ['project/', '    __init__.py', '    _private.py', '    main_file.py']
+    assert code_listing.LEAD.sub('', '|__ src') == 'src'
+    # without a file, only folders all the way down make a tree
+    assert folder_trees.is_tree(['src/', '    components/', '    hooks/'])
+    assert not folder_trees.is_tree(['Settings/', '    General', '    Account/', '        Profile'])
+    assert not folder_trees.is_tree(['km/', '    h', '    mi/'])
+
+
 def side_by_side():
     """Two numbered listings next to each other are read one after the other, and what stands under both comes last."""
     rows = []
@@ -223,6 +240,18 @@ def formula_cell(folder):
     found = equation_layout.cell_formulas(pdf[0], [(50, 80, 200, 130), (300, 80, 400, 130)])
     assert list(found) == [0] and 'c/d' in found[0], found
     pdf.close()
+    # an underline below text that has a slash of its own makes no formula
+    document = pymupdf.open()
+    page = document.new_page(width=600, height=400)
+    for row, text in enumerate(('c/o J B', 'c/o A K')):
+        y = 100 + 30 * row
+        page.insert_text((64, y + 14), text, fontsize=10, fontname='helv')
+        page.draw_line((64, y + 16), (64 + pymupdf.get_text_length(text, fontname='helv', fontsize=10), y + 16))
+    document.save(path)
+    document.close()
+    pdf = pdfengine.open(path)
+    assert equation_layout.cell_formulas(pdf[0], [(60, 100, 200, 126), (60, 130, 200, 156)]) == {}
+    pdf.close()
 
 
 def main():
@@ -237,6 +266,7 @@ def main():
         bracketed_bar(folder)
         formula_cell(folder)
     pictured_tree()
+    listed_pictures()
     side_by_side()
     print('bar and tree checks passed')
 
