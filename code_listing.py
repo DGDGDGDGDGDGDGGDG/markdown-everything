@@ -11,6 +11,8 @@ SIGNS = re.compile(r'[{}\[\]=<>;]|\w\(|[A-Za-z]_[A-Za-z]|^(\$ |>>> |#!?[ /]|//|(
 # the signs above that a table's cells do not carry: unlike them, "Bell(USA)" or "9:51" say nothing
 CODE_ONLY = re.compile(r'[{}=;]|[A-Za-z]_[A-Za-z]|\w\[|^(\$ |>>> |#!?[ /]|//|(def|class|import|return)\b)|[:{\[]$|"\s*:|\$["\w{]')
 
+CALL = re.compile(r'\w\(["\')]|^</?\w+[^>]*>')  # a call with a string or nothing, or a markup tag
+
 
 OPCODE = re.compile(r'(?:mov|movl|movq|lea|add|addi|sub|subi|mul|imul|div|inc|dec|cmp|test|jmp|je|jne|jz|jnz|jg|jl|jge|jle'
                     r'|call|ret|push|pop|and|or|xor|not|shl|shr|nop|syscall|loop|lw|sw|li|la|beq|bne|jal|jr|ldr|str|ld|st|bl)\b')
@@ -107,6 +109,13 @@ def _gutters(boxes):
     return sorted(found, key=lambda column: column[0][0])
 
 
+def _coded(pane):
+    """Whether numbered lines set beside others show what code does; a ranking or a list of references does not."""
+    rows = [sorted(row) for _, row in _rows([b for b in _boxed(pane) if not re.fullmatch(r'\d{1,4}', b[4])])]
+    return sum(any(CODE_ONLY.search(b[4]) or CALL.search(b[4]) for b in row) or bool(OPCODE.match(row[0][4]))
+               for row in rows) >= .3 * len(rows)
+
+
 def numbered(ocr_result):
     """listing() of a picture, or of each of two or more numbered listings set side by side, one after another, then
     what stands under them all (a terminal); [] when there is no listing."""
@@ -130,7 +139,7 @@ def numbered(ocr_result):
             return listing(ocr_result)  # a line runs across: these are not separate panes
         panes[pane].append(item)
     read = [listing(pane) for pane in panes]
-    if not all(read):
+    if not all(read) or not all(_coded(pane) for pane in panes):
         return listing(ocr_result)
     lines = []
     for part in read:
@@ -140,6 +149,10 @@ def numbered(ocr_result):
     while lines and not lines[-1]:
         lines.pop()
     return lines
+
+
+# what stands before a name in a picture of a tree: branch signs, but not the underscores of "__init__.py"
+LEAD = re.compile(r'^(?:[|\u2514\u251c+`\\]_+(?!_*[^\W_]\w*__)|[\s\u2014\u2013\u2500-\u257f|-]|_+(?=\s|$))+')
 
 
 def tree(ocr_result):
@@ -157,7 +170,7 @@ def tree(ocr_result):
     found = []  # (where the name starts, the name and what stands after it)
     for _, row in _rows(boxes):
         row = sorted(row)
-        name = re.sub(r'^[\s\u2014\u2013\u2500-\u257f|_-]+', '', row[0][4]).replace('\u2022', '.')
+        name = LEAD.sub('', row[0][4]).replace('\u2022', '.')
         rest = [b[4] for b in row[1:]]
         if not name:
             continue
@@ -168,7 +181,7 @@ def tree(ocr_result):
             name += '  ' + ' '.join(rest)
         elif rest:
             return []
-        found.append((row[0][2] - len(re.sub(r'^[\s\u2014\u2013\u2500-\u257f|_-]+', '', row[0][4])) * cell, name))
+        found.append((row[0][2] - len(LEAD.sub('', row[0][4])) * cell, name))
     if not found:
         return []
     levels = []  # where each depth starts

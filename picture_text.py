@@ -156,6 +156,45 @@ def _leaves(point, toward, rect):
     return max(rect[0] - x, x - rect[2], rect[1] - y, y - rect[3]) > TOUCH
 
 
+def _at_corner(point, rect):
+    return all(min(abs(point[i] - rect[i]), abs(point[i] - rect[i + 2])) <= TOUCH for i in (0, 1))
+
+
+def _divides(items, ends, boxes, words):
+    """Whether a level or upright line is a rule between columns (or rows) of text, not a link: an end box holds words
+    set well apart on both sides of it, or text outside every box stands on both sides of it, line after line."""
+    a, b = items[0][1], items[0][2]
+    if len(items) > 1 or min(abs(a.x - b.x), abs(a.y - b.y)) > 1:
+        return False
+    across = 0 if abs(a.x - b.x) <= 1 else 1  # the coordinate the line keeps
+    along = 1 - across
+    at = a.x if across == 0 else a.y
+    low, high = sorted((a.y, b.y) if across == 0 else (a.x, b.x))
+
+    def sides(found):
+        return ([w for w in found if w[across + 2] <= at], [w for w in found if w[across] >= at])
+
+    def level(one, two):
+        return abs((one[along] + one[along + 2]) - (two[along] + two[along + 2])) <= one[along + 2] - one[along]
+
+    for box, _ in ends:
+        before, after = sides(_words_in(words, box))
+        if any(level(one, two) and two[across] - one[across + 2] >= one[3] - one[1] for one in before for two in after):
+            return True
+    start = min(box[across] for box, _ in ends)
+    stop = max(box[across + 2] for box, _ in ends)
+    loose = [w for w in words if low < (w[along] + w[along + 2]) / 2 < high
+             and start <= (w[across] + w[across + 2]) / 2 <= stop
+             and not any(_words_in([w], box) for box, _ in boxes)]
+    before, after = sides(loose)
+    lines = []  # places along the line with text on both sides
+    for one in before:
+        if any(level(one, two) for two in after) and not any(level(one, other) for other in lines):
+            lines.append(one)
+    # names and multiplicities stand on both sides at each end of a level link
+    return len(lines) >= (2 if across == 0 else 3)
+
+
 def _link(items, boxes, ovals, shapes):
     """The two boxes a line without an arrowhead joins, or None. Both ends must lie on the outline of one box each,
     the boxes must stand apart, and the line must not pass through any box."""
@@ -166,7 +205,9 @@ def _link(items, boxes, ovals, shapes):
         point, toward = (point.x, point.y), (toward.x, toward.y)
         near = [b for b in boxes if (_on_oval(point, b[0]) and _near(point, b[0], TOUCH) if b[0] in ovals
                                      else _to_outline(point, b[0]) <= TOUCH)]
-        if len({b[0] for b in near}) != 1 or not _leaves(point, toward, near[0][0]):
+        # lines between the segments of stacked bars run from corner to corner
+        if len({b[0] for b in near}) != 1 or not _leaves(point, toward, near[0][0]) \
+                or near[0][0] not in ovals and _at_corner(point, near[0][0]):
             return None
         ends.append(near[0])
     one, two = ends[0][0], ends[1][0]
@@ -211,7 +252,7 @@ def arrows(page):
                     or any(_crosses(items, tuple(h)) for h in heads):
                 continue
             ends = _link(items, boxes, ovals, shapes)
-            if ends is None:
+            if ends is None or _divides(items, ends, boxes + frames, words):
                 continue
             sign = '--'
         else:

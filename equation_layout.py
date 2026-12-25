@@ -1142,6 +1142,7 @@ def cell_formulas(page, boxes):
         if not cell:
             continue
         cell.dropped, cell.pieces = [], chars.pieces
+        written = sum(c.text.count('/') for c in cell)
         size = median(c.size for c in cell)
         settle(cell, size, inside)
         pool = read(cell, inside, size)
@@ -1149,7 +1150,8 @@ def cell_formulas(page, boxes):
         if not mains or max(mains) - min(mains) > .8 * size:  # more than one line: the reading did not come together
             continue
         text = group(pool, size)[1]
-        if ('√' in text or '/' in text) and balanced(text) and not re.search(r'[A-Za-z]{4,}', text):
+        # a slash already written ("c/o") under an underline is no fraction
+        if ('√' in text or text.count('/') > written) and balanced(text) and not re.search(r'[A-Za-z]{4,}', text):
             found[index] = text
     return found
 
