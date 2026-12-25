@@ -627,6 +627,8 @@ class FlipCounting:
     """
     def __init__(self, engine):
         self.engine = engine
+        if hasattr(engine, 'upright'):
+            self.upright = engine.upright
 
     @property
     def flipped(self):
@@ -1303,11 +1305,23 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=(), password=
             ocr_status, confidence = None, None  # set only when the whole page was wanted read
             if reasons:
                 image_name = page_picture()
-                if (len(text.split()) < 20 or '\ufffd' in text) and not (vertical_native and not images):
+                whole = (len(text.split()) < 20 or '\ufffd' in text) and not (vertical_native and not images)
+                reading = None
+                if whole and images and not (hidden_text or picture_turn):
+                    try:
+                        reading = ocr_prepare.read_page(get_ocr(), page, reading_picture(), structure.upright_ocr, pdfengine)
+                    except Exception:  # the whole-page reading below meets and reports it
+                        pass
+                    # a screenshot of code keeps its lines only when the picture is read by itself
+                    if reading and not reading[1] and code_listing.pictured_code(
+                            reading[0], [[v * 1.5 for v in pdfengine.Rect(i['bbox']) & page.rect] for i in images]):
+                        whole = False
+                if whole:
                     whole_page_ocr_attempted = True
                     try:
-                        result, turned = (sharper_reading(get_ocr(), page, reading_picture()) if hidden_text else
-                                          ocr_prepare.read_page(get_ocr(), page, reading_picture(), structure.upright_ocr, pdfengine))
+                        result, turned = reading or (
+                            sharper_reading(get_ocr(), page, reading_picture()) if hidden_text else
+                            ocr_prepare.read_page(get_ocr(), page, reading_picture(), structure.upright_ocr, pdfengine))
                         ocr_status, confidence = 'read', ocr_confidence(result, threshold)
                         found_table = structure.ocr_table(result)
                         if not turned:

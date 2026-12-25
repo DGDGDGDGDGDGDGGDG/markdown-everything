@@ -24,6 +24,18 @@ def main():
     ranking = [b for n in range(1, 7) for b in (box(20, n * 34, str(n)), box(60, n * 34, 'Name of a club'))]
     assert code_listing.listing(ranking) == []
     assert code_listing.listing(result + [box(-200, 70, 'label')]) == []
+    # an editor's tab above the code, a number misread as letters and one read together with its line
+    editor = [box(5, 0, 'app.py x')] + [b for b in result if b[1] != '6' and b[1] != 'x = 1;']
+    editor += [box(30, 6 * 34, '6  x = 1;'), box(10, 7 * 34, 'ee')]
+    assert code_listing.listing(editor) == ['app.py x'] + lines, code_listing.listing(editor)
+    assert code_listing.pictured_code(result, [(0, 0, 400, 300)])
+    assert not code_listing.pictured_code(result, [(500, 0, 900, 300)]) and not code_listing.pictured_code(ranking, [(0, 0, 400, 300)])
+    # a doubtful line is read again without turning it over, and the surer reading is kept
+    doubtful = [box(0, 0, 'eeo re {e}', .55), box(0, 30, 'x = 1;', .99)]
+    reader = type('E', (), {'upright': lambda self, part: ('return {e}', .98)})()
+    import numpy
+    code_listing.turned_back(reader, doubtful, numpy.zeros((60, 200, 3)))
+    assert [item[1] for item in doubtful] == ['return {e}', 'x = 1;']
     assert code_listing.noise('zz', .84) and not code_listing.noise('zz', .99) and not code_listing.noise('Go', .5)
     # widely spaced numbers in a picture with no plot used to stop the whole picture reading
     labels = [(10, y, 30, y + 10, str(y)) for y in (10, 400, 800)] + [(100, 20, 140, 30, 'total')]
