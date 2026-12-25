@@ -19,6 +19,7 @@ from xml.etree import ElementTree
 from flagcodes import coded
 
 import docx_reader
+import folder_trees
 
 A = '{http://schemas.openxmlformats.org/drawingml/2006/main}'
 P = '{http://schemas.openxmlformats.org/presentationml/2006/main}'
@@ -739,6 +740,40 @@ def _order(shapes, slide=None):
     return sorted(shapes, key=key)
 
 
+MONOSPACED = re.compile(r'consol|courier|mono(?!type)|menlo|monaco|source code|fira code|cascadia|inconsolata|\bhack\b', re.I)
+
+
+def preformatted(shape):
+    """A text box of code or a folder tree as a fenced block, its lines and spaces as typed; '' for other text.
+
+    Unfenced, its indentation is lost when the Markdown is shown, and boxes set side by side run together.
+    """
+    paragraphs = shape.paragraphs
+    lines = '\n'.join(plain(p) for p in paragraphs).replace('\x0b', '\n').replace('\xa0', ' ').split('\n')
+    while lines and not lines[-1].strip():
+        lines.pop()
+    while lines and not lines[0].strip():
+        lines.pop(0)
+    if len(lines) < 2 or any(e.tag in (A + 'hlinkClick', A + 'fld') or e.tag.endswith('}oMath')
+                             for p in paragraphs for e in p.iter()):
+        return ''
+    if not folder_trees.is_tree(lines):
+        faces = []
+        for p in paragraphs:
+            default = p.find(f'{A}pPr/{A}defRPr/{A}latin')
+            for run in p.findall(A + 'r'):
+                if (run.findtext(A + 't') or '').strip():
+                    face = run.find(f'{A}rPr/{A}latin')
+                    face = face if face is not None else default
+                    faces.append(face.get('typeface', '') if face is not None else '')
+        # set in a code font throughout, and written like code: an indented line or a sign that prose seldom has
+        if not faces or not all(map(MONOSPACED.search, faces)) or not any(
+                line.startswith((' ', '\t')) and line.strip() or re.search(r'[{}()\[\];=<>]|^\s*[$>#] |:$', line)
+                for line in lines):
+            return ''
+    return '\n'.join(['```', *(line.rstrip() for line in lines), '```'])
+
+
 def slide_markdown(deck, slide, flags):
     title = slide.title
     out = []
@@ -758,8 +793,11 @@ def slide_markdown(deck, slide, flags):
             rel = shape.rels.get(ref.get(R + 'id')) if ref is not None else None
             out.append(chart_markdown(deck.package, rel.target if rel is not None and not rel.external else None))
         elif shape.tag == 'sp':
-            text = slide.text_markdown(shape)
-            if shape is title:
+            code = preformatted(shape) if shape is not title else ''
+            text = code or slide.text_markdown(shape)
+            if code:
+                out.append('\n' + code + '\n\n')
+            elif shape is title:
                 if text.strip():
                     out.append('# ' + text.lstrip() + '\n')
             else:
