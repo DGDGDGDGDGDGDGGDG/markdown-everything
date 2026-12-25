@@ -2,6 +2,8 @@
 import re
 from statistics import median
 
+import folder_trees
+
 LINES = 5  # the fewest numbered lines that make a listing
 MARKS = set('<>{}()[];=#:"\'')
 # what a line of code or a terminal shows and a line of prose or a chart label seldom does
@@ -63,6 +65,120 @@ def _columns(rows, width, height):
     return sum(bool(OPCODE.match(min(row)[4])) for row in rows) < .6 * len(rows)  # assembly is set in columns too
 
 
+def _in_step(gutter):
+    """The numbers of a gutter less any misread one: those that stand where their value puts them, when that is nearly
+    all of them."""
+    steps = [((b[1] - a[1]) / (int(b[4]) - int(a[4]))) for a, b in zip(gutter, gutter[1:]) if int(b[4]) > int(a[4])]
+    pitch = median(steps) if steps else 0
+    if pitch <= 0:
+        return gutter
+    start = median(int(b[4]) - b[1] / pitch for b in gutter)
+    kept = [b for b in gutter if abs(int(b[4]) - b[1] / pitch - start) < .7]
+    return kept if len(kept) >= .9 * len(gutter) else gutter
+
+
+def _rows(boxes):
+    """(middle, boxes) of each row of text, top to bottom."""
+    rows = []
+    for box in sorted(boxes, key=lambda b: b[1] + b[3]):
+        middle = (box[1] + box[3]) / 2
+        if rows and middle - rows[-1][0] <= .5 * (box[3] - box[1]):
+            rows[-1][1].append(box)
+        else:
+            rows.append((middle, [box]))
+    return rows
+
+
+def _gutters(boxes):
+    """The columns of line numbers of a picture, left to right, each top to bottom."""
+    left = [b for b in boxes if re.fullmatch(r'\d{1,4}', b[4])]
+    found = []
+    while len(left) >= LINES:
+        height = median(b[3] - b[1] for b in left)
+        column = max(([b for b in left if abs(b[2] - a[2]) <= height] for a in left), key=len)
+        if len(column) < LINES:
+            break
+        left = [b for b in left if b not in column]
+        column = _in_step(sorted(column, key=lambda b: b[1]))
+        values = [int(b[4]) for b in column]
+        steps = [b - a for a, b in zip(values, values[1:])]
+        if min(steps) >= 1 and sum(s == 1 for s in steps) >= .6 * len(steps):
+            found.append(column)
+    return sorted(found, key=lambda column: column[0][0])
+
+
+def numbered(ocr_result):
+    """listing() of a picture, or of each of two or more numbered listings set side by side, one after another, then
+    what stands under them all (a terminal); [] when there is no listing."""
+    boxes = _boxed(ocr_result)
+    columns = _gutters(boxes)
+    if len(columns) < 2:
+        return listing(ocr_result)
+    height = median(b[3] - b[1] for column in columns for b in column)
+    bottom = max(column[-1][3] for column in columns) + .25 * height
+    tops, ends = [c[0][1] for c in columns], [c[-1][3] for c in columns]
+    if min(ends) - max(tops) < .5 * max(end - top for top, end in zip(tops, ends)):
+        return listing(ocr_result)  # one above another, not side by side
+    edges = [min(b[0] for b in column) - .5 * height for column in columns[1:]]
+    panes, below = [[] for _ in columns], []
+    for item, box in zip(ocr_result, boxes):
+        if (box[1] + box[3]) / 2 > bottom:
+            below.append(box)
+            continue
+        pane = sum(box[0] >= edge for edge in edges)
+        if pane < len(edges) and box[2] > edges[pane] + height:
+            return listing(ocr_result)  # a line runs across: these are not separate panes
+        panes[pane].append(item)
+    read = [listing(pane) for pane in panes]
+    if not all(read):
+        return listing(ocr_result)
+    lines = []
+    for part in read:
+        lines += part + ['']
+    for _, row in _rows(below):
+        lines.append(' '.join(b[4] for b in sorted(row)))
+    while lines and not lines[-1]:
+        lines.pop()
+    return lines
+
+
+def tree(ocr_result):
+    """The indented lines of a picture of a folder tree; [] for anything else.
+
+    The branch signs are seldom read, so a name's depth comes from where it starts: its box's right end less the room
+    its letters take in the fixed-width type."""
+    boxes = _boxed(ocr_result)
+    widths = [(b[2] - b[0]) / len(b[4]) for b in boxes if len(b[4]) >= 8]
+    if len(widths) < 3:
+        return []
+    cell = median(widths)
+    if sum(abs(w - cell) <= .12 * cell for w in widths) < .8 * len(widths):
+        return []
+    found = []  # (where the name starts, the name and what stands after it)
+    for _, row in _rows(boxes):
+        row = sorted(row)
+        name = re.sub(r'^[\s\u2014\u2013\u2500-\u257f|_-]+', '', row[0][4]).replace('\u2022', '.')
+        rest = [b[4] for b in row[1:]]
+        if not name:
+            continue
+        if rest and rest[0] in ('K', '\u2190', '<', '<-'):  # an arrow to a comment
+            comment = ' '.join(t for t in rest[1:] if t != 'K')
+            name += '  \u2190 ' + comment if comment else ''
+        elif rest and rest[0].startswith(('\u2190', '#', '//')):
+            name += '  ' + ' '.join(rest)
+        elif rest:
+            return []
+        found.append((row[0][2] - len(re.sub(r'^[\s\u2014\u2013\u2500-\u257f|_-]+', '', row[0][4])) * cell, name))
+    if not found:
+        return []
+    levels = []  # where each depth starts
+    for start in sorted(start for start, _ in found):
+        if not levels or start - levels[-1] > 2 * cell:
+            levels.append(start)
+    lines = [' ' * 4 * max(i for i, level in enumerate(levels) if start >= level - cell) + name for start, name in found]
+    return lines if folder_trees.is_tree(lines) else []
+
+
 def listing(ocr_result):
     """The code lines of a picture whose left gutter numbers its lines; [] when it is anything else."""
     boxes = _boxed(ocr_result)
@@ -72,6 +188,8 @@ def listing(ocr_result):
     height = median(b[3] - b[1] for b in numbers)
     gutter = max(([b for b in numbers if abs(b[2] - a[2]) <= height] for a in numbers), key=len)
     gutter.sort(key=lambda b: b[1])
+    if len(gutter) >= LINES:
+        gutter = _in_step(gutter)
     values = [int(b[4]) for b in gutter]
     steps = [b - a for a, b in zip(values, values[1:])]
     if len(gutter) < LINES or min(steps) < 1 or sum(s == 1 for s in steps) < .6 * len(steps):
@@ -90,6 +208,8 @@ def listing(ocr_result):
         if joined and int(joined[1]) == number:
             start = box[0] + (box[2] - box[0]) * len(joined[1]) / len(box[4])
             box = (start, box[1], box[2], box[3], joined[2])
+        elif box[4].isdigit() and box[2] <= edge + .3 * height:
+            continue  # a line number misread as another
         elif box[0] < edge - height:
             if box[2] <= edge + height and len(box[4]) <= 2:
                 continue  # a line number misread as letters
@@ -122,13 +242,7 @@ def screenshot(ocr_result, ink=None, read=None):
     None; read(box) is (text, score) of one line read without looking for it first. With them a line the OCR passed
     over, mostly a closing bracket on its own, and a list dash in front of a line are read too."""
     boxes = _boxed(ocr_result)
-    rows = []
-    for box in sorted(boxes, key=lambda b: b[1] + b[3]):
-        middle = (box[1] + box[3]) / 2
-        if rows and middle - rows[-1][0] <= .5 * (box[3] - box[1]):
-            rows[-1][1].append(box)
-        else:
-            rows.append((middle, [box]))
+    rows = _rows(boxes)
     widths = [(b[2] - b[0]) / len(b[4]) for b in boxes if len(b[4]) >= 8]
     if len(rows) < 4 or len(widths) < 3:
         return []
@@ -202,9 +316,9 @@ def turned_back(engine, result, pixels):
 
 def code_lines(engine, result, picture):
     """(lines, numbered) of a picture of code: its numbered listing, else its screenshot; ([], False) for neither."""
-    lines = listing(result)
+    lines = numbered(result)
     if not lines and not screenshot(result):  # judged on the words first: most pictures are not code
-        return [], False
+        return tree(result), False
     import numpy
     from PIL import Image
     with Image.open(picture) as image:
@@ -212,7 +326,7 @@ def code_lines(engine, result, picture):
     if hasattr(engine, 'upright'):
         turned_back(engine, result, pixels)
     if lines:
-        return listing(result) or lines, True
+        return numbered(result) or lines, True
     grey = pixels.mean(axis=2)
 
     def ink(left, top, right, bottom):
@@ -229,7 +343,7 @@ def code_lines(engine, result, picture):
         part = pixels[max(box[1] - pad, 0):box[3] + pad, max(box[0] - pad, 0):box[2] + pad]
         return engine.line(part)
 
-    return screenshot(result, ink, read), False
+    return tree(result) or screenshot(result, ink, read), False
 
 
 def _within(item, left, top, right, bottom):
@@ -247,7 +361,7 @@ def pictured_code(result, areas):
     pixels) is code, which only reading that picture by itself keeps line by line."""
     for area in areas:
         inside = [item for item in result or [] if _within(item, *area)]
-        if listing(inside) or screenshot(inside):
+        if numbered(inside) or screenshot(inside) or tree(inside):
             return True
     return False
 

@@ -3118,6 +3118,30 @@ def rebuilt_heading(table, rows, used, inside):
     return [result] + rows[first:]
 
 
+def _letters(texts):
+    return Counter(''.join(unicodedata.normalize('NFKD', ''.join(texts)).split()).replace('\u0304', ''))
+
+
+def _cell_formulas(page, table, used, count):
+    """{(row, column): text} of the formula cells of a found table."""
+    import equation_layout  # it reads this module
+    where, boxes = [], []
+    for r, row in enumerate(table.rows[:count]):
+        for k, index in enumerate(used):
+            box = row.cells[index] if index < len(row.cells) else None
+            if box:
+                where.append((r, k))
+                boxes.append(box)
+    if not drawn_bars(page):
+        return {}
+    try:
+        found = equation_layout.cell_formulas(page, boxes)
+        # one cell alone is as likely an underlined entry over another line as a formula table
+        return {where[i]: text for i, text in found.items()} if len(found) > 1 else {}
+    except Exception:  # the cells keep their plain reading
+        return {}
+
+
 def checked_tables(page):
     """Tables whose cells hold exactly the words found inside them; returns (tables, rejected)."""
     drawings = page.get_drawings()
@@ -3158,8 +3182,11 @@ def checked_tables(page):
             if again:
                 rows, stacked, unstacked = again, False, True
                 cells = words(' '.join(w[4] for w in inside))  # the cells were filled from these very words
-        if len(rows) < 2 or len(rows[0]) < 2 or not cells or cells != words(' '.join(w[4] for w in inside)) \
-                or popup or stacked:
+        # A cell of formulas holds its letters in another order and grouping than the page's words do.
+        formulas = _cell_formulas(page, table, used, len(rows))
+        same = cells == words(' '.join(w[4] for w in inside)) or len(formulas) > 1 \
+            and _letters(c for row in rows for c in row) == _letters(w[4] for w in inside)
+        if len(rows) < 2 or len(rows[0]) < 2 or not cells or not same or popup or stacked:
             rejected += 1
             continue
         # A cell holding one stacked fraction reads "1 4"; write it as (1)/(4).
@@ -3173,6 +3200,9 @@ def checked_tables(page):
                     if written_cell:
                         rows[r][k] = written_cell
                         fractions += 1
+        for (r, k), written in formulas.items():
+            if not re.fullmatch(r'\([^()]*\)/\([^()]*\)', rows[r][k]):  # a lone fraction is written already
+                rows[r][k] = written
         good = [t for t in good if t not in overlapping]
         rows = rebuilt_heading(table, rows, used, inside) or merged_header(rows)
         good.append({'header': rows[0], 'rows': rows[1:], 'bbox': list(table.bbox),
