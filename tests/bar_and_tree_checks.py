@@ -10,33 +10,43 @@ import pdfengine
 import pptx_reader
 from pptx import Presentation
 from pptx.util import Inches
-from reportlab.pdfgen import canvas
+import pymupdf
 
 
 def bars(folder):
     path = str(Path(folder) / 'bars.pdf')
-    page = canvas.Canvas(path, pagesize=(600, 400))
-    page.setFont('Helvetica', 20)
-    width = page.stringWidth
+    document = pymupdf.open()
+    page = document.new_page(width=600, height=400)
+
+    def write(x, y, text):
+        page.insert_text((x, y), text, fontsize=20, fontname='helv')
+
+    def rule(left, right, y):
+        page.draw_line((left, y), (right, y))
+
+    def width(text):
+        return pymupdf.get_text_length(text, fontname='helv', fontsize=20)
+
     # a drawn bar over the X of a sentence
-    page.drawString(40, 350, 'The mean X is found')
-    left = 40 + width('The mean ', 'Helvetica', 20)
-    page.line(left + 1, 367, left + width('X', 'Helvetica', 20) - 1, 367)
+    write(40, 50, 'The mean X is found')
+    left = 40 + width('The mean ')
+    rule(left + 1, left + width('X') - 1, 33)
     # a macron set over a capital
-    page.drawString(40, 300, 'Then Y is used')
-    page.drawString(40 + width('Then ', 'Helvetica', 20) + 3, 304, '\u00af')
-    # not bars: an underlined word, a fraction, a link's rule over a word below, a dashed line
-    page.drawString(40, 250, 'see the notes')
-    page.line(40, 247, 75, 247)
-    page.drawString(200, 215, 'a')
-    page.drawString(200, 188, 'b')
-    page.line(198, 208, 214, 208)
-    page.drawString(40, 150, 'Highlights')
-    page.line(55, 166, 62, 166)
-    page.drawString(40, 100, 'p q r s')
+    write(40, 100, 'Then Y is used')
+    write(40 + width('Then ') + 3, 96, '\u00af')
+    # not bars: an underlined word, a fraction, a rule over part of a word, a dashed line
+    write(40, 150, 'see the notes')
+    rule(40, 75, 153)
+    write(200, 185, 'a')
+    write(200, 212, 'b')
+    rule(198, 214, 192)
+    write(40, 250, 'Highlights')
+    rule(55, 62, 234)
+    write(40, 300, 'p q r s')
     for x in (40, 56, 72, 88):
-        page.line(x, 116, x + 9, 116)
-    page.save()
+        rule(x, x + 9, 284)
+    document.save(path)
+    document.close()
     pdf = pdfengine.open(path)
     content = 'The mean X is found\nThen Y\u00af is used\nsee the notes\na\nb\nHighlights\np q r s'
     fixed = overlines.restore(content, pdf[0])
@@ -50,11 +60,12 @@ def trees(folder):
     assert folder_trees.is_tree(['root', '\u251c\u2500\u2500 a', '\u2514\u2500\u2500 b'])
     assert not folder_trees.is_tree(['report.pdf', 'notes.txt', 'data.csv'])
     path = str(Path(folder) / 'tree.pdf')
-    page = canvas.Canvas(path, pagesize=(600, 400))
-    page.setFont('Helvetica', 14)
+    document = pymupdf.open()
+    page = document.new_page(width=600, height=400)
     for row, line in enumerate(names):
-        page.drawString(40 + 5 * (len(line) - len(line.lstrip())), 300 - 18 * row, line.strip())
-    page.save()
+        page.insert_text((40 + 5 * (len(line) - len(line.lstrip())), 100 + 18 * row), line.strip(), fontsize=14, fontname='helv')
+    document.save(path)
+    document.close()
     pdf = pdfengine.open(path)
     flat = 'Layout\nproject/\nsrc/\n\nmain.py\nREADME.md\nEnd'
     assert folder_trees.fence(flat, pdf[0]) == '\n'.join(['Layout', '```', *names, '```', 'End'])
