@@ -56,17 +56,27 @@ def listing(ocr_result):
         return []
     top, first = (gutter[0][1] + gutter[0][3]) / 2, values[0]
     rows = {value: [] for value in values}
-    code = [b for b in boxes if b not in gutter]
-    for box in code:
-        if box[0] < edge - height:
-            return []  # words left of the numbers: a table or a form, not a listing
+    code, header = [], []  # everything beside the numbers; of that, what stands above and left of them
+    for box in (b for b in boxes if b not in gutter):
         number = first + round(((box[1] + box[3]) / 2 - top) / pitch)
+        # a line number read together with its line: the line starts about where its share of the box does
+        joined = re.fullmatch(r'(\d{1,4}\s*)(\D.*)', box[4]) if box[0] < edge else None
+        if joined and int(joined[1]) == number:
+            start = box[0] + (box[2] - box[0]) * len(joined[1]) / len(box[4])
+            box = (start, box[1], box[2], box[3], joined[2])
+        elif box[0] < edge - height:
+            if box[2] <= edge + height and len(box[4]) <= 2:
+                continue  # a line number misread as letters
+            if box[3] > gutter[0][1]:
+                return []  # words left of the numbers: a table or a form, not a listing
+            header.append(box)  # the editor's tab and path above the first line
+        code.append(box)
         rows.setdefault(number, []).append(box)
     marked = [row for row in rows.values() if row]
     if not marked or sum(any(MARKS & set(b[4]) for b in row) for row in marked) < .4 * len(marked):
         return []
     width = median((b[2] - b[0]) / max(len(b[4]), 1) for b in code)
-    left = min(b[0] for b in code)
+    left = min(b[0] for b in code if b not in header or len(header) == len(code))
     lines = []
     for number in range(min(rows), max(rows) + 1):
         line = ''
@@ -146,17 +156,35 @@ def screenshot(ocr_result, ink=None, read=None):
     return _closed(lines)
 
 
+def turned_back(engine, result, pixels):
+    """Read again, as they stand, the doubtful lines of a screenshot: a long line of colored code is sometimes taken
+    for upside down and comes back as nonsense. Keeps whichever reading the engine is surer of."""
+    for item in result:
+        if float(item[2]) >= .8:  # nonsense from a turned line scores well under this
+            continue
+        xs, ys = [int(p[0]) for p in item[0]], [int(p[1]) for p in item[0]]
+        part = pixels[max(min(ys), 0):max(ys), max(min(xs), 0):max(xs)]
+        height, width = part.shape[:2]
+        if height < 8 or not height < width <= 60 * height:
+            continue
+        text, score = engine.upright(part)
+        if text.strip() and score > float(item[2]):
+            item[1], item[2] = text, score
+
+
 def code_lines(engine, result, picture):
     """(lines, numbered) of a picture of code: its numbered listing, else its screenshot; ([], False) for neither."""
     lines = listing(result)
-    if lines:
-        return lines, True
-    if not screenshot(result):  # judged on the words first: most pictures are not code
+    if not lines and not screenshot(result):  # judged on the words first: most pictures are not code
         return [], False
     import numpy
     from PIL import Image
     with Image.open(picture) as image:
         pixels = numpy.asarray(image.convert('RGB'))
+    if hasattr(engine, 'upright'):
+        turned_back(engine, result, pixels)
+    if lines:
+        return listing(result) or lines, True
     grey = pixels.mean(axis=2)
 
     def ink(left, top, right, bottom):
@@ -174,6 +202,18 @@ def code_lines(engine, result, picture):
         return engine.line(part)
 
     return screenshot(result, ink, read), False
+
+
+def pictured_code(result, areas):
+    """Whether what a whole-page reading found inside one of the pictures (left, top, right, bottom in the reading's
+    pixels) is code, which only reading that picture by itself keeps line by line."""
+    for left, top, right, bottom in areas:
+        inside = [item for item in result or []
+                  if left <= sum(p[0] for p in item[0]) / len(item[0]) <= right
+                  and top <= sum(p[1] for p in item[0]) / len(item[0]) <= bottom]
+        if listing(inside) or screenshot(inside):
+            return True
+    return False
 
 
 def stray(result):

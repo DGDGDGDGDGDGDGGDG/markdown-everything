@@ -134,6 +134,12 @@ class Engine:
         texts = getattr(result, 'txts', None)
         return (texts[0], float(result.scores[0])) if texts else ('', 0.0)
 
+    def upright(self, picture):
+        """(text, score) of one line already cut out, read as it stands: not turned over first."""
+        result = self.engine(picture, use_det=False, use_cls=False, use_rec=True)
+        texts = getattr(result, 'txts', None)
+        return (texts[0], float(result.scores[0])) if texts else ('', 0.0)
+
     def load(self, source):
         from rapidocr.utils.load_image import LoadImage
         return LoadImage()(source)
