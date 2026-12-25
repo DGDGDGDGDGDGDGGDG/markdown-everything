@@ -1399,7 +1399,8 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=(), password=
                             else:
                                 content += '\n\n[Local OCR; verify against page]\n' + ocr_text
                     try:
-                        for image_index, info in enumerate(images, 1):
+                        # in the order they stand on the page, whatever order the file draws them in
+                        for image_index, info in enumerate(sorted(images, key=lambda i: (i['bbox'][1], i['bbox'][0])), 1):
                             bounds = pdfengine.Rect(info['bbox']) & page.rect
                             if bounds.is_empty or bounds.is_infinite:
                                 continue

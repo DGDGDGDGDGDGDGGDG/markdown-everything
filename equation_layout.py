@@ -6,6 +6,7 @@ above or below, and overbars. Each group is read by the same method, so fraction
 sums and other fractions. What is left on a line is written left to right, with raised and lowered
 small characters as ^{...} and _{...}.
 """
+import copy
 import re
 from collections import Counter
 import unicodedata
@@ -1122,6 +1123,35 @@ def in_place(content, text):
             lines[start:end + 1] = [text + tail]
             return '\n'.join(lines)
     return content
+
+
+def cell_formulas(page, boxes):
+    """{index: text} of the table cells among boxes that hold one line of formula with a fraction or a root, read the way
+    a displayed equation is."""
+    bars = candidate_bars(page)
+    if not bars:
+        return {}
+    chars, found = None, {}
+    for index, box in enumerate(boxes):
+        x0, y0, x1, y1 = box
+        inside = [b for b in bars if b[0] >= x0 + 1 and b[1] <= x1 - 1 and y0 + 1 < b[2] < y1 - 1]
+        if not inside:
+            continue
+        chars = page_chars(page) if chars is None else chars
+        cell = Chars(copy.copy(c) for c in chars if x0 < c.mid < x1 and y0 < (c.top + c.bottom) / 2 < y1)
+        if not cell:
+            continue
+        cell.dropped, cell.pieces = [], chars.pieces
+        size = median(c.size for c in cell)
+        settle(cell, size, inside)
+        pool = read(cell, inside, size)
+        mains = [c.base for c in pool if c.piece or c.size >= .85 * size]
+        if not mains or max(mains) - min(mains) > .8 * size:  # more than one line: the reading did not come together
+            continue
+        text = group(pool, size)[1]
+        if ('√' in text or '/' in text) and balanced(text) and not re.search(r'[A-Za-z]{4,}', text):
+            found[index] = text
+    return found
 
 
 def equation_text(page, placed=None, coefficients=None):

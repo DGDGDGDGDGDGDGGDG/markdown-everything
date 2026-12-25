@@ -112,7 +112,7 @@ def _whole_number(letters, under):
 
 def _root_line(chars, left, y):
     """True when the rule runs on from a sign that ends at its left end and reaches up to it: the top of a root."""
-    return any((not c.c.isalnum() or c.font.upper().startswith('CMEX')) and abs(left - c.x - c.advance) <= 3 and c.ink and c.ink[1] - 2 <= y <= c.ink[3]
+    return any((not c.c.isalnum() and c.c not in '([{' or c.font.upper().startswith('CMEX')) and abs(left - c.x - c.advance) <= 3 and c.ink and c.ink[1] - 2 <= y <= c.ink[3]
                or c.c == '√' and abs(left - c.x - c.advance) <= 3 and abs(c.y - y) < 1.5 * c.size for c in chars)
 
 

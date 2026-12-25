@@ -5,6 +5,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import code_listing
+import equation_layout
 import folder_trees
 import overlines
 import pdfengine
@@ -160,6 +161,70 @@ def slide_code(folder):
         assert '\n'.join(['```', *lines, '```']) in text, text
 
 
+def boxes(rows, cell=10, height=16):
+    """What OCR would return for text in a fixed-width type: (left, top, text) of each piece."""
+    return [([(x, y), (x + cell * len(text), y), (x + cell * len(text), y + height), (x, y + height)], text, .99)
+            for x, y, text in rows]
+
+
+def pictured_tree():
+    """A tree read from a picture: the branch signs are mostly lost, so depth comes from where each name starts."""
+    result = boxes([(10, 0, 'projects/'), (50, 30, 'website/'), (300, 30, '\u2190 the whole site'), (90, 60, 'manage.py'),
+                    (90, 90, 'settings/'), (20, 120, '\u2014 env/'), (300, 120, 'K'), (330, 120, 'not in the repo')])
+    assert code_listing.tree(result) == ['projects/', '    website/  \u2190 the whole site', '        manage.py',
+                                         '        settings/', '    env/  \u2190 not in the repo'], code_listing.tree(result)
+    assert not code_listing.tree(boxes([(10, 0, 'Introduction'), (10, 30, 'Background reading'), (10, 60, 'Questions')]))
+
+
+def side_by_side():
+    """Two numbered listings next to each other are read one after the other, and what stands under both comes last."""
+    rows = []
+    for row in range(6):
+        y = 30 * row
+        rows += [(10, y, str(row + 1)), (50, y, f'left{row} = [{row}]'), (500, y, str(row + 40)),
+                 (540, y, f'right{row} = ({row})')]
+    rows.append((10, 240, 'finished: 0 errors'))
+    lines = code_listing.numbered(boxes(rows))
+    assert lines == [f'left{row} = [{row}]' for row in range(6)] + [''] + [f'right{row} = ({row})' for row in range(6)] \
+        + ['', 'finished: 0 errors'], lines
+    # one misread number does not spoil a gutter
+    rows = [(10, 30 * row, '3' if row == 8 else str(row + 1)) for row in range(12)] \
+        + [(50, 30 * row, f'x{row} = {row};') for row in range(12)]
+    assert len(code_listing.listing(boxes(rows))) == 12
+
+
+def bracketed_bar(folder):
+    """A bar just after an opening bracket is a bar, not the top of a root sign."""
+    path = str(Path(folder) / 'bracket.pdf')
+    document = pymupdf.open()
+    page = document.new_page(width=600, height=400)
+    page.insert_text((40, 100), 'We take (x) here', fontsize=20, fontname='helv')
+    left = 40 + pymupdf.get_text_length('We take (', fontname='helv', fontsize=20)
+    page.draw_line((left + 1, 87), (left + 9, 87))
+    document.save(path)
+    document.close()
+    pdf = pdfengine.open(path)
+    assert overlines.restore('We take (x) here', pdf[0]) == 'We take (x\u0304) here'
+    pdf.close()
+
+
+def formula_cell(folder):
+    """A table cell holding a formula with a fraction is read as one line."""
+    path = str(Path(folder) / 'cell.pdf')
+    document = pymupdf.open()
+    page = document.new_page(width=600, height=400)
+    page.insert_text((60, 106), 'a + b =', fontsize=12, fontname='helv')
+    page.insert_text((112, 98), 'c', fontsize=12, fontname='helv')
+    page.insert_text((112, 116), 'd', fontsize=12, fontname='helv')
+    page.draw_line((108, 102), (124, 102))
+    document.save(path)
+    document.close()
+    pdf = pdfengine.open(path)
+    found = equation_layout.cell_formulas(pdf[0], [(50, 80, 200, 130), (300, 80, 400, 130)])
+    assert list(found) == [0] and 'c/d' in found[0], found
+    pdf.close()
+
+
 def main():
     with tempfile.TemporaryDirectory() as folder:
         bars(folder)
@@ -169,6 +234,10 @@ def main():
         plain_names(folder)
         slide_text(folder)
         assembly()
+        bracketed_bar(folder)
+        formula_cell(folder)
+    pictured_tree()
+    side_by_side()
     print('bar and tree checks passed')
 
 
