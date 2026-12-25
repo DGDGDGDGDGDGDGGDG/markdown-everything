@@ -2,6 +2,8 @@
 import argparse
 from collections import Counter
 from difflib import SequenceMatcher
+import copy
+import hashlib
 import json
 import os
 import re
@@ -34,8 +36,10 @@ import positions
 import structure
 import vector_chart
 import decorations
+import first_reading
 import conversion_metadata
 from pages import parse_pages
+import ocr_guard
 from ocr_guard import MISSING, OcrNotInstalled, installed, load_engine
 
 
@@ -626,9 +630,12 @@ class FlipCounting:
     The engine reads each flipped line correctly but hands lines back in the order of the picture, so a page
     scanned upside down comes out last line first; the share lets the caller put it right without a second pass.
     The engine itself (`ocr_guard.Engine`) counts the lines its angle classifier turned.
+
+    A picture seen before in this document, such as a logo on every slide, is not read again.
     """
     def __init__(self, engine):
         self.engine = engine
+        self.readings = {} if isinstance(engine, ocr_guard.Engine) else None  # a stand-in reads every time
         if hasattr(engine, 'upright'):
             self.upright = engine.upright
 
@@ -636,10 +643,19 @@ class FlipCounting:
     def flipped(self):
         return getattr(self.engine, 'flipped', None)
 
-    def __call__(self, *args, **kwargs):
+    def __call__(self, picture):
+        key = None
+        if self.readings is not None and isinstance(picture, str):
+            key = hashlib.sha256(Path(picture).read_bytes()).digest()
+            if key in self.readings:
+                result, self.engine.flipped = self.readings[key]
+                return copy.deepcopy(result)
         if hasattr(self.engine, 'flipped'):
             self.engine.flipped = None
-        return self.engine(*args, **kwargs)
+        result = self.engine(picture)
+        if key:
+            self.readings[key] = copy.deepcopy(result), self.engine.flipped
+        return result
 
     def line(self, picture):
         return self.engine.line(picture)
@@ -877,7 +893,7 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=(), password=
             single.save(page_pdf)
             single.close()
             try:
-                content = converter.convert(str(page_pdf)).text_content
+                content = first_reading.read(str(page_pdf), converter)
             except Exception as exc:
                 content = page.get_text()
                 extraction_error = str(exc)
