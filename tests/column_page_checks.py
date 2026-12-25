@@ -79,4 +79,10 @@ cells = [head, *(box(c, i, 40 + i % 7, (c, i)) for c in range(3) for i in range(
 assert structure.grid_cuts(cells) is None
 uneven = [head, *((b[0] + 30 * (b[4][0] == 1), *b[1:]) for b in names)]
 assert structure.grid_cuts(uneven) is None
+
+# Columns set 10pt apart stay parted when a page number stands in the gutter under them.
+narrow = [(x0, 60 + 12 * i, x0 + 244.4, 69 + 12 * i, (side, i)) for side, x0 in enumerate((56.7, 310.96)) for i in range(20)]
+foot = (303.3, 758, 308.7, 768, 'foot')
+ordered = structure.reading_order([*narrow, foot], 9.5)[0]
+assert [item for item in ordered if item != 'foot'] == [(side, i) for side in range(2) for i in range(20)]
 print('column page checks passed')
