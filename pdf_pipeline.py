@@ -1307,15 +1307,19 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=(), password=
                 image_name = page_picture()
                 whole = (len(text.split()) < 20 or '\ufffd' in text) and not (vertical_native and not images)
                 reading = None
+                beside_code = []  # what a whole-page reading found outside the pictures of a page with pictured code
                 if whole and images and not (hidden_text or picture_turn):
                     try:
                         reading = ocr_prepare.read_page(get_ocr(), page, reading_picture(), structure.upright_ocr, pdfengine)
                     except Exception:  # the whole-page reading below meets and reports it
                         pass
                     # a screenshot of code keeps its lines only when the picture is read by itself
-                    if reading and not reading[1] and code_listing.pictured_code(
-                            reading[0], [[v * 1.5 for v in pdfengine.Rect(i['bbox']) & page.rect] for i in images]):
+                    areas = [[v * 1.5 for v in pdfengine.Rect(i['bbox']) & page.rect] for i in images]
+                    if reading and not reading[1] and code_listing.pictured_code(reading[0], areas):
                         whole = False
+                        beside_code = [item for item in code_listing.outside(reading[0], areas)
+                                       if not code_listing.noise(item[1], float(item[2]))]
+                        ocr_status, confidence = 'read', ocr_confidence(reading[0], threshold)
                 if whole:
                     whole_page_ocr_attempted = True
                     try:
@@ -1362,6 +1366,20 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=(), password=
                         unread_pictures = bool(images)
                         reasons.append(coded('scan', f'Local OCR unavailable or failed: {exc}'))
                 elif images:
+                    # words only OCR can read, such as a heading drawn as shapes, are in no picture read below
+                    if beside_code:
+                        held = held_at(page, [], 1.5)
+                        note_ocr(beside_code, 1.5)
+                        ocr_found += structure.ocr_entries(beside_code, held_text(page, text, 1.5))
+                        ocr_text = '\n'.join(picture_lines(structure.ocr_in_reading_order(beside_code), content, held))
+                        if ocr_text.strip():
+                            pictured_text.append(picture_text.entry('ocr', [item[1] for item in beside_code], page.rect))
+                            found_table = structure.ocr_table(beside_code)
+                            if found_table:
+                                content += '\n\n[Local OCR, read as a table by columns and rows; verify against page]\n\n' + ocr_lead(found_table) + native_table_markdown(found_table) + ocr_trail(found_table)
+                                reasons.append(coded('table', 'table read from OCR boxes by columns and rows; verify headers, merged cells and values'))
+                            else:
+                                content += '\n\n[Local OCR; verify against page]\n' + ocr_text
                     try:
                         for image_index, info in enumerate(images, 1):
                             bounds = pdfengine.Rect(info['bbox']) & page.rect
@@ -1415,6 +1433,7 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=(), password=
                                       ocr_prepare.read_page(get_ocr(), page, reading_picture(), structure.upright_ocr, pdfengine))
                     ocr_status, confidence = 'read', ocr_confidence(result, threshold)
                     found_table = structure.ocr_table(result)
+                    held = held_at(page, read_words, 1.5)  # before this reading is noted
                     if not turned:
                         note_ocr(result, 1.5)
                     pictured_text += [picture_text.entry('ocr', [item[1] for item in result or []], page.rect)] if result and images else []
@@ -1423,7 +1442,10 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=(), password=
                     if layer:
                         content += '\n\n[Embedded text layer of the scan, kept line by line where local OCR agrees; verify against page]\n' + layer
                         reasons.append(coded('scan', "scan's hidden text layer used where it agrees with local OCR; verify against page"))
-                    ocr_text = '\n'.join(novel_ocr([item[1] for item in (result or [])], content))
+                    if turned or picture_turn:  # the boxes of a turned reading do not say where on the page they are
+                        ocr_text = '\n'.join(novel_ocr([item[1] for item in (result or [])], content))
+                    else:
+                        ocr_text = '\n'.join(picture_lines(result, content, held))
                     if ocr_text.strip():
                         if found_table:
                             content += '\n\n[Local OCR of the whole page, on request, read as a table by columns and rows; verify against page]\n\n' + ocr_lead(found_table) + native_table_markdown(found_table) + ocr_trail(found_table)

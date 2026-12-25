@@ -6,6 +6,8 @@ LINES = 5  # the fewest numbered lines that make a listing
 MARKS = set('<>{}()[];=#:"\'')
 # what a line of code or a terminal shows and a line of prose or a chart label seldom does
 SIGNS = re.compile(r'[{}\[\]=<>;]|\w\(|[A-Za-z]_[A-Za-z]|^(\$ |>>> |#!?[ /]|//|(def|class|import|return)\b)|[:{]$|"\s*:|\$["\w{]')
+# the signs above that a table's cells do not carry: unlike them, "Bell(USA)" or "9:51" say nothing
+CODE_ONLY = re.compile(r'[{}=;]|[A-Za-z]_[A-Za-z]|\w\[|^(\$ |>>> |#!?[ /]|//|(def|class|import|return)\b)|[:{\[]$|"\s*:|\$["\w{]')
 
 
 def noise(text, score):
@@ -35,6 +37,24 @@ def _closed(lines):
         if text.endswith('{'):
             opened.append(indent)
     return lines
+
+
+def _columns(rows, width, height):
+    """Whether numbered rows are a table: nearly all have a further cell, set well apart, starting in one shared
+    column, and few show anything that only code does."""
+    starts = []  # of each row, where the cells after its first one begin
+    for row in rows:
+        row, end, found = sorted(row), None, []
+        for box in row:
+            if end is not None and box[0] - end > 2 * width:
+                found.append(box[0])
+            end = box[2]
+        starts.append(found)
+    need = .8 * len(rows)
+    if not any(sum(any(abs(x - at) <= height for x in found) for found in starts) >= need
+               for at in (x for found in starts for x in found)):
+        return False
+    return sum(any(CODE_ONLY.search(b[4]) for b in row) for row in rows) < .4 * len(rows)
 
 
 def listing(ocr_result):
@@ -76,6 +96,8 @@ def listing(ocr_result):
     if not marked or sum(any(MARKS & set(b[4]) for b in row) for row in marked) < .4 * len(marked):
         return []
     width = median((b[2] - b[0]) / max(len(b[4]), 1) for b in code)
+    if _columns(marked, width, height):
+        return []  # a numbered table, such as a ranking: brackets and clock times are not code
     left = min(b[0] for b in code if b not in header or len(header) == len(code))
     lines = []
     for number in range(min(rows), max(rows) + 1):
@@ -204,13 +226,21 @@ def code_lines(engine, result, picture):
     return screenshot(result, ink, read), False
 
 
+def _within(item, left, top, right, bottom):
+    return left <= sum(p[0] for p in item[0]) / len(item[0]) <= right \
+        and top <= sum(p[1] for p in item[0]) / len(item[0]) <= bottom
+
+
+def outside(result, areas):
+    """The lines of a whole-page reading that stand in none of the pictures."""
+    return [item for item in result or [] if not any(_within(item, *area) for area in areas)]
+
+
 def pictured_code(result, areas):
     """Whether what a whole-page reading found inside one of the pictures (left, top, right, bottom in the reading's
     pixels) is code, which only reading that picture by itself keeps line by line."""
-    for left, top, right, bottom in areas:
-        inside = [item for item in result or []
-                  if left <= sum(p[0] for p in item[0]) / len(item[0]) <= right
-                  and top <= sum(p[1] for p in item[0]) / len(item[0]) <= bottom]
+    for area in areas:
+        inside = [item for item in result or [] if _within(item, *area)]
         if listing(inside) or screenshot(inside):
             return True
     return False
