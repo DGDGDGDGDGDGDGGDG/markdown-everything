@@ -743,13 +743,24 @@ def _order(shapes, slide=None):
 MONOSPACED = re.compile(r'consol|courier|mono(?!type)|menlo|monaco|source code|fira code|cascadia|inconsolata|\bhack\b', re.I)
 
 
+# brackets, semicolons and colons as code places them: "the results (see below):" is prose
+CODE_SIGNS = re.compile(r'[{}=]|\w[(\[]|[;{(\[]\s*$|<[/\w!]|^\s*[$>#] |^\s*[\[(].*[\])]\s*$'
+                        r'|^(?:def|class|for|if|elif|else|while|try|except|with|switch|case)\b.*:\s*$')
+
+
 def preformatted(shape):
     """A text box of code or a folder tree as a fenced block, its lines and spaces as typed; '' for other text.
 
     Unfenced, its indentation is lost when the Markdown is shown, and boxes set side by side run together.
     """
     paragraphs = shape.paragraphs
-    lines = '\n'.join(plain(p) for p in paragraphs).replace('\x0b', '\n').replace('\xa0', ' ').split('\n')
+    texts = [plain(p).replace('\x0b', '\n').replace('\xa0', ' ') for p in paragraphs]
+    lines = '\n'.join(texts).split('\n')
+    levels = [min(max(_int(p.find(A + 'pPr').get('lvl')) or 0, 0), 8) if p.find(A + 'pPr') is not None else 0
+              for p in paragraphs]
+    set_in = '\n'.join('    ' * level + line for level, text in zip(levels, texts) for line in text.split('\n')).split('\n')
+    if any(levels) and not folder_trees.is_tree(lines) and folder_trees.is_tree(set_in):
+        lines = set_in  # a tree set out by list level rather than by typed spaces
     while lines and not lines[-1].strip():
         lines.pop()
     while lines and not lines[0].strip():
@@ -768,8 +779,7 @@ def preformatted(shape):
                     faces.append(face.get('typeface', '') if face is not None else '')
         # set in a code font throughout, and written like code: an indented line or a sign that prose seldom has
         if not faces or not all(map(MONOSPACED.search, faces)) or not any(
-                line.startswith((' ', '\t')) and line.strip() or re.search(r'[{}()\[\];=<>]|^\s*[$>#] |:$', line)
-                for line in lines):
+                line.startswith((' ', '\t')) and line.strip() or CODE_SIGNS.search(line) for line in lines):
             return ''
     return '\n'.join(['```', *(line.rstrip() for line in lines), '```'])
 

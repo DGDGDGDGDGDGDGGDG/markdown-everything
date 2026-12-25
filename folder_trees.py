@@ -5,8 +5,13 @@ A tree is either drawn with branch signs (├── └──) or is a list of f
 import re
 
 BRANCH = re.compile(r'^[\s│|]*(?:[├└]|[|+`\\]--)')
-# one file or folder name, with an optional comment
-NAME = re.compile(r'^[\w.@~$-]+(?:/|\.[A-Za-z]\w{0,4})(?:\s+(?:#|//|←|<-).*)?$')
+# one file or folder name, with an optional comment: a folder, a file with its ending or one known to have none
+COMMENT = r'(?:\s+(?:#|//|←|<-).*)?$'
+NAME = re.compile(r'^([\w.@~$-]+(?:/|\.[A-Za-z]\w{0,4})|(?:[\w.@~$-]+ ){1,3}[\w.@~$-]+/'
+                  r'|(?:Makefile|Dockerfile|Procfile|Gemfile|Rakefile|Vagrantfile|Jenkinsfile|Pipfile|Brewfile|Justfile'
+                  r'|LICENSE|LICENCE|README|CHANGELOG|COPYING|AUTHORS|NOTICE|CODEOWNERS))' + COMMENT)
+# any other name in one word, taken for an entry only where it is set in under a folder
+WORD = re.compile(r'^([\w.@~$-]*\w)' + COMMENT)
 
 
 def is_tree(lines):
@@ -16,9 +21,11 @@ def is_tree(lines):
         return False
     if sum(bool(BRANCH.match(line)) for line in lines) >= 2:
         return True
-    names = [line.strip() for line in lines]
-    return (all(NAME.match(name) for name in names) and any('/' in name.split()[0] for name in names)
-            and len({len(line) - len(line.lstrip()) for line in lines}) > 1)
+    depths = [len(line) - len(line.lstrip()) for line in lines]
+    found = [NAME.match(line.strip()) or depth > min(depths) and WORD.match(line.strip())
+             for line, depth in zip(lines, depths)]
+    return (all(found) and any(name[1].endswith('/') for name in found) and len(set(depths)) > 1
+            and 2 * sum(bool(NAME.match(line.strip())) for line in lines) >= len(lines))
 
 
 def _page_lines(page):
@@ -40,19 +47,20 @@ def _member(text):
 
 def page_trees(page):
     """The folder trees of a PDF page, each a list of indented lines."""
-    runs, run = [], []
+    runs = []  # trees set side by side are each gathered apart
     for line in sorted(_page_lines(page), key=lambda line: (line[1], line[0])):
-        if not _member(line[3]):
+        x, y, size, text = line
+        strong = _member(text)
+        if not strong and not WORD.match(text):
             continue  # text beside the tree, at other heights or in another column, does not break it
-        if run and not (0 < line[1] - run[-1][1] <= 2.4 * line[2] and abs(line[0] - run[-1][0]) < 14 * line[2]):
-            runs.append(run)
-            run = []
-        run.append(line)
-    runs.append(run)
+        near = [run for run in runs if .3 * size < y - run[-1][1] <= 2.4 * size and abs(x - run[-1][0]) < 14 * size
+                and (strong or x > min(other[0] for other in run) + .4 * size)]
+        if near:
+            min(near, key=lambda run: abs(x - run[-1][0])).append(line)
+        elif strong:
+            runs.append([line])
     trees = []
     for run in runs:
-        if not run:
-            continue
         left = min(line[0] for line in run)
         steps = [line[0] - left for line in run if line[0] - left > .4 * line[2]]
         step = min(steps, default=1)
