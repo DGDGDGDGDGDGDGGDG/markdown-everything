@@ -158,7 +158,11 @@ def main(argv=None):
     parser.add_argument('folder', nargs='?', type=Path, default=Path.home() / 'Desktop/Convert Inbox')
     parser.add_argument('--watch', action='store_true')
     parser.add_argument('--done', nargs='+', type=int)
+    import ocr_guard
+    ocr_guard.add_gpu_option(parser)
     args = parser.parse_args(argv)
+    if args.gpu:
+        ocr_guard.use_gpu()
     folder = args.folder.resolve()
     folder.mkdir(parents=True, exist_ok=True)
     if args.done:

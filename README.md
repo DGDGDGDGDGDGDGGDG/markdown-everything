@@ -22,6 +22,8 @@ python -m venv .venv
 
 `[ocr]` adds the OCR engine that reads scans and words in pictures (RapidOCR 3.10 with the PP-OCRv6 small models, about 31 MB, bundled in the package; Apache 2.0). A plain `pip install .` leaves it out: everything else still works, and each scan or picture that was not read is marked and flagged. For harder scans, an optional larger model (PP-OCRv6 medium, about 140 MB) re-reads each scanned page when its files are present; set `MARKDOWN_OCR_MEDIUM=1` once to download them (`0` turns it off). It is several times slower. On 17 scanned test pages (12 from set 5, 5 from set 4) it found 13 more of 314 facts than the small model alone (11 on set 5; the 2 on set 4 are within noise); both sets were used for tuning, so this is not an estimate for new documents. If the download fails (for example offline) it is not tried again in that run.
 
+On Windows, OCR can also run on the graphics card; it is off unless asked for with `--gpu`. See [Graphics card OCR](docs/guide.md#graphics-card-ocr).
+
 To build a one-file Windows program that needs no Python, see [the guide](docs/guide.md#standalone-windows-program).
 
 ## How accurate it is
