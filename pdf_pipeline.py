@@ -1545,9 +1545,10 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=(), password=
                     links = []
                     reasons.append(coded('diagram', f'Could not read the arrows of diagrams: {exc}'))
                 if links:
-                    content += '\n\n[Arrows between boxes of a diagram; verify against the page, which may have others]\n' + '\n'.join('- ' + l for l, _ in links)
+                    what = 'Arrows and links' if any(' -- ' in l for l, _ in links) else 'Arrows'
+                    content += f'\n\n[{what} between boxes of a diagram; verify against the page, which may have others]\n' + '\n'.join('- ' + l for l, _ in links)
                     pictured_text += [picture_text.entry('diagram', [line], box) for line, box in links]
-                    reasons.append(coded('diagram', 'arrows between diagram boxes read from the drawing; verify against the page'))
+                    reasons.append(coded('diagram', 'arrows and links between diagram boxes read from the drawing; verify against the page'))
             if unread_pictures and picture_text.UNREAD_REASON not in reasons:
                 reasons.append(picture_text.UNREAD_REASON)
             if not tables:

@@ -8,7 +8,8 @@ UNREAD_REASON = coded('picture_text_left_out', 'words inside pictures on this pa
 HEAD = 12  # points: the longest side of an arrowhead
 REACH = 8  # points between the end of a connector and the box it points at
 TOUCH = 3  # points between the end of a connector and its arrowhead
-WORDS = 8  # the most words in the label of a diagram box
+LARGE_HEAD = 20  # points: the longest side of the plain triangle at the tip of a thick connector
+WORDS = 20  # the most words in the label of a diagram box
 def entry(kind, lines, bbox=None):
     """One picture-text record. kind: figure (drawn figure with a text layer or outlined letters), ocr, diagram."""
     return {'kind': kind, 'text': '\n'.join(lines), 'bbox': [round(float(v), 1) for v in bbox] if bbox else None}
@@ -23,7 +24,10 @@ def _head(drawing):
     """Whether a small drawing is an arrowhead: filled and pointed, or two open strokes that meet in a point (a V, or
     the curved tip TeX draws). A square or a round dot is a chart marker, and so is a cross, whose strokes cross."""
     rect, items = drawing['rect'], drawing['items']
-    if not (1 <= min(rect.width, rect.height) and 1.4 <= max(rect.width, rect.height) <= HEAD):
+    triangle = drawing.get('fill') is not None and len(items) == 3 and all(i[0] == 'l' for i in items) \
+        and all(abs(one[2].x - two[1].x) < .5 and abs(one[2].y - two[1].y) < .5
+                for one, two in zip(items, items[1:] + items[:1]))  # closed, not a bracket
+    if not (1 <= min(rect.width, rect.height) and 1.4 <= max(rect.width, rect.height) <= (LARGE_HEAD if triangle else HEAD)):
         return False
     if drawing.get('fill') is not None:
         return 2 <= len(items) <= 6 and any(i[0] == 'l' for i in items)
@@ -40,26 +44,66 @@ def _holds(box, rect):
     return not same and box[0] + 1 < x < box[2] - 1 and box[1] + 1 < y < box[3] - 1
 
 
-def _boxes(drawings, words, limit):
-    """[(rect, label)] of the outlined boxes that hold a short label and nothing else.
+def _shows(drawing):
+    """Whether a shape can be seen as a box: it has an outline, or a fill that is not as good as white."""
+    fill = drawing.get('fill')
+    return drawing.get('color') is not None or fill is not None and min(fill) < .97
 
-    A plot frame or a legend also holds words, but it holds curves, markers or sample strokes too."""
-    found = []
+
+def _band(other, box):
+    """Whether a drawing without an outline spans a box from side to side: a background or a band of a gradient."""
+    rect = tuple(other['rect'])
+    return other.get('color') is None and abs(rect[0] - box[0]) <= 2 and abs(rect[2] - box[2]) <= 2
+
+
+def _words_in(words, box):
+    return [w for w in words if box[0] <= (w[0] + w[2]) / 2 <= box[2] and box[1] <= (w[1] + w[3]) / 2 <= box[3]]
+
+
+def _closed(items):
+    """Whether an outline ends where it began, as a shape does and a bent line does not."""
+    return math.dist((items[0][1].x, items[0][1].y), (items[-1][-1].x, items[-1][-1].y)) <= 2
+
+
+def _boxes(drawings, words, limit):
+    """([(rect, label)] of the boxes that hold a short label and nothing else, [(rect, title)] of frames round them).
+
+    A plot frame or a legend also holds words, but it holds curves, markers or sample strokes too. A frame, such as a
+    screen of a wireframe, holds boxes and words, and its title is the highest line that is in none of its boxes."""
+    found, others = [], []
     for drawing in drawings:
         rect, items = drawing['rect'], drawing['items']
-        if drawing.get('color') is None or rect.width < 20 or rect.height < 10 or rect.width * rect.height > limit \
+        if not _shows(drawing) or rect.width < 20 or rect.height < 10 or rect.width * rect.height > limit \
                 or not (len(items) > 2 or items[0][0] == 're'):
             continue
         box = tuple(rect)
-        inside = [w for w in words if box[0] <= (w[0] + w[2]) / 2 <= box[2] and box[1] <= (w[1] + w[3]) / 2 <= box[3]]
-        label = ' '.join(w[4] for w in inside)
-        if not inside or len(inside) > WORDS or not any(c.isalpha() for c in label):
-            continue
+        inside = _words_in(words, box)
         oval = all(i[0] == 'c' for i in items)  # the head of an arrow into an oval lies in a corner of the box round it
-        if any(_holds(box, tuple(other['rect'])) for other in drawings if not (oval and _head(other))):
+        held = [o for o in drawings if _holds(box, tuple(o['rect'])) and not _band(o, box) and not (oval and _head(o))]
+        if held:
+            others.append((box, inside, held))
             continue
-        found.append((box, label))
-    return found
+        label = ' '.join(w[4] for w in inside)
+        if inside and len(inside) <= WORDS and any(c.isalpha() for c in label) and (box, label) not in found:
+            found.append((box, label))
+    frames = []
+    for box, inside, held in others:
+        children = [b for b, _ in found if _holds(box, b)]
+        # anything drawn in a frame belongs to one of its boxes, or is a box with nothing in it
+        if not children or any(not any(_holds(c, tuple(o['rect'])) or all(abs(a - b) <= 2 for a, b in zip(c, o['rect']))
+                                       for c in children)
+                               and not (len(o['items']) > 2 and all(i[0] == 'l' for i in o['items'])
+                                        or o['items'][0][0] == 're') for o in held):
+            continue
+        own = [w for w in inside if not any(w in _words_in(inside, c) for c in children)]
+        if not own:
+            continue
+        top = min(own, key=lambda w: w[1])
+        title = [w for w in own if abs((w[1] + w[3]) - (top[1] + top[3])) / 2 <= (top[3] - top[1]) / 2]
+        label = ' '.join(w[4] for w in sorted(title, key=lambda w: w[0]))
+        if len(title) <= WORDS and any(c.isalpha() for c in label):
+            frames.append((box, label))
+    return found, frames
 
 
 def _on_oval(point, rect):
@@ -70,64 +114,138 @@ def _on_oval(point, rect):
 
 
 def _connector(drawing):
-    """(start, end) of a drawn connector: one stroke, straight or bent, or up to four level and upright strokes joined
-    end to end (an elbow). A longer run of segments is a plotted line."""
+    """The strokes of a drawn connector, or None: one stroke, straight or bent; up to four level and upright strokes
+    joined end to end (an elbow); or up to four curves joined end to end. A longer run is a plotted line."""
     items = drawing['items']
     if drawing.get('color') is None or not 1 <= len(items) <= 4 or any(i[0] not in 'lc' for i in items):
         return None
     if len(items) > 1:
-        if drawing.get('fill') is not None or any(i[0] != 'l' for i in items) \
-                or any(min(abs(a.x - b.x), abs(a.y - b.y)) > 1 for _, a, b in items) \
-                or any(abs(one[2].x - two[1].x) > 1 or abs(one[2].y - two[1].y) > 1 for one, two in zip(items, items[1:])):
+        if drawing.get('fill') is not None or len({i[0] for i in items}) > 1 \
+                or any(abs(one[-1].x - two[1].x) > 1 or abs(one[-1].y - two[1].y) > 1
+                       for one, two in zip(items, items[1:])) \
+                or items[0][0] == 'l' and any(min(abs(a.x - b.x), abs(a.y - b.y)) > 1 for _, a, b in items):
             return None
     elif items[0][0] == 'c' and drawing.get('fill') is not None:
         return None
-    return (items[0][1].x, items[0][1].y), (items[-1][-1].x, items[-1][-1].y)
+    return items
+
+
+def _to_outline(point, rect):
+    """How far a point is from the outline of a rectangle."""
+    x, y = point
+    outside = math.hypot(max(rect[0] - x, 0, x - rect[2]), max(rect[1] - y, 0, y - rect[3]))
+    return outside or min(x - rect[0], rect[2] - x, y - rect[1], rect[3] - y)
+
+
+def _crosses(items, rect):
+    """Whether a connector passes through a box."""
+    for item in items:
+        a, b = item[1], item[-1]
+        for i in range(1, 20):
+            x, y = a.x + (b.x - a.x) * i / 20, a.y + (b.y - a.y) * i / 20
+            if rect[0] + 2 < x < rect[2] - 2 and rect[1] + 2 < y < rect[3] - 2:
+                return True
+    return False
+
+
+def _leaves(point, toward, rect):
+    """Whether a line goes away from the box it starts at, and does not run along its edge as a rule of a table does."""
+    length = math.dist(point, toward)
+    step = min(8 / length, 1) if length else 0
+    x, y = (p + (t - p) * step for p, t in zip(point, toward))
+    return max(rect[0] - x, x - rect[2], rect[1] - y, y - rect[3]) > TOUCH
+
+
+def _link(items, boxes, ovals, shapes):
+    """The two boxes a line without an arrowhead joins, or None. Both ends must lie on the outline of one box each,
+    the boxes must stand apart, and the line must not pass through any box."""
+    if any(i[0] != 'l' for i in items):
+        return None
+    ends = []
+    for point, toward in ((items[0][1], items[0][2]), (items[-1][2], items[-1][1])):
+        point, toward = (point.x, point.y), (toward.x, toward.y)
+        near = [b for b in boxes if (_on_oval(point, b[0]) and _near(point, b[0], TOUCH) if b[0] in ovals
+                                     else _to_outline(point, b[0]) <= TOUCH)]
+        if len({b[0] for b in near}) != 1 or not _leaves(point, toward, near[0][0]):
+            return None
+        ends.append(near[0])
+    one, two = ends[0][0], ends[1][0]
+    apart = max(two[0] - one[2], one[0] - two[2], two[1] - one[3], one[1] - two[3])
+    # nor through any other shape of a box's size, unless that shape is a frame or background round an end box
+    if apart <= HEAD or any(_crosses(items, s) and not any(all(abs(a - b) <= 2 for a, b in zip(s, end)) or _holds(s, end)
+                                                           for end in (one, two)) for s in shapes):
+        return None
+    return ends
 
 
 def arrows(page):
-    """[(from label, to label, box)] for drawn connectors with an arrowhead that join two boxes holding words.
+    """[(line of text, box)] for drawn connectors that join two boxes holding words: "A -> B" for an arrow,
+    "A <-> B" for one with two heads and "A -- B" for a line with none.
 
-    Strict on purpose, because a wrong arrow is worse than none: each box is outlined and holds only its label,
-    the head is a point at the very end of the line, and both ends stop at the edge of a box. Lines of charts
-    (curves, axes, legend strokes) do not meet all of this."""
+    Strict on purpose, because a wrong arrow is worse than none: each box holds only its label (or is a titled frame
+    round such boxes), an arrowhead is a point at the very end of the line, and both ends stop at the edge of a box.
+    Lines of charts (curves, axes, legend strokes) do not meet all of this."""
     drawings = page.get_drawings()
     words = page.get_text('words')
-    boxes = _boxes(drawings, words, .15 * page.rect.width * page.rect.height)
-    if len(boxes) < 2:
+    boxes, frames = _boxes(drawings, words, .15 * page.rect.width * page.rect.height)
+    if len(boxes) + len(frames) < 2:
         return []
-    heads = [d['rect'] for d in drawings if _head(d)]
+    head_drawings = [d for d in drawings if _head(d)]
+    heads = [d['rect'] for d in head_drawings]
     ovals = {tuple(d['rect']) for d in drawings if len(d['items']) >= 4 and all(i[0] == 'c' for i in d['items'])}
+    shapes = [tuple(d['rect']) for d in drawings if _shows(d) and d['rect'].width >= 20 and d['rect'].height >= 10
+              and (d['items'][0][0] == 're' or len(d['items']) > 2 and _closed(d['items']))]
     found, seen = [], set()
     for drawing in drawings:
-        rect, path = drawing['rect'], _connector(drawing)
-        if path is None or max(rect.width, rect.height) <= HEAD:
+        rect, items = drawing['rect'], _connector(drawing)
+        if items is None or max(rect.width, rect.height) <= HEAD:
             continue
-        if _head(drawing):
+        if drawing in head_drawings:
             continue
-        start, end = path
+        start, end = (items[0][1].x, items[0][1].y), (items[-1][-1].x, items[-1][-1].y)
         tips = [any(_near(p, h, TOUCH) for h in heads) for p in (start, end)]
         if not any(tips):
-            continue
-        ends = []
-        for point, tip in zip((start, end), tips):
-            near = [b for b in boxes if _near(point, b[0], REACH + (HEAD if tip else 0))
-                    and (not _holds(b[0], (*point, *point)) or b[0] in ovals and _on_oval(point, b[0]))]
-            ends.append(min(near, key=lambda b: (b[0][2] - b[0][0]) * (b[0][3] - b[0][1])) if near else None)
-        if None in ends or ends[0] == ends[1]:
-            continue
-        # a connector that stops on the edge of a frame joins the frames, not a small box just inside one of them
-        if any(_holds(tuple(other['rect']), end[0]) and _near(point, tuple(other['rect']), TOUCH)
-               and not _holds(tuple(other['rect']), (*point, *point))
-               for point, end in zip((start, end), ends) for other in drawings):
-            continue
-        if tips[0] and not tips[1]:
-            ends.reverse()
-        sign = '<->' if all(tips) else '->'
-        key = (ends[0][1], sign, ends[1][1])
-        if key not in seen:
+            # a marker or sign at either end, or a head part way along, is not a plain link
+            if any(d is not drawing and max(d['rect'].width, d['rect'].height) <= HEAD
+                   and (_near(start, d['rect'], TOUCH) or _near(end, d['rect'], TOUCH)) for d in drawings) \
+                    or any(_crosses(items, tuple(h)) for h in heads):
+                continue
+            ends = _link(items, boxes, ovals, shapes)
+            if ends is None:
+                continue
+            sign = '--'
+        else:
+            if len(items) > 1 and items[0][0] == 'c' and all(tips):
+                continue
+            ends = []
+            for point, tip in zip((start, end), tips):
+                reach = REACH + (HEAD if tip else 0)
+                edge = [f for f in frames if _near(point, f[0], reach) and not _holds(f[0], (*point, *point))]
+                near = [b for b in boxes if _near(point, b[0], reach)
+                        and (not _holds(b[0], (*point, *point)) or b[0] in ovals and _on_oval(point, b[0]))
+                        and not any(_holds(f[0], b[0]) and _near(point, f[0], TOUCH) for f in edge)]
+                near = near or edge
+                ends.append(min(near, key=lambda b: (b[0][2] - b[0][0]) * (b[0][3] - b[0][1])) if near else None)
+            if None in ends or ends[0] == ends[1]:
+                continue
+            # a connector that stops on the edge of a frame joins the frames, not a small box just inside one of them
+            if any(_holds(tuple(other['rect']), end[0]) and _near(point, tuple(other['rect']), TOUCH)
+                   and not _holds(tuple(other['rect']), (*point, *point)) and not _band(other, end[0])
+                   for point, end in zip((start, end), ends) for other in drawings):
+                continue
+            if tips[0] and not tips[1]:
+                ends.reverse()
+            sign = '<->' if all(tips) else '->'
+        names = []
+        for mine, theirs in (ends, ends[::-1]):
+            # say which frame a box is in when the arrow leads to a frame, or other boxes carry the same words
+            home = [f for f in frames if _holds(f[0], mine[0])]
+            needed = theirs in frames or sum(b[1] == mine[1] for b in boxes) > 1
+            names.append(f'{mine[1]} (in {home[0][1]})' if home and needed else mine[1])
+        key = (names[0], sign, names[1])
+        if key not in seen and not (sign != '->' and key[::-1] in seen):
             seen.add(key)
             hull = [ends[0][0], ends[1][0], tuple(rect)]
-            found.append((ends[0][1], sign, ends[1][1],
+            found.append((' '.join(key),
                           (min(b[0] for b in hull), min(b[1] for b in hull), max(b[2] for b in hull), max(b[3] for b in hull))))
-    return [(f'{a} {sign} {b}', box) for a, sign, b, box in found]
+    return found
