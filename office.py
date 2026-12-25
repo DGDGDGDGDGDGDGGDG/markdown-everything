@@ -701,9 +701,13 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description='Write structured pages and a review PDF from Word or PowerPoint.')
     parser.add_argument('source', type=Path)
     parser.add_argument('output', type=Path)
+    import ocr_guard
+    ocr_guard.add_gpu_option(parser)
     vlm.add_options(parser)
     args = parser.parse_args(argv)
     vlm.check_options(parser, args)
+    if args.gpu:
+        ocr_guard.use_gpu()
     if args.source.suffix.casefold() not in ('.docx', '.pptx'):
         parser.error('source must be a .docx or .pptx file')
     source, output = args.source.resolve(), args.output.resolve()

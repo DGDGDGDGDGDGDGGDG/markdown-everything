@@ -1764,9 +1764,12 @@ def main(argv=None):
     pdfengine.add_password_option(parser)
     add_picture_options(parser)
     parallel.add_jobs_option(parser)
+    ocr_guard.add_gpu_option(parser)
     vlm.add_options(parser)
     args = parser.parse_args(argv)
     vlm.check_options(parser, args)
+    if args.gpu:
+        ocr_guard.use_gpu()
     password = pdfengine.password_from_env(parser, args.password_env)
     try:
         pdfengine.with_password_prompt(
