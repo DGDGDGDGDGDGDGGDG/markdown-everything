@@ -130,18 +130,23 @@ def _take(requests, asked, stop):
             return
 
 
-def _serve(jobs, requests, replies):
+def _serve(jobs, requests, replies, workers=dict):
     reader = _Reader()
     asked, stop = queue.Queue(), threading.Event()
     threading.Thread(target=_take, args=(requests, asked, stop), daemon=True).start()
     try:
         while not all(job.done() for job in jobs):
+            # The pool can miss the death of the worker it started last, and then its job never ends.
+            if any(worker.exitcode is not None for worker in list(workers().values())):
+                raise BrokenProcessPool('a worker ended early')
             try:
                 request = asked.get(timeout=.05)
             except queue.Empty:
                 continue
-            if isinstance(request, Exception):
+            if isinstance(request, (MemoryError, OSError)):
                 raise request
+            if isinstance(request, Exception):  # such as part of a picture, from a worker killed while sending it
+                raise BrokenProcessPool(f'a request from a worker could not be read: {request}') from request
             part, which, method, arguments = request
             replies[part].put(reader.answer(which, method, arguments))
     finally:
@@ -171,7 +176,7 @@ def convert(source, output, options, pages, workers, found):
                     for first in range(workers)]
             if queues:
                 try:
-                    _serve(jobs, *queues)
+                    _serve(jobs, *queues, workers=lambda: pool._processes or {})
                 except BaseException:  # the workers would wait for answers for ever
                     for process in list((pool._processes or {}).values()):
                         process.terminate()
