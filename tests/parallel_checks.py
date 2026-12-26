@@ -2,12 +2,17 @@
 import contextlib
 import io
 import json
+import multiprocessing
+import os
 import queue
 import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
+from concurrent.futures import process as futures_process
+from concurrent.futures.process import BrokenProcessPool
 from pathlib import Path
 from unittest import mock
 
@@ -92,6 +97,64 @@ class SharedReaderChecks(unittest.TestCase):
         self.assertEqual(len(self.built), 1)
 
 
+def ask_without_end(source, output, options, part, number=None):
+    """Stands in for parallel._work in a worker: a job that asks for OCR until its process is stopped."""
+    parallel._connect(number)
+    engine = ocr_guard.load_engine()
+    while True:
+        engine.line(os.getpid())
+        time.sleep(.05)
+
+
+class LostWorkerChecks(unittest.TestCase):
+    """The pool can start its last worker after it has listed the workers to watch, and then never sees it die."""
+    def test_a_death_the_pool_does_not_see_ends_the_run(self):
+        hidden, killed, asking, results = [], [], set(), []
+        manager = futures_process._ExecutorManagerThread
+        watch = manager.wait_result_broken_or_wakeup
+
+        def watch_all_but_the_last(thread):
+            every = thread.processes
+            if len(every) == 3 and not hidden:
+                hidden.append(list(every)[-1])
+            thread.processes = {pid: worker for pid, worker in list(every.items()) if pid not in hidden}
+            try:
+                return watch(thread)
+            finally:
+                thread.processes = every
+
+        class Killer:
+            flipped = None
+
+            def line(self, pid):
+                asking.add(pid)
+                if len(asking) == 3 and not killed:
+                    # The last one started has the highest number in its name.
+                    killed.append(max(multiprocessing.active_children(), key=lambda w: int(w.name.rsplit('-', 1)[1])))
+                    killed[0].kill()
+                return 'x', 1.0
+
+        errors = io.StringIO()
+        with mock.patch.object(manager, 'wait_result_broken_or_wakeup', watch_all_but_the_last), \
+                mock.patch.object(parallel, '_work', ask_without_end), \
+                mock.patch.object(ocr_guard, 'installed', return_value=True), \
+                mock.patch.object(ocr_guard, 'gpu_params', return_value={'stand-in': True}), \
+                mock.patch.object(ocr_guard, 'load_engine', Killer), \
+                contextlib.redirect_stderr(errors):
+            run = threading.Thread(target=lambda: results.append(parallel.convert('a', 'b', {}, 9, 3, None)),
+                                   daemon=True)
+            run.start()
+            run.join(60)
+            stuck = run.is_alive()
+            if stuck:  # end the workers so that a failure does not hang the checks
+                for worker in multiprocessing.active_children():
+                    worker.kill()
+                run.join(30)
+        self.assertFalse(stuck)
+        self.assertEqual(results, [[]])
+        self.assertIn('a worker ended early', errors.getvalue())
+
+
 class HalfSentRequestChecks(unittest.TestCase):
     """A worker killed halfway through sending a picture leaves a request that never finishes arriving."""
     def test_serving_ends_with_the_jobs(self):
@@ -126,6 +189,18 @@ class HalfSentRequestChecks(unittest.TestCase):
 
         with self.assertRaises(OSError):
             parallel._serve([Job()], Broken(), [])
+
+    def test_part_of_a_picture_counts_as_a_lost_worker(self):
+        class CutOff:
+            def get(self, timeout=None):
+                raise EOFError('half a picture')
+
+        class Job:
+            def done(self):
+                return False
+
+        with self.assertRaisesRegex(BrokenProcessPool, 'half a picture'):
+            parallel._serve([Job()], CutOff(), [])
 
 
 class ParallelChecks(unittest.TestCase):
