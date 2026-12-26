@@ -254,8 +254,40 @@ def formula_cell(folder):
     pdf.close()
 
 
+def small_print_cell(folder):
+    """A cell where subscripts outnumber the letters: s_p times the root of a sum of two small fractions."""
+    path = str(Path(folder) / 'small.pdf')
+    document = pymupdf.open()
+    page = document.new_page(width=600, height=400)
+    page.insert_font(fontname='rootf', fontbuffer=pymupdf.Font('cjk').buffer)
+
+    def put(x, y, text, size=11, font='tiro'):
+        page.insert_text((x, y), text, fontsize=size, fontname=font)
+        return x + pymupdf.Font('cjk' if font == 'rootf' else font).text_length(text, fontsize=size)
+
+    x = put(60, 120, 's')
+    x = put(x, 121.5, 'p', 8)
+    x = start = put(x + 1, 115.8, '\u221a', 11, 'rootf')  # TeX hangs its tall sign from the root's line
+    for number in ('1', '2'):
+        put(x + 3, 115, '1', 8)
+        put(x + 1.5, 123, 'n', 8)
+        put(x + 5.8, 124.5, number, 6)
+        page.draw_line((x + 1, 117), (x + 9.5, 117), width=.4)
+        x += 10
+        if number == '1':
+            x = put(x + 1, 120, '+') + 1
+    page.draw_line((start, 103.9), (x, 103.9), width=.4)  # a small numerator stands well below the root's line
+    document.save(path)
+    document.close()
+    pdf = pdfengine.open(path)
+    found = equation_layout.cell_formulas(pdf[0], [(50, 100, 200, 135)])
+    assert found == {0: 's_p\u221a(1/n_1+1/n_2)'}, found
+    pdf.close()
+
+
 def main():
     with tempfile.TemporaryDirectory() as folder:
+        small_print_cell(folder)
         bars(folder)
         trees(folder)
         slide_code(folder)

@@ -112,8 +112,10 @@ def _gutters(boxes):
 # what a line of pseudocode shows, which has few of the signs of a programming language
 PSEUDO = re.compile(r'^(?:for\b.+\b(?:to|do)\b|for each\b|while\b.+\bdo$|if\b.+\bthen$|else\b|end( ?(if|for|while|function|procedure))?$'
                     r'|repeat$|until\b|(procedure|function|algorithm) \w+ ?\()|\u2190|:=|<-', re.I)
-# the semicolons between the authors of a reference
-AUTHORS = re.compile(r'\.;|;(?= ?[A-Z][\w\'-]+,)')
+# the semicolons between the authors of a reference ("Smith, J.; Lee, K.", "J. Smith; A. Jones", "Smith J; Jones A.")
+# and between its year and volume
+AUTHORS = re.compile(r'\.;|;(?= ?[A-Z][\w\'-]+,)|;(?= ?(?:[A-Z]\. ?)+[A-Z][\w\'-]+)|;(?= ?[A-Z][\w\'-]+ [A-Z]{1,3}\b[.,;])'
+                     r'|(?<=(?:19|20)\d\d);(?=\d)')
 
 
 def _coded(pane):

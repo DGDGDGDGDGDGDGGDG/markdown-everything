@@ -2,9 +2,11 @@
 import contextlib
 import io
 import json
+import queue
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -88,6 +90,42 @@ class SharedReaderChecks(unittest.TestCase):
             with self.assertRaisesRegex(OSError, 'no model'):
                 parallel.RemoteEngine(self.ask, 'medium')
         self.assertEqual(len(self.built), 1)
+
+
+class HalfSentRequestChecks(unittest.TestCase):
+    """A worker killed halfway through sending a picture leaves a request that never finishes arriving."""
+    def test_serving_ends_with_the_jobs(self):
+        release = threading.Event()
+        self.addCleanup(release.set)
+
+        class Stuck:
+            def get(self, timeout=None):
+                release.wait()
+                raise queue.Empty
+
+        class Job:
+            calls = 0
+
+            def done(self):
+                self.calls += 1
+                return self.calls > 3
+
+        serving = threading.Thread(target=parallel._serve, args=([Job()], Stuck(), []), daemon=True)
+        serving.start()
+        serving.join(10)
+        self.assertFalse(serving.is_alive())
+
+    def test_a_request_that_cannot_be_read_is_raised(self):
+        class Broken:
+            def get(self, timeout=None):
+                raise OSError('cut off')
+
+        class Job:
+            def done(self):
+                return False
+
+        with self.assertRaises(OSError):
+            parallel._serve([Job()], Broken(), [])
 
 
 class ParallelChecks(unittest.TestCase):

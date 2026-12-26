@@ -82,6 +82,10 @@ def main():
                           for lines_ in (steps, authors))
     assert code_listing.numbered(pseudo) == steps + [''] + steps, code_listing.numbered(pseudo)
     assert code_listing.numbered(references) == [], code_listing.numbered(references)
+for reference in ('J. Smith; A. Jones (2019)', 'Smith J; Jones A. Heart 2019;12:3-9', 'A.B. Lee; C. Wu, 2020'):
+    side_by_side = [b for n in range(1, 7) for at in (10, 500)
+                    for b in (box(at, n * 34, str(n)), box(at + 40, n * 34, reference))]
+    assert code_listing.numbered(side_by_side) == [], (reference, code_listing.numbered(side_by_side))
     # a doubtful line is read again without turning it over, and the surer reading is kept
     doubtful = [box(0, 0, 'eeo re {e}', .55), box(0, 30, 'x = 1;', .99)]
     reader = type('E', (), {'upright': lambda self, part: ('return {e}', .98)})()

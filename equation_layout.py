@@ -398,6 +398,10 @@ def read(chars, bars, size, depth=0):
         base = median(c.base for c in inner)
         # a root over a fraction stands on the line of the fraction's bar, not on the line of its top
         over = [b for b in nested if b[1] - b[0] >= .8 * (max(c.x1 for c in inner) - min(c.x0 for c in inner))]
+        if not over:  # a sum of fractions under one root (not of bars over letters, which have nothing above them)
+            split = [b for b in nested if stack(inner, b, True, size, nested) and stack(inner, b, False, size, nested)]
+            if len(split) > 1 and max(b[2] for b in split) - min(b[2] for b in split) <= .1 * size:
+                over = split
         if over:
             base = over[0][2] + .25 * size
         pool.append(Ch(sign.x0 - (6 if index else 0), bar[1], bar[2] - 1, max(c.bottom for c in inner), base, size,
@@ -1138,21 +1142,26 @@ def cell_formulas(page, boxes):
         if not inside:
             continue
         chars = page_chars(page) if chars is None else chars
-        cell = Chars(copy.copy(c) for c in chars if x0 < c.mid < x1 and y0 < (c.top + c.bottom) / 2 < y1)
-        if not cell:
+        held = [c for c in chars if x0 < c.mid < x1 and y0 < (c.top + c.bottom) / 2 < y1]
+        if not held:
             continue
-        cell.dropped, cell.pieces = [], chars.pieces
-        written = sum(c.text.count('/') for c in cell)
-        size = median(c.size for c in cell)
-        settle(cell, size, inside)
-        pool = read(cell, inside, size)
-        mains = [c.base for c in pool if c.piece or c.size >= .85 * size]
-        if not mains or max(mains) - min(mains) > .8 * size:  # more than one line: the reading did not come together
-            continue
-        text = group(pool, size)[1]
-        # a slash already written ("c/o") under an underline is no fraction
-        if ('√' in text or text.count('/') > written) and balanced(text) and not re.search(r'[A-Za-z]{4,}', text):
-            found[index] = text
+        written = sum(c.text.count('/') for c in held)
+        # the line's size is that of its largest letter: where scripts and small fractions outnumber the letters, the
+        # usual size is theirs. That is the second try, for a cell with one outsize letter.
+        letters = [c.size for c in held if c.text.isalpha()]
+        for size in dict.fromkeys(([max(letters)] if letters else []) + [median(c.size for c in held)]):
+            cell = Chars(copy.copy(c) for c in held)
+            cell.dropped, cell.pieces = [], chars.pieces
+            settle(cell, size, inside)
+            pool = read(cell, inside, size)
+            mains = [c.base for c in pool if c.piece or c.size >= .85 * size]
+            if not mains or max(mains) - min(mains) > .8 * size:  # more than one line: the reading did not come together
+                continue
+            text = group(pool, size)[1]
+            # a slash already written ("c/o") under an underline is no fraction
+            if ('√' in text or text.count('/') > written) and balanced(text) and not re.search(r'[A-Za-z]{4,}', text):
+                found[index] = text
+                break
     return found
 
 
