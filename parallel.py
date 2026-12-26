@@ -12,6 +12,7 @@ import os
 import pickle
 import queue
 import sys
+import threading
 from concurrent.futures import ProcessPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
 
@@ -116,14 +117,37 @@ class _Reader:
         return reply
 
 
-def _serve(jobs, requests, replies):
-    reader = _Reader()
-    while not all(job.done() for job in jobs):
+def _take(requests, asked, stop):
+    """Move what the workers ask to a queue of this process. A worker killed halfway through sending leaves a get
+    that never returns, so it runs on a thread of its own, which can be left behind."""
+    while not stop.is_set():
         try:
-            part, which, method, arguments = requests.get(timeout=.05)
+            asked.put(requests.get(timeout=.05))
         except queue.Empty:
             continue
-        replies[part].put(reader.answer(which, method, arguments))
+        except Exception as exc:  # noqa: BLE001 - raised again by the thread that answers
+            asked.put(exc)
+            return
+
+
+def _serve(jobs, requests, replies):
+    reader = _Reader()
+    asked, stop = queue.Queue(), threading.Event()
+    threading.Thread(target=_take, args=(requests, asked, stop), daemon=True).start()
+    try:
+        while not all(job.done() for job in jobs):
+            try:
+                request = asked.get(timeout=.05)
+            except queue.Empty:
+                continue
+            if isinstance(request, Exception):
+                raise request
+            part, which, method, arguments = request
+            replies[part].put(reader.answer(which, method, arguments))
+    finally:
+        stop.set()
+        for reply in replies:  # an answer nobody will read must not hold up the end of the run
+            reply.cancel_join_thread()
 
 
 def _work(source, output, options, part, number=None):

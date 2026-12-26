@@ -162,7 +162,8 @@ def _at_corner(point, rect):
 
 def _divides(items, ends, boxes, words):
     """Whether a level or upright line is a rule between columns (or rows) of text, not a link: an end box holds words
-    set well apart on both sides of it, or text outside every box stands on both sides of it, line after line."""
+    set well apart on both sides of it, both end boxes hold words more than a word space apart on both sides of an
+    upright one, or text outside every box stands on both sides of it, line after line."""
     a, b = items[0][1], items[0][2]
     if len(items) > 1 or min(abs(a.x - b.x), abs(a.y - b.y)) > 1:
         return False
@@ -177,22 +178,28 @@ def _divides(items, ends, boxes, words):
     def level(one, two):
         return abs((one[along] + one[along + 2]) - (two[along] + two[along + 2])) <= one[along + 2] - one[along]
 
-    def parted(one, before, after, over):
+    def parted(one, before, after, over, room):
         """Whether the line runs through clear room in this row of the box, not between or through a label's words."""
         if any(level(one, w) for w in over):
             return False
         right = min((w for w in after if level(one, w)), key=lambda w: w[across])
         left = max((w for w in before if level(w, right)), key=lambda w: w[across + 2], default=one)
         # words of a label stand a space apart, and its lines closer still
-        return right[across] - left[across + 2] >= (.5 if across == 0 else .25) * (left[3] - left[1])
+        return right[across] - left[across + 2] >= room * (left[3] - left[1])
 
-    for box, _ in ends:
+    def split(box, apart, room):
+        """Whether some row of a box has words on both sides of the line, `apart` line heights from each other."""
         inside = _words_in(words, box)
         before, after = sides(inside)
         over = [w for w in inside if w not in before and w not in after]
-        if any(level(one, two) and two[across] - one[across + 2] >= one[3] - one[1] and parted(one, before, after, over)
-               for one in before for two in after):
-            return True
+        return any(level(one, two) and two[across] - one[across + 2] >= apart * (one[3] - one[1])
+                   and parted(one, before, after, over, room) for one in before for two in after)
+
+    if any(split(box, 1, .5 if across == 0 else .25) for box, _ in ends):
+        return True
+    # the columns of a tightly set table: its heading and its total are both cut wider than a word space
+    if across == 0 and all(split(box, 0, .35) for box, _ in ends):
+        return True
     start = min(box[across] for box, _ in ends)
     stop = max(box[across + 2] for box, _ in ends)
     loose = [w for w in words if low < (w[along] + w[along + 2]) / 2 < high

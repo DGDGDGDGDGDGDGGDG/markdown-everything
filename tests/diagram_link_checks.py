@@ -95,6 +95,26 @@ for rows in ((140, 160, 180), ()):
     line(page, (180, 122), (180, 200))
     assert found(page) == [], found(page)
 
+# the same rule where the columns of the two shaded rows stand hardly further apart than words do
+for head, size, gap in ((('Item', 'Notes'), 8, 4), (('Net income', 'Q1 2023'), 10, 6), (('Item', '2023'), 12, 6)):
+    page = pymupdf.open().new_page()
+    at = 70 + max(pymupdf.get_text_length(s, fontsize=size) for s in (head[0], 'Total')) + gap
+    for y, cells in ((100, head), (200, ('Total', '410'))):
+        box(page, (60, y, 300, y + 20), '', None, (.8, .8, .8))
+        for x, text in zip((70, at), cells):
+            page.insert_text((x, y + 14), text, fontsize=size)
+    line(page, (at - gap / 2, 120), (at - gap / 2, 200))
+    assert found(page) == [], (head, size, gap, found(page))
+
+# a link that leaves two boxes through the space between their words is still a link
+page = pymupdf.open().new_page()
+for y in (100, 200):
+    box(page, (60, y, 300, y + 40), '')
+    page.insert_text((150, y + 24), 'Web server', fontsize=10)
+middle = 150 + pymupdf.get_text_length('Web ', fontsize=10) - 1.4
+line(page, (middle, 140), (middle, 200))
+assert found(page) == ['Web server -- Web server'], found(page)
+
 # a divider between two filled headings, with text in a column on each side
 page = pymupdf.open().new_page()
 box(page, (60, 100, 460, 120), 'Background', None, (.9, .9, .9))
