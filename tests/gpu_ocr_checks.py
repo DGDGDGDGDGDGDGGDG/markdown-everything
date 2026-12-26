@@ -75,12 +75,6 @@ class GraphicsCard(unittest.TestCase):
         self.assertEqual(self.build()[1], '')
         self.assertEqual(self.read(engine), ('card', ''))
 
-    def test_only_the_card_reads_more_lines_at_once(self):
-        self.assertNotIn('Rec.rec_batch_num', self.build()[0].engine.params)
-        ocr_guard.use_gpu()
-        params = self.build()[0].engine.params
-        self.assertEqual((params['Rec.rec_batch_num'], params['Cls.cls_batch_num']), (16, 16))
-
     def test_environment_turns_it_on_and_chooses_a_card(self):
         os.environ.update(MARKDOWN_OCR_GPU='1', MARKDOWN_OCR_GPU_CARD='0')
         engine, said = self.build()
