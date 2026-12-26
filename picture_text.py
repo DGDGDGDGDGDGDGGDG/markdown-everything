@@ -177,9 +177,21 @@ def _divides(items, ends, boxes, words):
     def level(one, two):
         return abs((one[along] + one[along + 2]) - (two[along] + two[along + 2])) <= one[along + 2] - one[along]
 
+    def parted(one, before, after, over):
+        """Whether the line runs through clear room in this row of the box, not between or through a label's words."""
+        if any(level(one, w) for w in over):
+            return False
+        right = min((w for w in after if level(one, w)), key=lambda w: w[across])
+        left = max((w for w in before if level(w, right)), key=lambda w: w[across + 2], default=one)
+        # words of a label stand a space apart, and its lines closer still
+        return right[across] - left[across + 2] >= (.5 if across == 0 else .25) * (left[3] - left[1])
+
     for box, _ in ends:
-        before, after = sides(_words_in(words, box))
-        if any(level(one, two) and two[across] - one[across + 2] >= one[3] - one[1] for one in before for two in after):
+        inside = _words_in(words, box)
+        before, after = sides(inside)
+        over = [w for w in inside if w not in before and w not in after]
+        if any(level(one, two) and two[across] - one[across + 2] >= one[3] - one[1] and parted(one, before, after, over)
+               for one in before for two in after):
             return True
     start = min(box[across] for box, _ in ends)
     stop = max(box[across + 2] for box, _ in ends)

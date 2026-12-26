@@ -122,4 +122,19 @@ line(page, (180, 122), (360, 122))
 for x, y, text in ((184, 118, '*'), (184, 134, 'orders'), (345, 118, '1'), (310, 134, 'buyer')):
     page.insert_text((x, y), text, fontsize=9)
 assert found(page) == ['Order -- Customer'], found(page)
+# a label whose words stand on both sides of the line is no divider
+page = pymupdf.open().new_page()
+box(page, (80, 100, 240, 140), '')
+box(page, (80, 200, 240, 240), 'Database')
+for x, word in ((98, 'Chief'), (138, 'Executive'), (192, 'Officer')):
+    page.insert_text((x, 124), word, fontsize=10)
+line(page, (162, 140), (162, 200))
+assert found(page) == ['Chief Executive Officer -- Database'], found(page)
+page = pymupdf.open().new_page()
+box(page, (60, 100, 160, 170), '')
+box(page, (260, 100, 360, 170), 'Store')
+for y, word in ((117, 'Order'), (129, 'Entry'), (141, 'Web'), (153, 'Service')):
+    page.insert_text((90, y), word, fontsize=10)
+line(page, (160, 135), (260, 135))
+assert found(page) == ['Order Entry Web Service -- Store'], found(page)
 print('diagram link checks passed')

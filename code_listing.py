@@ -62,7 +62,7 @@ def _columns(rows, width, height):
     if not any(sum(any(abs(x - at) <= height for x in found) for found in starts) >= need
                for at in (x for found in starts for x in found)):
         return False
-    if sum(any(CODE_ONLY.search(b[4]) for b in row) for row in rows) >= .4 * len(rows):
+    if sum(any(CODE_ONLY.search(AUTHORS.sub('', b[4])) for b in row) for row in rows) >= .4 * len(rows):
         return False
     return sum(bool(OPCODE.match(min(row)[4])) for row in rows) < .6 * len(rows)  # assembly is set in columns too
 
@@ -109,10 +109,18 @@ def _gutters(boxes):
     return sorted(found, key=lambda column: column[0][0])
 
 
+# what a line of pseudocode shows, which has few of the signs of a programming language
+PSEUDO = re.compile(r'^(?:for\b.+\b(?:to|do)\b|for each\b|while\b.+\bdo$|if\b.+\bthen$|else\b|end( ?(if|for|while|function|procedure))?$'
+                    r'|repeat$|until\b|(procedure|function|algorithm) \w+ ?\()|\u2190|:=|<-', re.I)
+# the semicolons between the authors of a reference
+AUTHORS = re.compile(r'\.;|;(?= ?[A-Z][\w\'-]+,)')
+
+
 def _coded(pane):
     """Whether numbered lines set beside others show what code does; a ranking or a list of references does not."""
     rows = [sorted(row) for _, row in _rows([b for b in _boxed(pane) if not re.fullmatch(r'\d{1,4}', b[4])])]
-    return sum(any(CODE_ONLY.search(b[4]) or CALL.search(b[4]) for b in row) or bool(OPCODE.match(row[0][4]))
+    return sum(any(CODE_ONLY.search(AUTHORS.sub('', b[4])) or CALL.search(b[4]) for b in row)
+               or bool(OPCODE.match(row[0][4]) or PSEUDO.search(' '.join(b[4] for b in row)))
                for row in rows) >= .3 * len(rows)
 
 
