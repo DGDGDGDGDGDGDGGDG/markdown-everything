@@ -87,6 +87,21 @@ def choose_card():
     return number, name
 
 
+def plain_card_settings():
+    """RapidOCR hands its own settings object for the card to onnxruntime, which takes only a plain dict and
+    otherwise reads on the processor. Make the library hand over a dict."""
+    try:
+        from rapidocr.inference_engine.onnxruntime.provider_config import ProviderConfig
+    except ImportError:
+        return
+    original = ProviderConfig.dml_ep_cfg
+    if not getattr(original, 'plain', False):
+        def settings(self):
+            return dict(original(self))
+        settings.plain = True
+        ProviderConfig.dml_ep_cfg = settings
+
+
 def gpu_params():
     """RapidOCR settings that run it on a graphics card through DirectML; {} to stay on the processor.
     The card is chosen once, and what was chosen (or why none) is said once."""
@@ -105,6 +120,7 @@ def gpu_params():
         except (ImportError, ValueError) as exc:
             print(f'Graphics card OCR is not available: {exc}. Using the processor.', file=sys.stderr)
         else:
+            plain_card_settings()
             _gpu['params'] = {'EngineConfig.onnxruntime.use_dml': True,
                               'EngineConfig.onnxruntime.dml_ep_cfg': {'device_id': number}}
             print(f'Graphics card OCR: using {name}.', file=sys.stderr)

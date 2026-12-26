@@ -109,5 +109,16 @@ class GraphicsCard(unittest.TestCase):
         self.assertIn('failed', self.read(engine)[1])
 
 
+class LibrarySettings(unittest.TestCase):
+    @unittest.skipUnless(ocr_guard.installed(), 'needs the OCR library')
+    def test_card_settings_reach_onnxruntime_as_a_plain_dict(self):
+        from omegaconf import OmegaConf
+        from rapidocr.inference_engine.onnxruntime.provider_config import ProviderConfig
+        ocr_guard.plain_card_settings()
+        config = types.SimpleNamespace(cfg=OmegaConf.create({'dml_ep_cfg': {'device_id': 1}}))
+        settings = ProviderConfig.dml_ep_cfg(config)
+        self.assertEqual((type(settings), settings), (dict, {'device_id': 1}))
+
+
 if __name__ == '__main__':
     unittest.main()
