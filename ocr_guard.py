@@ -18,6 +18,17 @@ def installed():
 
 
 _gpu = {'asked': False, 'params': None}
+_remote = None  # in a worker process: builds a stand-in for the first process's engine
+
+
+def use_remote(connect):
+    """Have load_engine and medium_engine return `connect('small')` or `connect('medium')` (see parallel)."""
+    global _remote
+    _remote = connect
+
+
+def remote():
+    return _remote is not None
 
 
 def add_gpu_option(parser):
@@ -156,6 +167,8 @@ def load_engine():
     Calling it returns `(lines, None)` with lines as `[box, text, score]` (None when nothing was read),
     and `flipped` is the share of lines the angle classifier turned upside-up in the last call.
     """
+    if _remote:
+        return _remote('small')
     try:
         from rapidocr import RapidOCR
     except ImportError:
@@ -195,6 +208,8 @@ def medium_ready():
 
 def medium_engine():
     """The OCR engine with the medium models, built once and kept (about 1.3 GB at its peak on a large page)."""
+    if _remote:
+        return _remote('medium')
     if _medium_failed:
         raise _medium_failed[0]  # do not retry the download on every scanned page
     if not _medium:

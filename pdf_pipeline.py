@@ -790,7 +790,7 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=(), password=
 
     def get_ocr():
         nonlocal ocr_engine, ocr_error
-        if _part and installed():
+        if _part and installed() and not ocr_guard.remote():
             raise parallel.NeedsParent()
         if ocr_engine is None and ocr_error is None:
             try:

@@ -16,7 +16,7 @@ markdown-converter pdf "lecture.pdf" "output" --ocr-pages 4   # also run local O
 ~~~
 
 - **--vlm-pages** works with review, convert, pdf and office. A requested page is always sent whole (never as a picture crop), with the note that you asked for it. Requested pages are remembered in vlm-review.json, so a later review without the option keeps their additions. Delete vlm-review.json to forget them. For Word, PowerPoint and spreadsheet folders from convert, pages are those of the LibreOffice PDF copy (slides for PowerPoint); the copy is made on demand if nothing was flagged.
-- **--jobs** sets how many processes convert the pages of a PDF at once (pdf and convert). By default a PDF of 8 pages or more uses up to 4, which needs more memory (about 2 GB for 100 pages against 1 GB); `--jobs 1` turns it off. The files written are the same. Pages that need OCR are read one at a time.
+- **--jobs** sets how many processes convert the pages of a PDF at once (pdf and convert). By default a PDF of 8 pages or more uses up to 4, which needs more memory (about 2 GB for 100 pages against 1 GB); `--jobs 1` turns it off. The files written are the same. Pages that need OCR are read one at a time; with `--gpu`, the other processes still do the rest of the work on those pages and only the reading is one at a time.
 - **--ocr-pages** works with pdf and convert (PDFs only) and needs a new extraction. OCR text the extraction lacks is appended and the page gains a review flag; a page with no new text stays unflagged.
 
 ## Page pictures
