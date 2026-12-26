@@ -26,7 +26,7 @@ CHECKS = (
     'side_heading_checks.py',
     'table_heading_shape_checks.py', 'parallel_checks.py', 'slide_fault_checks.py', 'slide_formula_checks.py', 'scaling_notation_checks.py',
     'office_display_checks.py', 'ruled_row_checks.py', 'shaded_table_checks.py', 'lost_space_checks.py',
-    'gpu_ocr_checks.py',
+    'gpu_ocr_checks.py', 'screen_flow_checks.py',
 )
 
 

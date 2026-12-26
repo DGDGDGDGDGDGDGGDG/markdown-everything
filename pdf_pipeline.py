@@ -31,7 +31,9 @@ import folder_trees
 import ocr_prepare
 import overlines
 import pdfengine
+import page_tidy
 import picture_text
+import screen_flows
 import positions
 import structure
 import vector_chart
@@ -556,7 +558,7 @@ def layout_checks(page):
             marks.append(f"colour #{s['color']:06x}")
         if s['flags'] & 16 and bold_share < .5:
             marks.append('bold')
-        if marks:
+        if marks and s['text'].strip().strip('{}•‣▪◦●○■□➢❖»·:–- \uf07d'):  # a coloured bullet or colon says nothing
             styled.append(f"{', '.join(marks)}: {s['text'].strip()}")
 
     return raised, white, styled
@@ -1540,10 +1542,19 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=(), password=
                 content = add_figure_text(page, n, output, content, tables, reasons, regions, get_ocr, ligatures,
                                           pictured_text)
                 try:
-                    links = picture_text.arrows(page)
+                    flows = screen_flows.arrows(page, screen_flows.reader(page, get_ocr))
+                    links = [] if flows else picture_text.arrows(page)
                 except Exception as exc:
-                    links = []
+                    flows, links = [], []
                     reasons.append(coded('diagram', f'Could not read the arrows of diagrams: {exc}'))
+                if flows:
+                    # a label between two screens is told by the arrow it sits on
+                    content = re.sub(r'(?m)^Between [^\n]*?: (.*)\n?',
+                                     lambda m: '' if any(f'"{m[1]}"' in line for line, _ in flows) else m[0], content)
+                    content += ('\n\n[Arrows between screens, each from what is marked on the first; verify against page]\n'
+                                + '\n'.join('- ' + l for l, _ in flows))
+                    pictured_text += [picture_text.entry('diagram', [line], box) for line, box in flows]
+                    reasons.append(coded('diagram', 'arrows between screen pictures read from the drawing; verify against the page'))
                 if links:
                     what = 'Arrows and links' if any(' -- ' in l for l, _ in links) else 'Arrows'
                     content += f'\n\n[{what} between boxes of a diagram; verify against the page, which may have others]\n' + '\n'.join('- ' + l for l, _ in links)
@@ -1598,6 +1609,11 @@ def extract_pdf(source, output, *, ignore_decoration=(), ocr_pages=(), password=
                     content = folder_trees.fence(content, page)
                 except Exception as exc:
                     reasons.append(coded('other', f'Could not check for folder trees: {exc}'))
+            if not (hidden_text or hiding_layers):
+                try:
+                    content = page_tidy.header_first(page_tidy.nest_bullets(content, page), page)
+                except Exception as exc:  # a tidy-up step never costs the page
+                    reasons.append(coded('other', f'Could not tidy bullets and headers: {exc}'))
             markdown.append(f'## Page {n}\n\n{content}')
             if tables and not table_found:
                 reasons.append(coded('table', 'table detected; verify structure and values'))

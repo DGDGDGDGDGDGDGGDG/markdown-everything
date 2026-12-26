@@ -558,10 +558,49 @@ class Page:
         # the other must not be lost with it: read the page again without the text already read.
         if any(mode in (3, 7) for _, mode, _ in result) and len(seen) < len(order):
             result += self._covered_text({order[a] for a in seen if a in order})
+        result = self._uncovered(result)
         # PDFium reorders text by position; go back to the order the page draws it in.
         result.sort(key=lambda item: item[2])
         self._textchars = result
         return result
+
+    def _uncovered(self, chars):
+        """The characters without those behind a pop-up: an opaque box with text of its own, drawn over a
+        see-through shade that dims the page. A box with no shade, such as a note that appears in a slide show, hides
+        words the reader is still meant to have, so they are kept."""
+        shades, boxes = [], []
+        for kind, obj, matrix, sequence in self._walk():
+            if kind != raw.FPDF_PAGEOBJ_PATH:
+                continue
+            drawing = self._drawing(obj, _compose(matrix, self._to_page), sequence)
+            if not drawing or drawing['fill'] is None:
+                continue
+            rect, kinds = drawing['rect'], [item[0] for item in drawing['items']]
+            if rect.width < 60 or rect.height < 40:
+                continue
+            if .2 <= drawing['fill_opacity'] <= .8 and max(drawing['fill']) < .5:
+                shades.append((sequence, rect))
+            elif drawing['fill_opacity'] == 1 and not raw.FPDFPageObj_HasTransparency(obj) and \
+                    (kinds == ['re'] or kinds.count('l') >= 4 and kinds.count('c') >= 4):  # a box, round corners or not
+                boxes.append((sequence, rect))
+
+        def within(box, outer):
+            return outer.x0 - 1 <= box.x0 and box.x1 <= outer.x1 + 1 and outer.y0 - 1 <= box.y0 and box.y1 <= outer.y1 + 1
+
+        popups = [(shade, after, box) for after, box in boxes for shade, dimmed in shades
+                  if shade < after and within(box, dimmed) and box.width * box.height < .8 * dimmed.width * dimmed.height]
+        if not popups:
+            return chars
+        places = [(char, mode, sequence, ((char.bbox[0] + char.bbox[2]) / 2, (char.bbox[1] + char.bbox[3]) / 2))
+                  for char, mode, sequence in chars]
+
+        def inside(point, rect):
+            return rect.x0 + 1 < point[0] < rect.x1 - 1 and rect.y0 + 1 < point[1] < rect.y1 - 1
+
+        popups = [(shade, after, box) for shade, after, box in popups
+                  if any(sequence > after and inside(point, box) for _, _, sequence, point in places)]
+        return [(char, mode, sequence) for char, mode, sequence, point in places
+                if mode in (3, 7) or not any(sequence < shade and inside(point, box) for shade, _, box in popups)]
 
     def _covered_text(self, seen):
         """The text objects (by drawing order) that PDFium left out, read from a second copy of the page."""
@@ -839,6 +878,20 @@ class Page:
                 if not rule_image(box):
                     result.append({'number': len(result), 'bbox': tuple(box)})
         return result
+
+    def picture_at(self, point):
+        """(pixels as they are stored, box on the page) of the smallest picture under a point, or None."""
+        found = []
+        for kind, obj, matrix, _ in self._walk():
+            if kind == raw.FPDF_PAGEOBJ_IMAGE:
+                box = self._to_page.rect(matrix.rect((0, 0, 1, 1)))
+                if box.x0 <= point[0] <= box.x1 and box.y0 <= point[1] <= box.y1:
+                    found.append((box.width * box.height, len(found), obj, box))
+        if not found:
+            return None
+        _, _, obj, box = min(found)
+        bitmap = raw.FPDFImageObj_GetBitmap(obj)
+        return (pdfium.PdfBitmap.from_raw(bitmap).to_pil().convert('RGB'), box) if bitmap else None
 
     def get_drawings(self):
         # Read once per page; each caller gets its own dictionaries and item lists (the points and boxes are shared).

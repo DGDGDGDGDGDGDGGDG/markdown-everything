@@ -138,8 +138,12 @@ def overlaid_accents(spans, words):
             # an accent sits over the middle of its letter; a sign that only leans on it was typed before it
             if abs((a[0] + a[2]) - (b[0] + b[2])) > .5 * (b[2] - b[0]):
                 leaning.add(mark + letter)
+    # TeX also sets a diaeresis beside its letter, with no overlap to see; inside a word it can only belong to the next
+    beside = {word: fixed for word in words for fixed in
+              [re.sub('(?<=[^\\W\\d_])\u00a8([aeiouAOU])', lambda m: unicodedata.normalize('NFC', m[1] + '\u0308'), word)]
+              if fixed != word}
     if not pairs:
-        return {}
+        return beside
     # an acute sign used as an apostrophe ("Lord\u00b4s") overlaps the next letter as an accent does
     apostrophe = lambda m: m[0][0] == '\u00b4' and m.start() and m.string[m.start() - 1].isalpha() and (re.match(
         r'(?:s|t|d|m|re|ve|ll)(?![^\W\d_])', m.string[m.start() + 1:])
@@ -148,7 +152,7 @@ def overlaid_accents(spans, words):
     join = lambda m: unicodedata.normalize('NFC', {'\u0131': 'i', '\u0237': 'j'}.get(m[0][1], m[0][1]) + OVERLAID[m[0][0]]) \
         if m[0] in pairs and not apostrophe(m) else m[0]
     pattern = re.compile('[' + re.escape(''.join(OVERLAID)) + r'][^\W\d_]')
-    return {word: fixed for word in words for fixed in [pattern.sub(join, word)] if fixed != word}
+    return {**beside, **{word: fixed for word in words for fixed in [pattern.sub(join, word)] if fixed != word}}
 
 
 def composed(text, fixes):
