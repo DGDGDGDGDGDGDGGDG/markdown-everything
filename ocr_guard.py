@@ -133,7 +133,9 @@ def gpu_params():
         else:
             plain_card_settings()
             _gpu['params'] = {'EngineConfig.onnxruntime.use_dml': True,
-                              'EngineConfig.onnxruntime.dml_ep_cfg': {'device_id': number}}
+                              'EngineConfig.onnxruntime.dml_ep_cfg': {'device_id': number},
+                              # A card reads 16 lines at once faster than the library's 6, and as well.
+                              'Rec.rec_batch_num': 16, 'Cls.cls_batch_num': 16}
             print(f'Graphics card OCR: using {name}.', file=sys.stderr)
     return _gpu['params']
 

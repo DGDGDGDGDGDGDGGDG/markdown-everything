@@ -84,7 +84,7 @@ python -m pip uninstall -y onnxruntime
 python -m pip install onnxruntime-directml
 ~~~
 
-Do this again after reinstalling the converter with `".[ocr]"`, which puts the processor build back (`pip check` will then report `onnxruntime` as missing, which is expected). The card with the most memory of its own is used; set `MARKDOWN_OCR_GPU_CARD` to a number (0, 1, ...) to choose another. The first line of OCR output names the card. If there is no usable card, or it fails while reading, the conversion continues on the processor and says so. Only OCR uses the card, so a whole conversion gains less than OCR alone, and on a few pages the difference hardly shows. The standalone program always uses the processor.
+Do this again after reinstalling the converter with `".[ocr]"`, which puts the processor build back (`pip check` will then report `onnxruntime` as missing, which is expected). The card with the most memory of its own is used; set `MARKDOWN_OCR_GPU_CARD` to a number (0, 1, ...) to choose another. The first line of OCR output names the card. If there is no usable card, or it fails while reading, the conversion continues on the processor and says so. On the card OCR reads 16 lines at once instead of 6. Only OCR uses the card, so a whole conversion gains less than OCR alone, and on a few pages the difference hardly shows. The standalone program always uses the processor.
 
 ```sh
 markdown-converter convert --gpu "lecture.pdf"
