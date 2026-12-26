@@ -100,5 +100,5 @@ moved = page_tidy.header_first('Question 5\nAB1234\nTwo samples are drawn.', eng
 assert moved == 'AB1234\nQuestion 5\nTwo samples are drawn.', repr(moved)
 
 # a diaeresis TeX set beside its letter joins the letter after it
-assert textlayer.overlaid_accents([], {'R¨ollin', 'plain'}) == {'R¨ollin': 'Röllin'}
+assert textlayer.overlaid_accents([], {'Schr¨odinger', 'plain'}) == {'Schr¨odinger': 'Schrödinger'}
 print('screen flow checks passed')
