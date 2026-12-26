@@ -4606,7 +4606,8 @@ def style_notes(page):
                 if key:
                     name = ', '.join(key)
                     marks[name] = marks.get(name, '') + span['text']
-            notes += [f'{name}: {clean(text)}' for name, text in marks.items() if clean(text)]
+            notes += [f'{name}: {clean(text)}' for name, text in marks.items()
+                      if clean(text).strip('{}•‣▪◦●○■□➢❖»·:–- \uf07d')]  # a coloured bullet or colon says nothing
     return notes[:100]
 
 
