@@ -74,6 +74,14 @@ def main():
                                                   box(290, n * 34, '# step'))]
     assert len(code_listing.listing(commented)) == 6
     check_words_beside_code(result)
+    # pseudocode set side by side is read one pane after the other; references beside references are not code
+    steps = ['procedure sort(A)', 'for i from 1 to n', 'if A(i) > A(j) then', 'swap A(i), A(j)', 'end if', 'end for']
+    authors = ['Smith, J.; Jones, A. (2019)', 'Lee, K.; Wu, B. (2020)'] * 3
+    pseudo, references = ([b for n, text in enumerate(lines_, 1) for at in (10, 500)
+                           for b in (box(at, n * 34, str(n)), box(at + 40, n * 34, text))]
+                          for lines_ in (steps, authors))
+    assert code_listing.numbered(pseudo) == steps + [''] + steps, code_listing.numbered(pseudo)
+    assert code_listing.numbered(references) == [], code_listing.numbered(references)
     # a doubtful line is read again without turning it over, and the surer reading is kept
     doubtful = [box(0, 0, 'eeo re {e}', .55), box(0, 30, 'x = 1;', .99)]
     reader = type('E', (), {'upright': lambda self, part: ('return {e}', .98)})()
