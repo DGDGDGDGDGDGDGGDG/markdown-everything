@@ -12,6 +12,7 @@ from unittest import mock
 import pymupdf
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import ocr_guard  # noqa: E402
 import parallel  # noqa: E402
 import pdf_pipeline  # noqa: E402
 
@@ -30,6 +31,63 @@ def document(path):
 def written(folder):
     # conversion.json holds the time of the run
     return {p.name: p.read_bytes() for p in folder.iterdir() if p.name != 'conversion.json'}
+
+
+class Sent:
+    """An engine for the reading process: says which call it got and from how large a picture."""
+    flipped = .25
+
+    def __call__(self, picture):
+        return [[[[0, 0], [1, 0], [1, 1], [0, 1]], f'read {picture}', 1.0]], None
+
+    def line(self, picture):
+        return f'line {picture}', .5
+
+    def upright(self, picture):
+        raise ValueError('cannot read this one')
+
+
+class SharedReaderChecks(unittest.TestCase):
+    """What a worker asks for is answered by the one engine of the first process."""
+    def setUp(self):
+        built = []
+        reader = parallel._Reader()
+
+        def ask(which, method, arguments):
+            done, value = reader.answer(which, method, arguments)
+            if done:
+                return value
+            raise value
+
+        def build():
+            built.append(1)
+            return Sent()
+
+        def broken():
+            built.append(1)
+            raise OSError('no model')
+
+        for name, stand_in in (('load_engine', build), ('medium_engine', broken)):
+            patcher = mock.patch.object(ocr_guard, name, stand_in)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.ask, self.built = ask, built
+
+    def test_calls_and_failures_come_back(self):
+        engine = parallel.RemoteEngine(self.ask, 'small')
+        parallel.RemoteEngine(self.ask, 'small')
+        self.assertEqual(len(self.built), 1)
+        self.assertEqual(engine('page')[0][0][1], 'read page')
+        self.assertEqual(engine.flipped, .25)
+        self.assertEqual(engine.line('part'), ('line part', .5))
+        with self.assertRaisesRegex(ValueError, 'cannot read this one'):
+            engine.upright('part')
+
+    def test_an_engine_that_cannot_be_built_is_tried_once(self):
+        for _ in range(2):
+            with self.assertRaisesRegex(OSError, 'no model'):
+                parallel.RemoteEngine(self.ask, 'medium')
+        self.assertEqual(len(self.built), 1)
 
 
 class ParallelChecks(unittest.TestCase):
